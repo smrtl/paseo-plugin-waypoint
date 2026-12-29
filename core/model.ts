@@ -1,0 +1,199 @@
+export type Status =
+  | "proposed"
+  | "backlog"
+  | "todo"
+  | "in_progress"
+  | "in_review"
+  | "done"
+  | "cancelled";
+
+export const STATUSES: readonly Status[] = [
+  "proposed",
+  "backlog",
+  "todo",
+  "in_progress",
+  "in_review",
+  "done",
+  "cancelled",
+];
+export const SUBTASK_STATUSES: readonly Status[] = ["todo", "in_progress", "done", "cancelled"];
+
+export const PRIORITIES = ["highest", "high", "medium", "low", "lowest"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
+export type AttentionReason =
+  | "question"
+  | "permission"
+  | "retries_exhausted"
+  | "no_report"
+  | "stalled"
+  | "max_rounds"
+  | "pr_closed"
+  | "merge_failed"
+  | "awaiting_merge"
+  | "workspace_lost"
+  | "other";
+
+export type Actor =
+  | { kind: "person"; name: string }
+  | { kind: "agent"; session: string }
+  | { kind: "engine" };
+
+/** Where a call came from. The engine calls the service directly. */
+export type Surface = "ui" | "cli" | "mcp";
+
+export type Role = "developer" | "reviewer";
+
+export interface Attention {
+  reason: AttentionReason;
+  message: string;
+  raisedBy: Actor;
+  since: string;
+}
+
+export interface PresetSnapshot {
+  name: string;
+  provider: string;
+  prompt: string;
+  mode?: string;
+  thinking?: string;
+}
+
+export interface Attachment {
+  workspace: string;
+  session: string;
+  role: Role;
+  preset: PresetSnapshot | null;
+  attachedAt: string;
+  adopted: boolean;
+  nudges: number;
+}
+
+export interface SessionRecord {
+  session: string;
+  role: Role;
+  preset: PresetSnapshot | null;
+  startedAt: string;
+  endedAt: string | null;
+  outcome: string | null;
+}
+
+export type Verdict = "approved" | "changes_requested";
+
+export interface Finding {
+  id: string;
+  severity: "blocking" | "non_blocking";
+  location: string;
+  text: string;
+}
+
+export interface FindingResponse {
+  findingId: string;
+  outcome: "addressed" | "disputed";
+  reason?: string;
+}
+
+export interface CurrentReview {
+  round: number;
+  requestedAt: string;
+  verdict: Verdict | null;
+}
+
+export interface Execution {
+  attachment: Attachment | null;
+  branch: string | null;
+  prUrl: string | null;
+  reviewRounds: number;
+  currentReview: CurrentReview | null;
+  previousPrs: string[];
+  sessions: SessionRecord[];
+  engine: {
+    retries: Record<string, number>;
+    nextRetryAt: string | null;
+    lastFailure: { kind: string; message: string; time: string } | null;
+  };
+}
+
+export interface Proposal {
+  rationale: string;
+  sourceTask: string | null;
+  sourceSession: string | null;
+  suggestedPriority: Priority | null;
+}
+
+export interface Task {
+  id: string;
+  key: string;
+  title: string;
+  description: string;
+  acceptance: string;
+  status: Status;
+  priority: Priority;
+  rank: number;
+  labels: string[];
+  /** Task ids. Surfaces translate to and from keys. */
+  dependsOn: string[];
+  parentId: string | null;
+  developerPreset: string | null;
+  reviewerPreset: string | null;
+  /** Top-level tasks only. */
+  execution: Execution | null;
+  attention: Attention | null;
+  proposal: Proposal | null;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface Comment {
+  id: string;
+  taskId: string;
+  createdAt: string;
+  author: Actor;
+  type: "comment" | "review" | "system";
+  text: string;
+  review?: { round: number; verdict: Verdict; findings: Finding[] };
+  reviewRequest?: { round: number; responses: FindingResponse[] };
+}
+
+export interface Activity {
+  taskId: string;
+  at: string;
+  actor: Actor;
+  kind: string;
+  detail: string;
+}
+
+export interface Settings {
+  maxAgents: number;
+  maxOpenTasks: number;
+  stalledAfterMs: number;
+  idleNudgeAfterMs: number;
+  maxNudges: number;
+  maxProposalsPerSession: number;
+  maxRounds: number;
+  mergeMode: "manual" | "auto";
+  mergeMethod: "squash" | "merge" | "rebase";
+  archiveWorkspaceOnDone: boolean;
+  branchPattern: string;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  maxAgents: 2,
+  maxOpenTasks: 5,
+  stalledAfterMs: 30 * 60_000,
+  idleNudgeAfterMs: 10_000,
+  maxNudges: 2,
+  maxProposalsPerSession: 5,
+  maxRounds: 3,
+  mergeMode: "manual",
+  mergeMethod: "squash",
+  archiveWorkspaceOnDone: true,
+  branchPattern: "{key}-{slug}",
+};
+
+/** Work outside the data that a change calls for. Carried out by the engine. */
+export type Effect =
+  | { type: "cancel_run"; taskId: string; session: string }
+  | { type: "archive_workspace"; taskId: string; workspace: string }
+  | { type: "close_pr"; taskId: string; prUrl: string };

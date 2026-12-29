@@ -1,0 +1,172 @@
+// Actions taken by people, and by agents through the CLI and MCP (spec 4.9 and 10).
+import { apply, fail, type Context, type Draft, type Result, type State } from "./change";
+import {
+  cancelRun,
+  clearAttachment,
+  clearAttention,
+  isClosed,
+  isStarted,
+  moveTo,
+  raiseAttention,
+} from "./lifecycle";
+import { SUBTASK_STATUSES, type Status, type Surface, type Task } from "./model";
+
+const find = (draft: Draft, id: string): Task => draft.find(id) ?? fail("not_found", `No task ${id}`);
+
+/** Why a manual move is refused, or null. The board uses it for tooltips. */
+export function moveBlocker(
+  task: Task,
+  to: Status,
+  options: { automation: "running" | "paused"; surface: Surface },
+): string | null {
+  const from = task.status;
+  if (task.parentId) {
+    return SUBTASK_STATUSES.includes(to) ? null : `A sub-task cannot be ${to}`;
+  }
+  if (from === "proposed" || to === "proposed") return "Use accept, dismiss or propose";
+  if (to === "done") {
+    if (task.execution?.prUrl) return "A task with a PR is done when the PR is merged";
+    if (isStarted(from) && options.surface !== "ui") return `Only the app can finish a task ${from}`;
+    if (from === "cancelled" && options.automation === "running") return "Restore the task first";
+    return null;
+  }
+  if (options.automation === "running" && isStarted(to)) return `The engine decides what is ${to}`;
+  return null;
+}
+
+export function setStatus(
+  state: State,
+  ctx: Context,
+  input: { id: string; to: Status; expectedFrom?: Status; surface: Surface; closePr?: boolean },
+): Result {
+  return apply(state, ctx, (draft) => {
+    const task = find(draft, input.id);
+    const { to } = input;
+    if (input.expectedFrom && task.status !== input.expectedFrom) {
+      fail("not_allowed", `${task.key} is ${task.status}, not ${input.expectedFrom}`);
+    }
+    if (task.status === to) return;
+    const blocker = moveBlocker(task, to, {
+      automation: state.project.automation,
+      surface: input.surface,
+    });
+    if (blocker) fail("not_allowed", blocker);
+    if (task.parentId) {
+      const parent = find(draft, task.parentId);
+      if (isClosed(parent.status)) fail("not_allowed", `${parent.key} is ${parent.status}`);
+      moveTo(draft, task.id, to);
+      return;
+    }
+
+    // Leaving the current stage stops whoever is working on it.
+    if (isStarted(task.status) || !isStarted(to)) cancelRun(draft, task);
+    // A merged PR must not stay recorded, or the watcher would mark the task done again.
+    if (task.status === "done") reopen(draft, task.id);
+    if (input.closePr && to === "cancelled" && task.execution?.prUrl) {
+      draft.effect({ type: "close_pr", taskId: task.id, prUrl: task.execution.prUrl });
+    }
+    const leavingReview = task.status === "in_review" && to === "in_progress";
+    if (to === "todo" || to === "backlog") {
+      draft.comment(task.id, { type: "system", text: `Moved from ${task.status} to ${to}` });
+    }
+    moveTo(draft, task.id, to);
+    if (leavingReview) draft.edit(task.id).execution!.currentReview = null;
+  });
+}
+
+function reopen(draft: Draft, id: string): void {
+  const execution = draft.edit(id).execution!;
+  if (execution.prUrl) execution.previousPrs.push(execution.prUrl);
+  execution.prUrl = null;
+  execution.reviewRounds = 0;
+}
+
+/** The escape hatch for PR-backed tasks. App only. */
+export function forceDone(
+  state: State,
+  ctx: Context,
+  input: { id: string; surface: Surface; closePr: boolean },
+): Result {
+  return apply(state, ctx, (draft) => {
+    if (input.surface !== "ui") fail("not_allowed", "Only the app can force a task to done");
+    const task = find(draft, input.id);
+    if (task.parentId || task.status === "proposed" || isClosed(task.status)) {
+      fail("not_allowed", `${task.key} cannot be forced to done`);
+    }
+    cancelRun(draft, task);
+    if (input.closePr && task.execution?.prUrl) {
+      draft.effect({ type: "close_pr", taskId: task.id, prUrl: task.execution.prUrl });
+    }
+    draft.log(task.id, "manual_override", "Forced to done");
+    moveTo(draft, task.id, "done");
+  });
+}
+
+export function flag(state: State, ctx: Context, id: string, message: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = find(draft, id);
+    if (!message.trim()) fail("invalid", "Say what is needed");
+    if (task.attention) fail("not_allowed", `${task.key} already needs input`);
+    raiseAttention(draft, id, "other", message);
+    cancelRun(draft, task);
+  });
+}
+
+/** Answer and resume: the status does not change. */
+export function answer(state: State, ctx: Context, id: string, text: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = find(draft, id);
+    const reason = task.attention?.reason ?? fail("not_allowed", `${task.key} does not need input`);
+    if (reason === "awaiting_merge" || reason === "permission") {
+      fail("not_allowed", `Answering does not resolve ${reason}`);
+    }
+    if (!text.trim()) fail("invalid", "An answer needs text");
+    draft.comment(id, { type: "comment", text });
+    clearAttention(draft, id);
+    if (reason === "max_rounds") draft.edit(id).execution!.reviewRounds = 0;
+  });
+}
+
+/** Retry after a failure, or after a permission request was answered. */
+export function retry(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = find(draft, id);
+    const reason = task.attention?.reason ?? fail("not_allowed", `${task.key} does not need input`);
+    if (reason === "awaiting_merge" || reason === "max_rounds" || reason === "question") {
+      fail("not_allowed", `Retrying does not resolve ${reason}`);
+    }
+    clearAttention(draft, id);
+  });
+}
+
+export function sendBackToRework(state: State, ctx: Context, id: string, text: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = find(draft, id);
+    const approved =
+      task.attention?.reason === "awaiting_merge" ||
+      task.execution?.currentReview?.verdict === "approved";
+    if (task.status !== "in_review" || !approved) {
+      fail("not_allowed", `${task.key} is not an approved review`);
+    }
+    if (!text.trim()) fail("invalid", "A comment is required");
+    draft.comment(id, { type: "comment", text });
+    clearAttention(draft, id);
+    const execution = draft.edit(id).execution!;
+    execution.reviewRounds = 0;
+    execution.currentReview = null;
+    moveTo(draft, id, "in_progress");
+  });
+}
+
+export function detach(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = find(draft, id);
+    if (!task.execution?.attachment) fail("not_allowed", `${task.key} has no agent attached`);
+    cancelRun(draft, task);
+    clearAttachment(draft, id, "detached");
+    if (isStarted(task.status)) {
+      const by = ctx.actor.kind === "person" ? ctx.actor.name : ctx.actor.kind;
+      raiseAttention(draft, id, "other", `Agent detached by ${by}`);
+    }
+  });
+}

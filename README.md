@@ -19,7 +19,7 @@ npm run typecheck
 npm test
 ```
 
-The core and the engine will not import Paseo, so most behaviour can be tested this way, with fake ports.
+The domain rules in `core/` do not import Paseo, so they are tested without it. The engine will be tested the same way, with fake ports.
 
 ### Trying the plugin in Paseo
 

@@ -1,0 +1,81 @@
+// The reporting tools. They check who is calling as well as the task state (spec 4.9).
+import { apply, fail, type Context, type Draft, type Result, type State } from "./change";
+import { moveTo, raiseAttention, returnToDeveloper } from "./lifecycle";
+import type { Finding, FindingResponse, Role, Task, Verdict } from "./model";
+
+function reporting(draft: Draft, id: string, role: Role | null): Task {
+  const actor = draft.ctx.actor;
+  const task = draft.find(id) ?? fail("not_found", `No task ${id}`);
+  const attachment = task.execution?.attachment;
+  if (actor.kind !== "agent" || attachment?.session !== actor.session) {
+    fail("not_allowed", `This session is not attached to ${task.key}`);
+  }
+  if (role && attachment.role !== role) fail("not_allowed", `Only the ${role} can do this`);
+  if (task.attention) fail("not_allowed", `${task.key} is waiting for input`);
+  draft.edit(id).execution!.attachment!.nudges = 0;
+  return draft.find(id)!;
+}
+
+export function requestReview(
+  state: State,
+  ctx: Context,
+  input: { id: string; summary: string; responses?: FindingResponse[]; branchPushed: boolean },
+): Result {
+  return apply(state, ctx, (draft) => {
+    const task = reporting(draft, input.id, "developer");
+    if (task.status !== "in_progress") fail("not_allowed", `${task.key} is ${task.status}`);
+    const execution = draft.edit(task.id).execution!;
+    if (!execution.prUrl) fail("not_allowed", "Record the pull request first");
+    if (!input.branchPushed) fail("not_allowed", "Push the branch first");
+    const round = execution.reviewRounds + 1;
+    execution.currentReview = { round, requestedAt: ctx.now, verdict: null };
+    draft.comment(task.id, {
+      type: "comment",
+      text: input.summary,
+      reviewRequest: { round, responses: input.responses ?? [] },
+    });
+    moveTo(draft, task.id, "in_review");
+  });
+}
+
+export function submitReview(
+  state: State,
+  ctx: Context,
+  input: { id: string; verdict: Verdict; findings: Finding[] },
+): Result {
+  return apply(state, ctx, (draft) => {
+    const task = reporting(draft, input.id, "reviewer");
+    const review = task.execution!.currentReview;
+    if (task.status !== "in_review" || !review || review.verdict) {
+      fail("not_allowed", `${task.key} is not waiting for a review`);
+    }
+    const blocking = input.findings.filter((f) => f.severity === "blocking");
+    if (input.verdict === "approved" && blocking.length) {
+      fail("invalid", "A review with blocking findings cannot approve");
+    }
+    const text = input.findings.map((f) => `- [${f.severity}] ${f.location}: ${f.text}`).join("\n");
+    draft.comment(task.id, {
+      type: "review",
+      text: text || "No findings",
+      review: { round: review.round, verdict: input.verdict, findings: input.findings },
+    });
+    if (input.verdict === "changes_requested") {
+      returnToDeveloper(draft, task.id, `Open findings:\n${text}`);
+      return;
+    }
+    draft.edit(task.id).execution!.currentReview!.verdict = "approved";
+    if (draft.settings.mergeMode === "manual") {
+      raiseAttention(draft, task.id, "awaiting_merge", "Approved. Merge the PR.", {
+        kind: "engine",
+      });
+    }
+  });
+}
+
+export function requestInput(state: State, ctx: Context, id: string, message: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = reporting(draft, id, null);
+    if (!message.trim()) fail("invalid", "Say what is needed");
+    raiseAttention(draft, task.id, "question", message);
+  });
+}

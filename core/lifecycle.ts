@@ -1,0 +1,114 @@
+// Shared building blocks for the commands: attention, attachment and closing tasks.
+import { fail, type Draft } from "./change";
+import type { Actor, AttentionReason, Attachment, Status, Task } from "./model";
+
+export const isStarted = (status: Status) => status === "in_progress" || status === "in_review";
+export const isClosed = (status: Status) => status === "done" || status === "cancelled";
+
+export function raiseAttention(
+  draft: Draft,
+  id: string,
+  reason: AttentionReason,
+  message: string,
+  raisedBy: Actor = draft.ctx.actor,
+): void {
+  const task = draft.edit(id);
+  if (task.parentId || !isStarted(task.status)) {
+    fail("not_allowed", `${task.key} cannot need input while ${task.status}`);
+  }
+  task.attention = { reason, message, raisedBy, since: draft.ctx.now };
+  draft.log(id, "attention_raised", `${reason}: ${message}`);
+}
+
+export function clearAttention(draft: Draft, id: string): void {
+  const task = draft.edit(id);
+  if (!task.attention) return;
+  draft.log(id, "attention_cleared", `${task.attention.reason}: ${task.attention.message}`);
+  task.attention = null;
+  if (task.execution) {
+    task.execution.engine.retries = {};
+    if (task.execution.attachment) task.execution.attachment.nudges = 0;
+  }
+}
+
+export function cancelRun(draft: Draft, task: Task): void {
+  const attachment = task.execution?.attachment;
+  if (attachment) draft.effect({ type: "cancel_run", taskId: task.id, session: attachment.session });
+}
+
+export function attach(draft: Draft, id: string, attachment: Attachment): void {
+  const task = draft.edit(id);
+  const execution = task.execution ?? fail("invalid", `${task.key} is a sub-task`);
+  const taken = draft.all().find((other) => {
+    const held = other.id === id ? null : other.execution?.attachment;
+    return held && (held.session === attachment.session || held.workspace === attachment.workspace);
+  });
+  if (taken) fail("not_allowed", `That session or workspace is attached to ${taken.key}`);
+  endSession(draft, task, "replaced");
+  execution.attachment = attachment;
+  execution.sessions.push({
+    session: attachment.session,
+    role: attachment.role,
+    preset: attachment.preset,
+    startedAt: draft.ctx.now,
+    endedAt: null,
+    outcome: null,
+  });
+  draft.log(id, "agent_attached", `${attachment.role} ${attachment.session}`);
+}
+
+function endSession(draft: Draft, task: Task, outcome: string): void {
+  const current = task.execution?.attachment;
+  if (!current) return;
+  for (const record of task.execution!.sessions) {
+    if (record.session === current.session && record.endedAt === null) {
+      record.endedAt = draft.ctx.now;
+      record.outcome = outcome;
+    }
+  }
+}
+
+export function clearAttachment(draft: Draft, id: string, outcome: string): void {
+  const task = draft.edit(id);
+  if (!task.execution?.attachment) return;
+  endSession(draft, task, outcome);
+  draft.log(id, "agent_detached", outcome);
+  task.execution.attachment = null;
+}
+
+/**
+ * Writes a status and keeps the invariants: attention and the current review only survive in
+ * started statuses, and a closed task releases its workspace and closes its sub-tasks.
+ */
+export function moveTo(draft: Draft, id: string, status: Status): void {
+  const task = draft.edit(id);
+  const from = task.status;
+  if (from === status) return;
+  task.status = status;
+  draft.log(id, "status_changed", `${from} -> ${status}`);
+  if (!isStarted(status)) {
+    clearAttention(draft, id);
+    if (task.execution) task.execution.currentReview = null;
+  }
+  if (!isClosed(status) || task.parentId) return;
+
+  const attachment = task.execution?.attachment;
+  if (attachment && draft.settings.archiveWorkspaceOnDone) {
+    draft.effect({ type: "archive_workspace", taskId: id, workspace: attachment.workspace });
+  }
+  clearAttachment(draft, id, status);
+  for (const child of draft.children(id)) {
+    if (!isClosed(child.status)) moveTo(draft, child.id, status);
+  }
+}
+
+/** Counts a round that sends the work back, and asks for help at the limit. */
+export function returnToDeveloper(draft: Draft, id: string, summary: string): void {
+  const execution = draft.edit(id).execution!;
+  execution.reviewRounds += 1;
+  execution.currentReview = null;
+  moveTo(draft, id, "in_progress");
+  if (execution.reviewRounds >= draft.settings.maxRounds) {
+    raiseAttention(draft, id, "max_rounds", summary, { kind: "engine" });
+  }
+}
