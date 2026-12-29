@@ -18,9 +18,9 @@ describe("the operation table", () => {
   const rows: [row: string, access: "all" | "ui" | "none", ops: OperationName[]][] = [
     ["`engine` start, pause, stop now", "ui", []],
     [
-      "`project` create, update, remove, `preset`",
+      "`project` create, update, archive, delete, `preset`",
       "ui",
-      ["project.create", "project.update", "project.remove", "preset.create", "preset.update", "preset.delete", "preset.set-default"],
+      ["project.create", "project.update", "project.archive", "project.unarchive", "project.delete", "preset.create", "preset.update", "preset.delete", "preset.set-default"],
     ],
     [
       "`task` create",
@@ -140,19 +140,44 @@ describe("surfaces", () => {
     });
   });
 
-  it("tracks several projects, and removes one without losing its tasks", async () => {
+  it("tracks several projects, and archives one without losing its tasks", async () => {
     await track("paseo-2", "TWO");
     await call("task.create", { title: "Kept", project: "TWO" }, app);
     await call("project.update", { project: "TWO", prefix: "NEW" }, app);
     await expect(call("task.get", { key: "TWO-1" }, app)).resolves.toMatchObject({ key: "NEW-1" });
 
-    await call("project.remove", { project: "NEW" }, app);
+    await expect(call("project.delete", { project: "NEW" }, app)).rejects.toThrow(/No archived/);
+    await call("project.archive", { project: "NEW" }, app);
     await expect(call("project.list", {}, app)).resolves.toMatchObject([{ prefix: "ONE" }]);
     await expect(call("task.get", { key: "NEW-1" }, app)).rejects.toThrow(/No task/);
     await expect(track("paseo-3", "NEW")).rejects.toThrow(/taken/);
 
-    await track("paseo-2", "NEW");
+    const [archived] = (await call("project.list", { archived: true }, app)) as { id: string }[];
+    await call("project.unarchive", { project: archived.id }, app);
     await expect(call("task.get", { key: "NEW-1" }, app)).resolves.toMatchObject({ title: "Kept" });
+
+    await call("project.archive", { project: "NEW" }, app);
+    await call("project.delete", { project: archived.id }, app);
+    await expect(call("project.list", { archived: true }, app)).resolves.toEqual([]);
+    // Its prefixes are free again, and it starts from nothing.
+    await track("paseo-2", "TWO");
+    await expect(call("task.list", { project: "TWO" }, app)).resolves.toEqual([]);
+  });
+
+  it("tells the app what it may do with a task, and reorders and accepts", async () => {
+    await call("task.create", { title: "First" }, app);
+    await call("task.create", { title: "Second" }, app);
+    await call("task.update", { key: "ONE-2", rank: 0.5 }, app);
+    await expect(call("task.list", {}, app)).resolves.toMatchObject([
+      { key: "ONE-2", blocked: { proposed: expect.any(String) } },
+      { key: "ONE-1" },
+    ]);
+    await call("task.propose", { title: "Follow up", description: "d", rationale: "why" }, agent);
+    await expect(call("task.accept", { key: "ONE-3", to: "todo", title: "Better" }, app)).resolves.toMatchObject({
+      title: "Better",
+      status: "todo",
+      next: true,
+    });
   });
 
   it("checks a preset's model against the host", async () => {

@@ -2,13 +2,17 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
+import { useRpc } from "@getpaseo/plugin/client";
+import { useMutation } from "@tanstack/react-query";
 import type { ProjectRecord } from "../shared/core/ports";
-import { useAddProject, type PaseoProject } from "./data";
-import { Button, styles } from "./ui";
+import { RPC } from "../shared/rpc";
+import { useAddProject, useRefresh, type PaseoProject } from "./data";
+import { Button, Field, styles } from "./ui";
 
 export function Projects(props: {
   theme: PluginTheme;
   projects: ProjectRecord[];
+  archived: ProjectRecord[];
   paseo: PaseoProject[];
   onSettings(projectId: string): void;
 }) {
@@ -90,6 +94,57 @@ export function Projects(props: {
         </View>
       </View>
       {add.error ? <Text style={error}>{add.error.message}</Text> : null}
+      {props.archived.length ? (
+        <View style={{ gap: 8 }}>
+          <Text style={heading}>Archived</Text>
+          {props.archived.map((p) => (
+            <Archived key={p.id} theme={theme} project={p} />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function Archived({ theme, project }: { theme: PluginTheme; project: ProjectRecord }) {
+  const restore = useRpc(RPC["project.unarchive"]);
+  const erase = useRpc(RPC["project.delete"]);
+  const refresh = useRefresh();
+  const { text, muted, error, row } = styles(theme);
+  const [deleting, setDeleting] = useState(false);
+  const [typed, setTyped] = useState("");
+  const run = useMutation({
+    mutationFn: (call: typeof restore) => call({ project: project.id }),
+    onSuccess: refresh,
+  });
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={row}>
+        <Text style={[text, { flex: 1 }]}>
+          {project.name} <Text style={muted}>{project.prefix}</Text>
+        </Text>
+        <Button theme={theme} label="Restore" onPress={() => run.mutate(restore)} />
+        <Button theme={theme} danger label="Delete…" onPress={() => setDeleting(!deleting)} />
+      </View>
+      {deleting ? (
+        <View style={{ gap: 8 }}>
+          <Text style={muted}>
+            This erases the project, its tasks, comments and presets. It cannot be undone. Type {project.prefix} to
+            confirm.
+          </Text>
+          <Field theme={theme} label={`Type ${project.prefix}`} onChange={setTyped} />
+          <View style={row}>
+            <Button
+              theme={theme}
+              danger
+              label="Delete permanently"
+              disabled={typed.trim().toUpperCase() !== project.prefix}
+              onPress={() => run.mutate(erase)}
+            />
+          </View>
+        </View>
+      ) : null}
+      {run.error ? <Text style={error}>{run.error.message}</Text> : null}
     </View>
   );
 }

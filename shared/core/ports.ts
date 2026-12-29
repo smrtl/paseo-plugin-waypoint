@@ -9,8 +9,8 @@ export interface ProjectRecord extends Project {
   defaultDeveloperPreset: string;
   defaultReviewerPreset: string;
   createdAt: string;
-  /** Set while the project is removed from Waypoint. Its data is kept, so it can be added back. */
-  removedAt?: string | null;
+  /** Set while the project is archived: hidden, with its data kept. */
+  archivedAt?: string | null;
 }
 
 export interface Preset {
@@ -39,6 +39,8 @@ export interface Storage {
   projects(): ProjectRecord[];
   project(id: string): ProjectRecord | null;
   saveProject(project: ProjectRecord): void;
+  /** Erases the project and everything that belongs to it, and frees its prefixes. */
+  deleteProject(id: string): void;
   /** Current and retired prefixes, so that old keys keep resolving. */
   prefixOwner(prefix: string): string | null;
   claimPrefix(prefix: string, projectId: string): void;

@@ -1,6 +1,6 @@
 // What operations return. Tasks refer to each other by key.
 import type { Phase } from "./core/phase";
-import type { Attention, Comment, Priority, Status, Task } from "./core/model";
+import type { Activity, Attention, Comment, Priority, Role, Status, Task } from "./core/model";
 
 export interface TaskSummary {
   id: string;
@@ -15,20 +15,32 @@ export interface TaskSummary {
   waitingOn: string[];
   attention: Attention | null;
   phase: Phase | null;
+  rank: number;
+  createdAt: string;
+  updatedAt: string;
+  acceptance: string;
+  developerPreset: string | null;
+  reviewerPreset: string | null;
+  subtaskCount: { done: number; total: number };
+  /** The attached agent's role, if any. */
+  agent: Role | null;
+  prUrl: string | null;
+  /** The task the engine would pick next. */
+  next: boolean;
+  /** Why a person in the app cannot move the task to a status. Absent means they can. */
+  blocked: Partial<Record<Status, string>>;
+  /** Set on proposals. */
+  proposal: { rationale: string; sourceTask: string | null; similar: string[] } | null;
 }
 
 export interface TaskDetail extends TaskSummary {
   description: string;
-  acceptance: string;
-  developerPreset: string | null;
-  reviewerPreset: string | null;
   execution: Task["execution"];
-  proposal: Task["proposal"];
   version: number;
-  createdAt: string;
-  updatedAt: string;
+  blocks: string[];
   subtasks: TaskSummary[];
   comments: Comment[];
+  activity: Activity[];
 }
 
 export interface ChangeNotice {

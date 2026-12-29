@@ -1,11 +1,14 @@
 // Everything the views read and change. All of it refetches when the daemon reports a change.
 import { usePaseo, useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ProjectRecord } from "../shared/core/ports";
+import type { Preset, ProjectRecord } from "../shared/core/ports";
+import type { Input, OperationName } from "../shared/operations";
 import { changes, RPC } from "../shared/rpc";
 import type { TaskSummary } from "../shared/views";
 
 export type PaseoProject = { id: string; name: string; path: string };
+export type Item = TaskSummary & { project: ProjectRecord };
 
 export function useRefresh() {
   const queryClient = useQueryClient();
@@ -20,23 +23,76 @@ export function useProjects() {
     queryKey: ["waypoint", "projects"],
     queryFn: () => listProjects({}) as Promise<ProjectRecord[]>,
   });
+  const archived = useQuery({
+    queryKey: ["waypoint", "archived"],
+    queryFn: () => listProjects({ archived: true }) as Promise<ProjectRecord[]>,
+  });
   const paseo = useQuery({
     queryKey: ["waypoint", "paseo"],
     queryFn: () => listPaseo({}) as Promise<PaseoProject[]>,
   });
-  return { projects, paseo };
+  return { projects, archived, paseo };
 }
 
-/** The tasks of each given project. */
+/** The tasks of all given projects. */
 export function useTasks(projects: ProjectRecord[]) {
   const listTasks = useRpc(RPC["task.list"]);
-  return useQueries({
+  const queries = useQueries({
     queries: projects.map((p) => ({
       queryKey: ["waypoint", "tasks", p.id],
       queryFn: () => listTasks({ project: p.id, all: true }) as Promise<TaskSummary[]>,
     })),
   });
+  return {
+    tasks: queries.flatMap((q, i) => (q.data ?? []).map((t): Item => ({ ...t, project: projects[i] }))),
+    loading: queries.some((q) => q.isPending),
+    error: queries.find((q) => q.error)?.error ?? null,
+  };
 }
+
+export function usePresets(projectId: string) {
+  const listPresets = useRpc(RPC["preset.list"]);
+  return useQuery({
+    queryKey: ["waypoint", "presets", projectId],
+    queryFn: () => listPresets({ project: projectId }) as Promise<Preset[]>,
+  });
+}
+
+/** Runs any operation, refreshes, and shows why it failed. */
+export function useAct() {
+  const calls = {
+    "task.create": useRpc(RPC["task.create"]),
+    "task.update": useRpc(RPC["task.update"]),
+    "task.set_status": useRpc(RPC["task.set_status"]),
+    "task.accept": useRpc(RPC["task.accept"]),
+    "task.dismiss": useRpc(RPC["task.dismiss"]),
+    "task.detach": useRpc(RPC["task.detach"]),
+    "task.comment.add": useRpc(RPC["task.comment.add"]),
+    "task.depends.add": useRpc(RPC["task.depends.add"]),
+    "task.depends.remove": useRpc(RPC["task.depends.remove"]),
+    "task.attention.answer": useRpc(RPC["task.attention.answer"]),
+    "task.attention.resolve": useRpc(RPC["task.attention.resolve"]),
+    "preset.create": useRpc(RPC["preset.create"]),
+    "preset.update": useRpc(RPC["preset.update"]),
+    "preset.delete": useRpc(RPC["preset.delete"]),
+  };
+  const refresh = useRefresh();
+  const toast = useToast();
+  return async <N extends keyof typeof calls & OperationName>(
+    name: N,
+    input: Input<N>,
+  ): Promise<unknown | undefined> => {
+    try {
+      const result = await (calls[name] as (input: unknown) => Promise<unknown>)(input);
+      await refresh();
+      return result ?? {};
+    } catch (error) {
+      toast.show(error instanceof Error ? error.message : String(error), { variant: "error" });
+      return undefined;
+    }
+  };
+}
+export type Act = ReturnType<typeof useAct>;
 
 export function useAddProject(onAdded?: () => void) {
   const paseo = usePaseo();

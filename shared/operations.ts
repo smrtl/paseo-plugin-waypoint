@@ -74,7 +74,9 @@ const write = <S extends z.ZodRawShape>(surfaces: readonly SurfaceName[], descri
 });
 
 export const OPERATIONS = {
-  "project.list": read(ALL, "List the projects Waypoint tracks", {}),
+  "project.list": read(ALL, "List the projects Waypoint tracks", {
+    archived: z.boolean().optional().describe("List the archived projects instead"),
+  }),
   "project.get": read(ALL, "Show a project and its settings", { project }),
   "project.paseo": read(APP, "List the Paseo projects on this host", {}),
   "project.create": write(APP, "Start tracking a Paseo project", {
@@ -88,7 +90,11 @@ export const OPERATIONS = {
     prefix: z.string().optional(),
     settings: z.record(z.string(), z.unknown()).optional(),
   }),
-  "project.remove": write(APP, "Remove a project from Waypoint, keeping its data", { project: z.string() }),
+  "project.archive": write(APP, "Hide a project, keeping its data", { project: z.string() }),
+  "project.unarchive": write(APP, "Bring an archived project back", { project: z.string().describe("Id") }),
+  "project.delete": write(APP, "Permanently delete an archived project and its tasks", {
+    project: z.string().describe("Id"),
+  }),
   "preset.list": read(ALL, "List agent presets", { project }),
   "preset.get": read(ALL, "Show one agent preset", { project, name: z.string() }),
   "preset.create": write(APP, "Create an agent preset", { project: z.string(), name: z.string(), ...preset }),
@@ -132,6 +138,7 @@ export const OPERATIONS = {
   "task.next": read(ALL, "Show the next ready task", { project }),
   "task.update": write(ALL, "Edit a task. Content is frozen while an agent works on it", {
     key,
+    rank: z.number().optional().describe("Position in the backlog; lower comes first"),
     ...fields,
     title: title.optional(),
     ...presets,
@@ -155,7 +162,14 @@ export const OPERATIONS = {
       dependsOnSource: z.boolean().optional(),
     },
   ),
-  "task.accept": write(ALL, "Accept a proposal", { key, to: z.enum(["backlog", "todo"]) }),
+  "task.accept": write(ALL, "Accept a proposal, optionally editing it first", {
+    key,
+    to: z.enum(["backlog", "todo"]),
+    title: title.optional(),
+    description,
+    acceptance,
+    priority: priority.optional(),
+  }),
   "task.dismiss": write(ALL, "Dismiss a proposal", { key, reason: z.string().optional() }),
   "task.detach": write(ALL, "Release the agent attached to a task", { key }),
   "task.attention.flag": write(ALL, "Mark a started task as needing input", { key, message: z.string() }),

@@ -57,6 +57,13 @@ export function openSqlite(path: string): Storage {
         JSON.stringify(project),
       );
     },
+    deleteProject(id) {
+      run("DELETE FROM comments WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?)", id);
+      for (const table of ["tasks", "activity", "presets", "effects", "prefixes"]) {
+        run(`DELETE FROM ${table} WHERE project_id = ?`, id);
+      }
+      run("DELETE FROM projects WHERE id = ?", id);
+    },
     prefixOwner: (prefix) =>
       row("SELECT project_id FROM prefixes WHERE prefix = ?", prefix)?.project_id ?? null,
     claimPrefix(prefix, projectId) {

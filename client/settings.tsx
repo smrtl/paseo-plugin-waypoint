@@ -7,13 +7,14 @@ import {
   SettingsSelect,
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/core/model";
-import type { Preset, ProjectRecord } from "../shared/core/ports";
+import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
-import { useRefresh } from "./data";
+import { usePresets, useRefresh } from "./data";
+import { Presets } from "./presets";
 import { Button, styles } from "./ui";
 
 type NumberKey = {
@@ -41,14 +42,9 @@ export function ProjectSettings(props: {
   const { theme, project } = props;
   const update = useRpc(RPC["project.update"]);
   const setDefault = useRpc(RPC["preset.set-default"]);
-  const remove = useRpc(RPC["project.remove"]);
-  const listPresets = useRpc(RPC["preset.list"]);
+  const remove = useRpc(RPC["project.archive"]);
   const refresh = useRefresh();
-  const presets = useQuery({
-    queryKey: ["waypoint", "presets", project.id],
-    queryFn: () => listPresets({ project: project.id }) as Promise<Preset[]>,
-  });
-
+  const presets = usePresets(project.id);
   const [name, setName] = useState(project.name);
   const [prefix, setPrefix] = useState(project.prefix);
   const [draft, setDraft] = useState<Partial<Settings>>({});
@@ -181,16 +177,17 @@ export function ProjectSettings(props: {
         <Button theme={theme} label="Save" selected disabled={!dirty || save.isPending} onPress={() => save.mutate()} />
         {save.isSuccess && !dirty ? <Text style={muted}>Saved</Text> : null}
       </View>
-      <SettingsSection title="Remove from Waypoint">
+      <Presets theme={theme} project={project} />
+      <SettingsSection title="Archive">
         <Text style={muted}>
-          Hides the project and its tasks. Nothing is deleted, and adding it again brings everything back. The
-          Paseo project is not touched.
+          Hides the project and its tasks, and keeps everything. Restore it, or delete it for good, from the
+          list of archived projects. The Paseo project is not touched.
         </Text>
         <View style={{ flexDirection: "row", gap: 8 }}>
           <Button
             theme={theme}
             danger
-            label={confirming ? `Yes, remove ${project.name}` : "Remove project"}
+            label={confirming ? `Yes, archive ${project.name}` : "Archive project"}
             onPress={() => (confirming ? drop.mutate() : setConfirming(true))}
           />
           {confirming ? <Button theme={theme} label="Cancel" onPress={() => setConfirming(false)} /> : null}

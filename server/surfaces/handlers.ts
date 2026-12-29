@@ -1,11 +1,11 @@
 import { DomainError, fail } from "../../shared/core/change";
-import { waitingOn } from "../../shared/core/dependencies";
-import { answer, detach, flag, forceDone, retry, sendBackToRework, setStatus } from "../../shared/core/manual";
-import type { Actor, Settings, Task } from "../../shared/core/model";
+import { blocks, waitingOn } from "../../shared/core/dependencies";
+import { answer, detach, flag, forceDone, moveBlocker, retry, sendBackToRework, setStatus } from "../../shared/core/manual";
+import { STATUSES, type Actor, type Settings, type Task } from "../../shared/core/model";
 import { nextReady } from "../../shared/core/ordering";
 import { phase } from "../../shared/core/phase";
 import type { ProjectRecord } from "../../shared/core/ports";
-import { accept, dismiss, propose } from "../../shared/core/proposals";
+import { accept, dismiss, propose, similarTasks } from "../../shared/core/proposals";
 import type { Command, Service } from "../../shared/core/service";
 import { addComment, createBatch, createTask, updateTask, type BatchItem } from "../../shared/core/tasks";
 import { OPERATIONS, type Input, type OperationName, type SurfaceName } from "../../shared/operations";
@@ -45,7 +45,33 @@ export function createDispatcher(service: Service) {
   function summary(projectId: string, task: Task, tasks = service.listTasks(projectId)): TaskSummary {
     const byId = new Map(tasks.map((t) => [t.id, t]));
     const keyOf = (id: string) => byId.get(id)?.key ?? id;
+    const project = service.getProject(projectId);
+    const children = tasks.filter((t) => t.parentId === task.id && t.status !== "cancelled");
+    const blocked: TaskSummary["blocked"] = {};
+    for (const to of STATUSES) {
+      const why = moveBlocker(task, to, { automation: project.automation, surface: "ui" });
+      if (why && to !== task.status) blocked[to] = why;
+    }
     return {
+      rank: task.rank,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+      acceptance: task.acceptance,
+      developerPreset: task.developerPreset,
+      reviewerPreset: task.reviewerPreset,
+      subtaskCount: { done: children.filter((t) => t.status === "done").length, total: children.length },
+      agent: task.execution?.attachment?.role ?? null,
+      prUrl: task.execution?.prUrl ?? null,
+      next: task.status === "todo" && nextReady(byId)?.id === task.id,
+      blocked,
+      proposal:
+        task.status === "proposed" && task.proposal
+          ? {
+              rationale: task.proposal.rationale,
+              sourceTask: task.proposal.sourceTask && keyOf(task.proposal.sourceTask),
+              similar: similarTasks(task.title, tasks.filter((t) => t.id !== task.id)).map((t) => t.key),
+            }
+          : null,
       id: task.id,
       key: task.key,
       title: task.title,
@@ -57,7 +83,7 @@ export function createDispatcher(service: Service) {
       waitingOn: waitingOn(task, (id) => byId.get(id)).map((t) => t.key),
       attention: task.attention,
       // No engine yet, so no agent is known to be working.
-      phase: phase(task, { activeRole: null, mergeBlocked: false }, service.getProject(projectId).settings),
+      phase: phase(task, { activeRole: null, mergeBlocked: false }, project.settings),
     };
   }
 
@@ -68,19 +94,12 @@ export function createDispatcher(service: Service) {
     return {
       ...summary(projectId, task, tasks),
       description: task.description,
-      acceptance: task.acceptance,
-      developerPreset: task.developerPreset,
-      reviewerPreset: task.reviewerPreset,
       execution: task.execution,
-      proposal: task.proposal && {
-        ...task.proposal,
-        sourceTask: tasks.find((t) => t.id === task.proposal!.sourceTask)?.key ?? null,
-      },
       version: task.version,
-      createdAt: task.createdAt,
-      updatedAt: task.updatedAt,
+      blocks: blocks(task, tasks).map((t) => t.key),
       subtasks: tasks.filter((t) => t.parentId === id).map((t) => summary(projectId, t, tasks)),
       comments: service.comments(id),
+      activity: service.activity(projectId, id),
     };
   }
 
@@ -101,7 +120,7 @@ export function createDispatcher(service: Service) {
   }
 
   const handlers: Handlers = {
-    "project.list": () => service.listProjects(),
+    "project.list": (input) => (input.archived ? service.listArchived() : service.listProjects()),
     "project.get": (input, caller) => findProject(input.project, caller),
     "project.paseo": (_, caller) => caller.host.projects(),
     "project.create": (input, caller) => service.createProject(caller.actor, input),
@@ -110,8 +129,13 @@ export function createDispatcher(service: Service) {
       return service.updateProject(caller.actor, id, { ...patch, settings: settings as Partial<Settings> });
     },
 
-    "project.remove": async (input, caller) => {
-      service.removeProject(caller.actor, (await findProject(input.project, caller)).id);
+    "project.archive": async (input, caller) => {
+      service.archiveProject(caller.actor, (await findProject(input.project, caller)).id);
+      return {};
+    },
+    "project.unarchive": (input, caller) => service.unarchiveProject(caller.actor, input.project),
+    "project.delete": (input) => {
+      service.deleteProject(input.project);
       return {};
     },
 
@@ -206,7 +230,8 @@ export function createDispatcher(service: Service) {
       );
       return { task: detail(id), similar: similar.map((other) => service.getTask(other).key) };
     },
-    "task.accept": (input, caller) => onTask(input.key, caller, (id) => (s, c) => accept(s, c, { id, to: input.to })),
+    "task.accept": ({ key, to, ...edit }, caller) =>
+      onTask(key, caller, (id) => (s, c) => accept(s, c, { id, to, edit })),
     "task.dismiss": (input, caller) => onTask(input.key, caller, (id) => (s, c) => dismiss(s, c, id, input.reason)),
     "task.detach": (input, caller) => onTask(input.key, caller, (id) => (s, c) => detach(s, c, id)),
     "task.attention.flag": (input, caller) =>
