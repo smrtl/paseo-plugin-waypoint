@@ -2,7 +2,7 @@
 
 A [Paseo](https://paseo.sh) plugin for task management and automated execution: a small Linear-like tracker that humans and agents share, plus an engine that runs developer and reviewer agents and takes each task to a merged pull request.
 
-**Status:** design stage. The plugin is a placeholder that loads and shows one screen; no task features yet.
+**Status:** early. Tasks can be planned and managed through the CLI, MCP and agent tools. The app screen only adds projects and lists their tasks; the board comes next, and no engine runs agents yet.
 
 ## Documentation
 
@@ -38,5 +38,17 @@ This creates a separate Paseo instance in `.paseo-dev/` (gitignored), starts it 
 | `npx paseo <command> --home "$PWD/.paseo-dev"` | Any other Paseo command                          |
 
 Client-side errors appear in the app (browser developer tools for the web app), not in the plugin logs. To start over, run `npm run dev:stop` and delete `.paseo-dev/`.
+
+Once it runs, open Waypoint in the sidebar, type a prefix and pick a project to track. Then ask an agent in that project to plan work in Waypoint; the first time, its provider may ask you to allow the tool.
+
+### CLI and MCP
+
+The plugin writes a `waypoint` command into its data directory, and puts it on the `PATH` of Paseo agents. In the development instance:
+
+```bash
+.paseo-dev/plugin-data/waypoint/bin/waypoint help
+```
+
+For an agent outside Paseo, register the MCP server with its host, for example `claude mcp add waypoint -- "$PWD/.paseo-dev/plugin-data/waypoint/bin/waypoint" mcp`. Both talk to the plugin over a loopback port, so Paseo must be running.
 
 The instance has its own data, but not its own machine: agents use your installed provider CLIs and their logins, and plugins run unsandboxed with your user's permissions. To test the engine, add a throwaway GitHub repository, cloned outside this one, as a project. The engine creates branches, pull requests and, in `auto` mode, merges.

@@ -114,3 +114,40 @@ export function addComment(state: State, ctx: Context, id: string, text: string)
     draft.comment(id, { type: "comment", text });
   });
 }
+
+export interface BatchItem extends Omit<NewTask, "parentId" | "status" | "dependsOn"> {
+  /** A name other items in the batch can depend on. */
+  ref?: string;
+  /** Refs from this batch, or ids of existing tasks. */
+  dependsOn?: string[];
+  subtasks?: Omit<BatchItem, "subtasks">[];
+}
+
+/** Plans several tasks at once, all or nothing. Dependencies may point forwards. */
+export function createBatch(
+  state: State,
+  ctx: Context,
+  items: BatchItem[],
+  status: "backlog" | "todo" = "backlog",
+): Result<{ ids: string[] }> {
+  return apply(state, ctx, (draft) => {
+    const refs = new Map<string, string>();
+    const pending: [string, string[]][] = [];
+    const insert = (item: BatchItem, parentId: string | null): string => {
+      const { ref, subtasks = [], dependsOn = [], ...task } = item;
+      const { id } = insertTask(draft, { ...task, parentId, status: parentId ? "todo" : status });
+      if (ref) {
+        if (refs.has(ref)) fail("invalid", `The ref ${ref} is used twice`);
+        refs.set(ref, id);
+      }
+      if (dependsOn.length) pending.push([id, dependsOn]);
+      for (const sub of subtasks) insert(sub, id);
+      return id;
+    };
+    const ids = items.map((item) => insert(item, null));
+    for (const [id, on] of pending) {
+      setDependencies(draft, id, on.map((ref) => refs.get(ref) ?? ref));
+    }
+    return { ids };
+  });
+}

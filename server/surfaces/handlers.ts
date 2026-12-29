@@ -1,0 +1,238 @@
+import { DomainError, fail } from "../../shared/core/change";
+import { waitingOn } from "../../shared/core/dependencies";
+import { answer, detach, flag, forceDone, retry, sendBackToRework, setStatus } from "../../shared/core/manual";
+import type { Actor, Settings, Task } from "../../shared/core/model";
+import { nextReady } from "../../shared/core/ordering";
+import { phase } from "../../shared/core/phase";
+import type { ProjectRecord } from "../../shared/core/ports";
+import { accept, dismiss, propose } from "../../shared/core/proposals";
+import type { Command, Service } from "../../shared/core/service";
+import { addComment, createBatch, createTask, updateTask, type BatchItem } from "../../shared/core/tasks";
+import { OPERATIONS, type Input, type OperationName, type SurfaceName } from "../../shared/operations";
+import type { TaskDetail, TaskSummary } from "../../shared/views";
+import type { Host } from "./host";
+
+export interface Caller {
+  surface: SurfaceName;
+  actor: Actor;
+  host: Host;
+}
+
+type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
+
+export function createDispatcher(service: Service) {
+  /** By prefix or id; otherwise the caller's own project, or the only one there is. */
+  async function findProject(ref: string | undefined, caller: Caller): Promise<ProjectRecord> {
+    const projects = service.listProjects();
+    if (ref) {
+      return (
+        projects.find((p) => p.id === ref || p.prefix === ref.toUpperCase()) ??
+        fail("not_found", `No project ${ref}`)
+      );
+    }
+    if (caller.actor.kind === "agent") {
+      const paseoId = await caller.host.projectOfAgent(caller.actor.session).catch(() => null);
+      const own = projects.find((p) => p.paseoProjectId === paseoId);
+      if (own) return own;
+    }
+    if (projects.length === 1) return projects[0];
+    if (!projects.length) fail("not_found", "Waypoint tracks no project yet. Add one in the app");
+    return fail("invalid", `Say which project: ${projects.map((p) => p.prefix).join(", ")}`);
+  }
+
+  const idOf = (ref: string) => service.resolve(ref).id;
+
+  function summary(projectId: string, task: Task, tasks = service.listTasks(projectId)): TaskSummary {
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const keyOf = (id: string) => byId.get(id)?.key ?? id;
+    return {
+      id: task.id,
+      key: task.key,
+      title: task.title,
+      status: task.status,
+      priority: task.priority,
+      labels: task.labels,
+      parent: task.parentId && keyOf(task.parentId),
+      dependsOn: task.dependsOn.map(keyOf),
+      waitingOn: waitingOn(task, (id) => byId.get(id)).map((t) => t.key),
+      attention: task.attention,
+      // No engine yet, so no agent is known to be working.
+      phase: phase(task, { activeRole: null, mergeBlocked: false }, service.getProject(projectId).settings),
+    };
+  }
+
+  function detail(ref: string): TaskDetail {
+    const { projectId, id } = service.resolve(ref);
+    const tasks = service.listTasks(projectId);
+    const task = tasks.find((t) => t.id === id)!;
+    return {
+      ...summary(projectId, task, tasks),
+      description: task.description,
+      acceptance: task.acceptance,
+      developerPreset: task.developerPreset,
+      reviewerPreset: task.reviewerPreset,
+      execution: task.execution,
+      proposal: task.proposal && {
+        ...task.proposal,
+        sourceTask: tasks.find((t) => t.id === task.proposal!.sourceTask)?.key ?? null,
+      },
+      version: task.version,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+      subtasks: tasks.filter((t) => t.parentId === id).map((t) => summary(projectId, t, tasks)),
+      comments: service.comments(id),
+    };
+  }
+
+  /** Runs a command on the project that owns the task, and returns the task as it is now. */
+  function onTask(ref: string, caller: Caller, command: (id: string) => Command<object>): TaskDetail {
+    const { projectId, id } = service.resolve(ref);
+    service.execute(projectId, caller.actor, command(id));
+    return detail(id);
+  }
+
+  function changeDependencies(input: Input<"task.depends.add">, caller: Caller, add: boolean) {
+    const on = input.on.map(idOf);
+    return onTask(input.key, caller, (id) => (state, ctx) => {
+      const current = state.tasks.get(id)!.dependsOn;
+      const dependsOn = add ? [...current, ...on] : current.filter((d) => !on.includes(d));
+      return updateTask(state, ctx, id, { dependsOn });
+    });
+  }
+
+  const handlers: Handlers = {
+    "project.list": () => service.listProjects(),
+    "project.get": (input, caller) => findProject(input.project, caller),
+    "project.paseo": (_, caller) => caller.host.projects(),
+    "project.create": (input, caller) => service.createProject(caller.actor, input),
+    "project.update": async ({ project, settings, ...patch }, caller) => {
+      const { id } = await findProject(project, caller);
+      return service.updateProject(caller.actor, id, { ...patch, settings: settings as Partial<Settings> });
+    },
+
+    "preset.list": async (input, caller) => service.listPresets((await findProject(input.project, caller)).id),
+    "preset.get": async (input, caller) => {
+      const { id } = await findProject(input.project, caller);
+      return service.listPresets(id).find((p) => p.name === input.name) ?? fail("not_found", `No preset ${input.name}`);
+    },
+    "preset.create": async ({ project, ...preset }, caller) => {
+      const { id } = await findProject(project, caller);
+      if (preset.provider) await caller.host.checkProvider(preset.provider);
+      return service.createPreset(caller.actor, id, preset);
+    },
+    "preset.update": async ({ project, name, newName, ...patch }, caller) => {
+      const { id } = await findProject(project, caller);
+      if (patch.provider) await caller.host.checkProvider(patch.provider);
+      return service.updatePreset(caller.actor, id, name, newName ? { ...patch, name: newName } : patch);
+    },
+    "preset.delete": async (input, caller) => {
+      const { id } = await findProject(input.project, caller);
+      service.deletePreset(caller.actor, id, input.name);
+      return {};
+    },
+    "preset.set-default": async (input, caller) => {
+      const { id } = await findProject(input.project, caller);
+      const field = input.role === "developer" ? "defaultDeveloperPreset" : "defaultReviewerPreset";
+      return service.updateProject(caller.actor, id, { [field]: input.name });
+    },
+
+    "task.create": async ({ project, parent, dependsOn, ...task }, caller) => {
+      const projectId = parent
+        ? service.resolve(parent).projectId
+        : (await findProject(project, caller)).id;
+      const { id } = service.execute(projectId, caller.actor, (state, ctx) =>
+        createTask(state, ctx, { ...task, parentId: parent ? idOf(parent) : null, dependsOn: dependsOn?.map(idOf) }),
+      );
+      return detail(id);
+    },
+    "task.create-batch": async (input, caller) => {
+      const { id: projectId } = await findProject(input.project, caller);
+      const items = input.tasks as BatchItem[];
+      // Keys of existing tasks become ids; anything else is left as a ref within the batch.
+      const local = new Set(items.flatMap((i) => [i, ...(i.subtasks ?? [])]).map((i) => i.ref));
+      const translate = (item: BatchItem): BatchItem => ({
+        ...item,
+        dependsOn: item.dependsOn?.map((d) => (local.has(d) ? d : idOf(d))),
+        subtasks: item.subtasks?.map(translate),
+      });
+      const { ids } = service.execute(projectId, caller.actor, (state, ctx) =>
+        createBatch(state, ctx, items.map(translate), input.status),
+      );
+      const tasks = service.listTasks(projectId);
+      return ids.map((id) => summary(projectId, tasks.find((t) => t.id === id)!, tasks));
+    },
+    "task.get": (input) => detail(input.key),
+    "task.list": async (input, caller) => {
+      const { id } = await findProject(input.project, caller);
+      const tasks = service.listTasks(id);
+      return tasks
+        .filter((t) =>
+          input.status ? t.status === input.status : t.status !== "proposed" && t.status !== "cancelled",
+        )
+        .filter((t) => !input.label || t.labels.includes(input.label))
+        .sort((a, b) => a.rank - b.rank)
+        .map((t) => summary(id, t, tasks));
+    },
+    "task.next": async (input, caller) => {
+      const { id } = await findProject(input.project, caller);
+      const task = nextReady(new Map(service.listTasks(id).map((t) => [t.id, t])));
+      return task ? detail(task.id) : null;
+    },
+    "task.update": ({ key, ...edit }, caller) => onTask(key, caller, (id) => (s, c) => updateTask(s, c, id, edit)),
+    "task.set_status": (input, caller) =>
+      onTask(input.key, caller, (id) => (s, c) =>
+        setStatus(s, c, { id, to: input.status, expectedFrom: input.from, surface: caller.surface }),
+      ),
+    "task.cancel": (input, caller) =>
+      onTask(input.key, caller, (id) => (s, c) => setStatus(s, c, { id, to: "cancelled", surface: caller.surface })),
+    "task.depends.add": (input, caller) => changeDependencies(input, caller, true),
+    "task.depends.remove": (input, caller) => changeDependencies(input, caller, false),
+    "task.comment.add": (input, caller) =>
+      onTask(input.key, caller, (id) => (s, c) => addComment(s, c, id, input.text)),
+    "task.comment.list": (input) => service.comments(idOf(input.key)),
+    "task.propose": async ({ project, sourceTask, ...proposal }, caller) => {
+      const projectId = sourceTask
+        ? service.resolve(sourceTask).projectId
+        : (await findProject(project, caller)).id;
+      const { id, similar } = service.execute(projectId, caller.actor, (s, c) =>
+        propose(s, c, { ...proposal, sourceTask: sourceTask ? idOf(sourceTask) : undefined }),
+      );
+      return { task: detail(id), similar: similar.map((other) => service.getTask(other).key) };
+    },
+    "task.accept": (input, caller) => onTask(input.key, caller, (id) => (s, c) => accept(s, c, { id, to: input.to })),
+    "task.dismiss": (input, caller) => onTask(input.key, caller, (id) => (s, c) => dismiss(s, c, id, input.reason)),
+    "task.detach": (input, caller) => onTask(input.key, caller, (id) => (s, c) => detach(s, c, id)),
+    "task.attention.flag": (input, caller) =>
+      onTask(input.key, caller, (id) => (s, c) => flag(s, c, id, input.message)),
+    "task.attention.answer": (input, caller) =>
+      onTask(input.key, caller, (id) => (s, c) => answer(s, c, id, input.text)),
+    "task.attention.resolve": (input, caller) =>
+      onTask(input.key, caller, (id) => (s, c) => {
+        if (input.action === "retry") return retry(s, c, id);
+        if (input.action === "rework") return sendBackToRework(s, c, id, input.comment ?? "");
+        const to = input.action === "todo" ? "todo" : "cancelled";
+        return setStatus(s, c, { id, to, surface: caller.surface });
+      }),
+    "task.force-done": (input, caller) =>
+      onTask(input.key, caller, (id) => (s, c) =>
+        forceDone(s, c, { id, surface: caller.surface, closePr: input.closePr ?? false }),
+      ),
+  };
+
+  /** The one entry point: checks the surface, validates the input and runs the operation. */
+  return async function call(name: string, input: unknown, caller: Caller): Promise<unknown> {
+    const operation = OPERATIONS[name as OperationName];
+    if (!operation) throw new DomainError("not_found", `No operation ${name}`);
+    if (!(operation.surfaces as readonly string[]).includes(caller.surface)) {
+      throw new DomainError("not_allowed", `${name} is only available in the app`);
+    }
+    const parsed = operation.input.safeParse(input ?? {});
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`);
+      throw new DomainError("invalid", issues.join("; "));
+    }
+    return handlers[name as OperationName](parsed.data as never, caller);
+  };
+}
+
+export type Dispatch = ReturnType<typeof createDispatcher>;
