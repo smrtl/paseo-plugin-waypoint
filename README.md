@@ -11,7 +11,7 @@ A [Paseo](https://paseo.sh) plugin for task management and automated execution: 
 
 ## Development
 
-Requires Node 22.16 or later (24 recommended), the Paseo CLI and, for the engine, the `gh` CLI signed in to GitHub.
+Requires Paseo 0.23.0 or later, Node 22.16 or later (24 recommended), the Paseo CLI and, for the engine, the `gh` CLI signed in to GitHub.
 
 ### Tests without Paseo
 
