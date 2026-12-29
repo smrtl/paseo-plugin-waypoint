@@ -2,7 +2,7 @@
 
 A [Paseo](https://paseo.sh) plugin for task management and automated execution: a small Linear-like tracker that humans and agents share, plus an engine that runs developer and reviewer agents and takes each task to a merged pull request.
 
-**Status:** design stage. There is no code yet, so the development commands below do not work until the plugin skeleton (milestone M0) is in place.
+**Status:** design stage. The plugin is a placeholder that loads and shows one screen; no task features yet.
 
 ## Documentation
 
@@ -11,11 +11,7 @@ A [Paseo](https://paseo.sh) plugin for task management and automated execution: 
 
 ## Development
 
-Requires Paseo 0.23.0 or later, Node 22.16 or later (24 recommended), the Paseo CLI and, for the engine, the `gh` CLI signed in to GitHub.
-
-### Tests without Paseo
-
-The core and the engine do not import Paseo, so most behaviour is tested with fake ports:
+Requires Node 22.16 or later (24 recommended) and, for the engine, the `gh` CLI signed in to GitHub. Waypoint supports Paseo 0.23.0 and later; the repository pins 0.23.0 as a development dependency, so no global install is needed. The setup script needs a POSIX shell (macOS or Linux).
 
 ```bash
 npm install
@@ -23,34 +19,24 @@ npm run typecheck
 npm test
 ```
 
+The core and the engine will not import Paseo, so most behaviour can be tested this way, with fake ports.
+
 ### Trying the plugin in Paseo
 
-Use a separate Paseo home for development, so that a broken build or a runaway engine cannot touch your everyday agents and data.
-
-One-time setup, from the repository root:
-
 ```bash
-npm install -g @getpaseo/cli
-export WP_HOME="$HOME/.paseo-waypoint-dev"
-paseo daemon config set daemon.listen 127.0.0.1:6790 --home "$WP_HOME"
-paseo daemon config set features.webUi.enabled true --home "$WP_HOME"
-paseo daemon config set pluginsEnabled true --home "$WP_HOME"
-paseo daemon start --home "$WP_HOME"
-paseo plugin install "$PWD" --home "$WP_HOME"
+npm run dev:setup
 ```
 
-Then open the app at `http://127.0.0.1:6790`, or add that address as a host in the Paseo desktop app.
+This creates a separate Paseo instance in `.paseo-dev/` (gitignored), starts it on `127.0.0.1:6790` with the web app on, and the relay and voice features off, and installs this directory as a plugin. Open <http://127.0.0.1:6790>, or add that address as a host in a Paseo app.
 
-After each change:
+| Command                                        | Does                                             |
+| ---------------------------------------------- | ------------------------------------------------ |
+| `npm run dev:reload`                           | Typechecks and reloads the plugin after a change |
+| `npm run dev:logs`                             | Shows server output and load errors              |
+| `npm run dev:status`                           | Shows the daemon and plugin state                |
+| `npm run dev:stop` / `dev:start`               | Stops or starts the daemon                       |
+| `npx paseo <command> --home "$PWD/.paseo-dev"` | Any other Paseo command                          |
 
-```bash
-npm run typecheck
-paseo plugin reload waypoint --home "$WP_HOME"
-paseo plugin logs waypoint --home "$WP_HOME"   # server output and load errors
-```
+Client-side errors appear in the app (browser developer tools for the web app), not in the plugin logs. To start over, run `npm run dev:stop` and delete `.paseo-dev/`.
 
-Client-side errors appear in the app (browser developer tools for the web UI), not in the plugin logs. Plugins run unsandboxed with your user's permissions.
-
-To test the engine, point a Paseo project at a throwaway GitHub repository. It creates branches, pull requests and, in `auto` mode, merges.
-
-To stop the development daemon: `paseo daemon stop --home "$WP_HOME"`.
+The instance has its own data, but not its own machine: agents use your installed provider CLIs and their logins, and plugins run unsandboxed with your user's permissions. To test the engine, add a throwaway GitHub repository, cloned outside this one, as a project. The engine creates branches, pull requests and, in `auto` mode, merges.

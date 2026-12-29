@@ -12,3 +12,7 @@ dist/
 
 # Design references
 docs/
+
+# Local Paseo instance for development
+.paseo-dev/
+

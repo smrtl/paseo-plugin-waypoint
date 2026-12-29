@@ -1,0 +1,8 @@
+{
+  "id": "waypoint",
+  "name": "Waypoint",
+  "description": "Task management and automated execution for Paseo.",
+  "requirements": {
+    "paseo": ">=0.23.0"
+  }
+}
