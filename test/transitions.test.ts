@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { answer, detach, flag, forceDone, moveBlocker, retry, sendBackToRework, setStatus } from "../core/manual";
-import { STATUSES, type Status, type Surface } from "../core/model";
-import { accept, dismiss } from "../core/proposals";
+import { answer, detach, flag, forceDone, moveBlocker, retry, sendBackToRework, setStatus } from "../shared/core/manual";
+import { STATUSES, type Status, type Surface } from "../shared/core/model";
+import { accept, dismiss } from "../shared/core/proposals";
 import { refused, World } from "./support";
 
 const move = (w: World, id: string, to: Status, surface: Surface = "ui") =>

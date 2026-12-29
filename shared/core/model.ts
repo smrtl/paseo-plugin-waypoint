@@ -157,7 +157,8 @@ export interface Comment {
 }
 
 export interface Activity {
-  taskId: string;
+  /** Null for project-level entries, such as preset edits. */
+  taskId: string | null;
   at: string;
   actor: Actor;
   kind: string;

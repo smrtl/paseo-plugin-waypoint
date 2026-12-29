@@ -1,12 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { blocks, waitingOn } from "../core/dependencies";
-import { DEFAULT_SETTINGS } from "../core/model";
-import { nextReady, readyTasks } from "../core/ordering";
-import { phase, type Live } from "../core/phase";
-import { propose, similarTasks } from "../core/proposals";
-import { addComment, createTask, updateTask } from "../core/tasks";
+import { blocks, waitingOn } from "../shared/core/dependencies";
+import { DEFAULT_SETTINGS } from "../shared/core/model";
+import { nextReady, readyTasks } from "../shared/core/ordering";
+import { phase, type Live } from "../shared/core/phase";
+import { propose, similarTasks } from "../shared/core/proposals";
+import { addComment, createTask, updateTask } from "../shared/core/tasks";
 import { dev, refused, World } from "./support";
 
 describe("creating tasks", () => {
@@ -166,7 +166,7 @@ describe("proposals (4.8)", () => {
 
 describe("portability", () => {
   it("core imports only itself", () => {
-    const dir = join(__dirname, "../core");
+    const dir = join(__dirname, "../shared/core");
     for (const file of readdirSync(dir)) {
       const source = readFileSync(join(dir, file), "utf8");
       for (const [, from] of source.matchAll(/(?:from|import)\s*\(?\s*"([^"]+)"/g)) {

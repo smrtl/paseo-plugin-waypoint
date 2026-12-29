@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { attachExisting, createAttached } from "../core/adopt";
-import { requestInput, requestReview, submitReview } from "../core/agents";
-import type { Finding } from "../core/model";
-import { pullRequestEvent, type PrEvent } from "../core/pull-requests";
+import { attachExisting, createAttached } from "../shared/core/adopt";
+import { requestInput, requestReview, submitReview } from "../shared/core/agents";
+import type { Finding } from "../shared/core/model";
+import { pullRequestEvent, type PrEvent } from "../shared/core/pull-requests";
 import { dev, engine, person, refused, reviewer, World } from "./support";
 
 const blocking: Finding = { id: "f1", severity: "blocking", location: "a.ts:1", text: "Broken" };

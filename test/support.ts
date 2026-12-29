@@ -1,7 +1,7 @@
 import { expect } from "vitest";
-import type { Context, Project, Result, State } from "../core/change";
-import { DEFAULT_SETTINGS, type Actor, type Comment, type Effect, type Settings, type Task } from "../core/model";
-import { emptyExecution } from "../core/tasks";
+import type { Context, Project, Result, State } from "../shared/core/change";
+import { DEFAULT_SETTINGS, type Actor, type Comment, type Effect, type Settings, type Task } from "../shared/core/model";
+import { emptyExecution } from "../shared/core/tasks";
 
 export const person: Actor = { kind: "person", name: "sam" };
 export const dev: Actor = { kind: "agent", session: "dev-1" };

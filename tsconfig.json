@@ -12,5 +12,5 @@
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true
   },
-  "include": ["index.*.ts", "index.*.tsx", "client", "server", "shared", "core", "adapters", "surfaces", "test"]
+  "include": ["index.*.ts", "index.*.tsx", "client", "server", "shared", "test"]
 }
