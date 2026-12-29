@@ -2,7 +2,7 @@
 
 A [Paseo](https://paseo.sh) plugin for task management and automated execution: a small Linear-like tracker that humans and agents share, plus an engine that runs developer and reviewer agents and takes each task to a merged pull request.
 
-**Status:** early. Tasks can be planned and managed through the CLI, MCP and agent tools. The app screen only adds projects and lists their tasks; the board comes next, and no engine runs agents yet.
+**Status:** early. Tasks can be planned and managed through the CLI, MCP and agent tools. In the app you can manage projects and their settings and see their tasks. The board and editing tasks in the app come next, and no engine runs agents yet.
 
 ## Documentation
 
@@ -39,7 +39,7 @@ This creates a separate Paseo instance in `.paseo-dev/` (gitignored), starts it 
 
 Client-side errors appear in the app (browser developer tools for the web app), not in the plugin logs. To start over, run `npm run dev:stop` and delete `.paseo-dev/`.
 
-Once it runs, open Waypoint in the sidebar, type a prefix and pick a project to track. Then ask an agent in that project to plan work in Waypoint; the first time, its provider may ask you to allow the tool.
+Once it runs, open **Waypoint** in the sidebar and add projects under **Projects**. It shows the tasks of all of them; a **Waypoint** tab in a workspace (from the tab bar's **+**) shows that project only. Then ask an agent in that project to plan work in Waypoint; the first time, its provider may ask you to allow the tool.
 
 ### CLI and MCP
 

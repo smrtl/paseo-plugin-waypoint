@@ -110,6 +110,11 @@ export function createDispatcher(service: Service) {
       return service.updateProject(caller.actor, id, { ...patch, settings: settings as Partial<Settings> });
     },
 
+    "project.remove": async (input, caller) => {
+      service.removeProject(caller.actor, (await findProject(input.project, caller)).id);
+      return {};
+    },
+
     "preset.list": async (input, caller) => service.listPresets((await findProject(input.project, caller)).id),
     "preset.get": async (input, caller) => {
       const { id } = await findProject(input.project, caller);
@@ -167,7 +172,9 @@ export function createDispatcher(service: Service) {
       const tasks = service.listTasks(id);
       return tasks
         .filter((t) =>
-          input.status ? t.status === input.status : t.status !== "proposed" && t.status !== "cancelled",
+          input.status
+            ? t.status === input.status
+            : input.all || (t.status !== "proposed" && t.status !== "cancelled"),
         )
         .filter((t) => !input.label || t.labels.includes(input.label))
         .sort((a, b) => a.rank - b.rank)

@@ -18,9 +18,9 @@ describe("the operation table", () => {
   const rows: [row: string, access: "all" | "ui" | "none", ops: OperationName[]][] = [
     ["`engine` start, pause, stop now", "ui", []],
     [
-      "`project` create, update, `preset`",
+      "`project` create, update, remove, `preset`",
       "ui",
-      ["project.create", "project.update", "preset.create", "preset.update", "preset.delete", "preset.set-default"],
+      ["project.create", "project.update", "project.remove", "preset.create", "preset.update", "preset.delete", "preset.set-default"],
     ],
     [
       "`task` create",
@@ -138,6 +138,21 @@ describe("surfaces", () => {
     await expect(call("task.get", { key: "ONE-2" }, agent)).resolves.toMatchObject({
       subtasks: [{ key: "ONE-3", parent: "ONE-2" }],
     });
+  });
+
+  it("tracks several projects, and removes one without losing its tasks", async () => {
+    await track("paseo-2", "TWO");
+    await call("task.create", { title: "Kept", project: "TWO" }, app);
+    await call("project.update", { project: "TWO", prefix: "NEW" }, app);
+    await expect(call("task.get", { key: "TWO-1" }, app)).resolves.toMatchObject({ key: "NEW-1" });
+
+    await call("project.remove", { project: "NEW" }, app);
+    await expect(call("project.list", {}, app)).resolves.toMatchObject([{ prefix: "ONE" }]);
+    await expect(call("task.get", { key: "NEW-1" }, app)).rejects.toThrow(/No task/);
+    await expect(track("paseo-3", "NEW")).rejects.toThrow(/taken/);
+
+    await track("paseo-2", "NEW");
+    await expect(call("task.get", { key: "NEW-1" }, app)).resolves.toMatchObject({ title: "Kept" });
   });
 
   it("checks a preset's model against the host", async () => {

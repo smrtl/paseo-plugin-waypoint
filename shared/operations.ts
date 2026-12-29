@@ -88,6 +88,7 @@ export const OPERATIONS = {
     prefix: z.string().optional(),
     settings: z.record(z.string(), z.unknown()).optional(),
   }),
+  "project.remove": write(APP, "Remove a project from Waypoint, keeping its data", { project: z.string() }),
   "preset.list": read(ALL, "List agent presets", { project }),
   "preset.get": read(ALL, "Show one agent preset", { project, name: z.string() }),
   "preset.create": write(APP, "Create an agent preset", { project: z.string(), name: z.string(), ...preset }),
@@ -126,6 +127,7 @@ export const OPERATIONS = {
     project,
     status: status.optional(),
     label: z.string().optional(),
+    all: z.boolean().optional().describe("Include proposals and cancelled tasks"),
   }),
   "task.next": read(ALL, "Show the next ready task", { project }),
   "task.update": write(ALL, "Edit a task. Content is frozen while an agent works on it", {

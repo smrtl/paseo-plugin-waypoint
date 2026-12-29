@@ -9,6 +9,8 @@ export interface ProjectRecord extends Project {
   defaultDeveloperPreset: string;
   defaultReviewerPreset: string;
   createdAt: string;
+  /** Set while the project is removed from Waypoint. Its data is kept, so it can be added back. */
+  removedAt?: string | null;
 }
 
 export interface Preset {

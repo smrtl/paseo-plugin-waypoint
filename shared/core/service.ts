@@ -41,10 +41,11 @@ export class Service {
 
   // Projects
 
-  listProjects = (): ProjectRecord[] => this.storage.projects();
+  listProjects = (): ProjectRecord[] => this.storage.projects().filter((p) => !p.removedAt);
 
   getProject(id: string): ProjectRecord {
-    return this.storage.project(id) ?? fail("not_found", `No project ${id}`);
+    const project = this.storage.project(id);
+    return project && !project.removedAt ? project : fail("not_found", `No project ${id}`);
   }
 
   createProject(
@@ -53,7 +54,10 @@ export class Service {
   ): ProjectRecord {
     return this.write((touch) => {
       const existing = this.storage.projects().find((p) => p.paseoProjectId === input.paseoProjectId);
-      if (existing) fail("not_allowed", `That Paseo project is already tracked as ${existing.name}`);
+      if (existing) {
+        if (!existing.removedAt) fail("not_allowed", `That Paseo project is already tracked as ${existing.name}`);
+        return this.restore(actor, existing, input, touch);
+      }
       const project: ProjectRecord = {
         id: this.newId(),
         paseoProjectId: input.paseoProjectId,
@@ -96,6 +100,20 @@ export class Service {
       this.note(id, actor, "project_updated", Object.keys(patch).join(", "));
       touch(id);
       return project;
+    });
+  }
+
+  /** Hides the project and keeps its data. Adding the same Paseo project again brings it back. */
+  removeProject(actor: Actor, id: string): void {
+    this.write((touch) => {
+      const project = this.getProject(id);
+      const busy = this.storage.tasks(id).filter((t) => t.execution?.attachment);
+      if (busy.length) {
+        fail("not_allowed", `Agents are attached to ${busy.map((t) => t.key).join(", ")}. Detach them first`);
+      }
+      this.storage.saveProject({ ...project, automation: "paused", removedAt: this.now() });
+      this.note(id, actor, "project_removed", project.name);
+      touch(id);
     });
   }
 
@@ -174,7 +192,8 @@ export class Service {
     const found = projectId
       ? this.storage.locateNumber(projectId, Number(key![2]))
       : this.storage.locateTask(ref);
-    return found ?? fail("not_found", `No task ${ref}`);
+    if (!found || this.storage.project(found.projectId)?.removedAt) fail("not_found", `No task ${ref}`);
+    return found;
   }
 
   listTasks = (projectId: string): Task[] => this.storage.tasks(projectId);
@@ -255,6 +274,25 @@ export class Service {
       }
     }
     return result;
+  }
+
+  private restore(
+    actor: Actor,
+    removed: ProjectRecord,
+    input: { name: string; prefix: string },
+    touch: (projectId: string) => void,
+  ): ProjectRecord {
+    const project: ProjectRecord = {
+      ...removed,
+      name: requireName(input.name),
+      prefix: this.freePrefix(input.prefix, removed.id),
+      removedAt: null,
+    };
+    this.storage.saveProject(project);
+    this.storage.claimPrefix(project.prefix, project.id);
+    this.note(project.id, actor, "project_restored", project.name);
+    touch(project.id);
+    return project;
   }
 
   private note(projectId: string, actor: Actor, kind: string, detail: string): void {
