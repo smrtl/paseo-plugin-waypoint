@@ -22,14 +22,14 @@ export type Navigation = PluginScreenProps["navigation"];
 
 export function AttentionBox(props: {
   theme: PluginTheme;
-  task: Pick<TaskSummary, "key" | "attention" | "session" | "permission" | "lastActivity" | "approval" | "merge">;
+  task: Pick<TaskSummary, "key" | "attention" | "session" | "permission" | "approval" | "merge">;
   act: Act;
   navigation?: Navigation;
   /** Above the message, for a list of several. */
   children?: React.ReactNode;
 }) {
   const { theme, act, navigation } = props;
-  const { key, session, permission, lastActivity, approval, merge } = props.task;
+  const { key, session, permission, approval, merge } = props.task;
   const attention = props.task.attention!;
   const { text, muted, row } = styles(theme);
   const [reply, setReply] = useState("");
@@ -70,9 +70,6 @@ export function AttentionBox(props: {
       ) : null}
       {merging && merge?.newCommits ? (
         <Text style={[text, { fontWeight: "600" }]}>New commits since approval. They have not been reviewed.</Text>
-      ) : null}
-      {!merging && lastActivity ? (
-        <Text style={spaced(muted)} numberOfLines={3}>Agent: {lastActivity}</Text>
       ) : null}
       <Text style={muted}>Waiting {since(attention.since)}</Text>
       {asking ? null : <Field key={sent} theme={theme} label="Reply or instructions" onChange={setReply} />}

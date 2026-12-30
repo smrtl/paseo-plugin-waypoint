@@ -53,8 +53,6 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 export class Engine {
   private observed = new Map<string, Observation>();
-  /** Of the agents on tasks that need input. */
-  private readonly lastSaid = new Map<string, string>();
   private readonly idleSince = new Map<string, number>();
   /** By project, then by `source:taskId`. */
   private readonly errors = new Map<string, Map<string, string>>();
@@ -148,11 +146,6 @@ export class Engine {
             this.idleSince.set(attachment.session, idleSince);
           } else this.idleSince.delete(attachment.session);
           next.set(task.id, { ...seen, idleSince });
-          if (task.attention) {
-            const said = await runtime.lastActivity(attachment.session).catch(() => null);
-            if (said && said !== this.lastSaid.get(task.id)) changed.push([project.id, task.id]);
-            if (said) this.lastSaid.set(task.id, said);
-          } else this.lastSaid.delete(task.id);
           if (seen.permission?.id !== this.observed.get(task.id)?.permission?.id) {
             changed.push([project.id, task.id]);
           }
@@ -656,7 +649,6 @@ export class Engine {
   /** What the surfaces show of a task's agent beyond its stored state. */
   live(taskId: string): {
     permission: PermissionRequest | null;
-    lastActivity: string | null;
     merge: MergeState | null;
   } {
     const task = this.deps.service.getTask(taskId);
@@ -667,7 +659,6 @@ export class Engine {
         ? { checks: pr.checks, conflict: pr.conflict, blocked: pr.blocked, newCommits: !!head && pr.sha !== head }
         : null,
       permission: this.observed.get(taskId)?.permission ?? null,
-      lastActivity: this.lastSaid.get(taskId) ?? null,
     };
   }
 

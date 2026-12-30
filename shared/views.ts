@@ -39,8 +39,6 @@ export interface TaskSummary {
   session: string | null;
   /** What its agent asks to be allowed to do. */
   permission: PermissionRequest | null;
-  /** What the agent last did, for a task that needs input. */
-  lastActivity: string | null;
   /** The approving review, while the merge is waiting. */
   approval: string | null;
   merge: MergeState | null;

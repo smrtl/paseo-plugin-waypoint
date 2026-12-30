@@ -52,7 +52,6 @@ export class FakeWorld {
         agent.state = "working";
         agent.lastActivityAt = null;
       }),
-    lastActivity: async (session) => (this.agents.has(session) ? "Working on it" : null),
     answerPermission: async (session, requestId, allow) => {
       this.answered.push({ session, requestId, allow });
       this.agents.get(session)!.permission = null;

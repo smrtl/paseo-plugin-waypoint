@@ -14,8 +14,6 @@ export interface AgentRuntime {
     labels: Record<string, string>;
   }): Promise<void>;
   send(session: string, text: string): Promise<void>;
-  /** What it last said or did, in a line or two. */
-  lastActivity(session: string): Promise<string | null>;
   answerPermission(session: string, requestId: string, allow: boolean): Promise<void>;
   cancel(session: string): Promise<void>;
 }
