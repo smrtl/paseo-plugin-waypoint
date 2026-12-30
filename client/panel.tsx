@@ -1,8 +1,8 @@
 // The Waypoint tab of a workspace: only that workspace's project.
 import { useWorkspace, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { useState } from "react";
 import { Text, View } from "react-native";
 import { useAddProject, useProjects } from "./data";
+import { Presets } from "./presets";
 import { ProjectSettings } from "./settings";
 import { Tracker } from "./tracker";
 import { Button, styles } from "./ui";
@@ -11,8 +11,6 @@ export function WaypointPanel({ theme, layout, workspaceId, navigation }: Plugin
   const paseoProjectId = useWorkspace(workspaceId, (w) => w.projectId);
   const { projects, paseo } = useProjects();
   const add = useAddProject();
-  // Remounting the settings returns to the form after it closes itself.
-  const [visit, setVisit] = useState(0);
   const { muted, error } = styles(theme);
   const project = projects.data?.find((p) => p.paseoProjectId === paseoProjectId);
   const untracked = paseo.data?.find((p) => p.id === paseoProjectId);
@@ -30,8 +28,9 @@ export function WaypointPanel({ theme, layout, workspaceId, navigation }: Plugin
           {
             label: "Project settings",
             icon: "Settings",
-            content: <ProjectSettings key={visit} theme={theme} project={project} onClose={() => setVisit((n) => n + 1)} />,
+            content: <ProjectSettings theme={theme} project={project} />,
           },
+          { label: "Agent presets", icon: "Bot", content: <Presets theme={theme} /> },
         ]}
       />
     );

@@ -185,7 +185,7 @@ describe("surfaces", () => {
   });
 
   it("checks a preset's model against the host", async () => {
-    const preset = { project: "ONE", name: "Fast" };
+    const preset = { name: "Fast" };
     await expect(call("preset.create", { ...preset, provider: "claude/nope" }, app)).rejects.toThrow(/no model/);
     await expect(call("preset.create", { ...preset, provider: "claude/haiku" }, app)).resolves.toMatchObject({ name: "Fast" });
   });

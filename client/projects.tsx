@@ -7,6 +7,7 @@ import { useMutation } from "@tanstack/react-query";
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import { useAddProject, useRefresh, type PaseoProject } from "./data";
+import { FORM_WIDTH } from "./form";
 import { Button, Field, styles } from "./ui";
 
 export function Projects(props: {
@@ -32,7 +33,7 @@ export function Projects(props: {
   const row = { flexDirection: "row" as const, gap: 8, alignItems: "center" as const };
 
   return (
-    <View style={{ gap: 16 }}>
+    <View style={{ gap: 16, width: "100%", maxWidth: FORM_WIDTH }}>
       <View style={{ gap: 8 }}>
         {projects.map((p) => (
           <View key={p.id} style={row}>

@@ -43,7 +43,7 @@ Once it runs, open **Waypoint** in the sidebar and add projects (under ⋯ > **M
 
 ### Running agents
 
-In a project's settings, choose a model for the **Developer** preset and save. Put a small task in **To Do**, then open **Paused** in the top bar and press **Start**. Each task gets its own worktree, branch and agent; the agent opens a pull request and reports, and merging it on GitHub marks the task done. **Pause** stops new work, **Stop now** also cancels running turns. In the provider's default mode an agent asks before editing files or running commands, and the task shows **needs input** until you answer in its conversation.
+Under ⋯ > **Agent presets**, choose a model for the **Developer** preset and save. Put a small task in **To Do**, then open **Paused** in the top bar and press **Start**. Each task gets its own worktree, branch and agent; the agent opens a pull request and reports, and merging it on GitHub marks the task done. **Pause** stops new work, **Stop now** also cancels running turns. In the provider's default mode an agent asks before editing files or running commands, and the task shows **needs input** until you answer in its conversation.
 
 ### CLI and MCP
 

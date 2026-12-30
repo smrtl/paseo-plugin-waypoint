@@ -50,11 +50,11 @@ export function useTasks(projects: ProjectRecord[]) {
   };
 }
 
-export function usePresets(projectId: string) {
+export function usePresets() {
   const listPresets = useRpc(RPC["preset.list"]);
   return useQuery({
-    queryKey: ["waypoint", "presets", projectId],
-    queryFn: () => listPresets({ project: projectId }) as Promise<Preset[]>,
+    queryKey: ["waypoint", "presets"],
+    queryFn: () => listPresets({}) as Promise<Preset[]>,
   });
 }
 

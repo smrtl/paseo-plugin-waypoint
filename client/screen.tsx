@@ -4,6 +4,7 @@ import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { useProjects } from "./data";
+import { Presets } from "./presets";
 import { Projects } from "./projects";
 import { ProjectSettings } from "./settings";
 import { Tracker } from "./tracker";
@@ -36,7 +37,13 @@ export function WaypointScreen({ theme, layout, navigation }: PluginScreenProps)
         {projects.isPending ? (
           <Text style={muted}>Loading…</Text>
         ) : editing ? (
-          <ProjectSettings theme={theme} project={editing} onClose={() => setSettingsFor(null)} />
+          <ProjectSettings
+            key={editing.id}
+            theme={theme}
+            project={editing}
+            onClose={() => setSettingsFor(null)}
+            onArchived={() => setSettingsFor(null)}
+          />
         ) : (
           <View>{manage}</View>
         )}
@@ -50,7 +57,10 @@ export function WaypointScreen({ theme, layout, navigation }: PluginScreenProps)
       scope="all"
       navigation={navigation}
       projects={all}
-      pages={[{ label: "Manage projects", icon: "Settings", content: manage }]}
+      pages={[
+        { label: "Manage projects", icon: "Settings", content: manage },
+        { label: "Agent presets", icon: "Bot", content: <Presets theme={theme} /> },
+      ]}
     />
   );
 }

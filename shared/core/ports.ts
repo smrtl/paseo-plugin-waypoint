@@ -13,9 +13,9 @@ export interface ProjectRecord extends Project {
   archivedAt?: string | null;
 }
 
+/** Shared by all projects; each project names its defaults. */
 export interface Preset {
   id: string;
-  projectId: string;
   name: string;
   description: string;
   /** `provider/model`. Empty until the user fills it in. */
@@ -56,7 +56,7 @@ export interface Storage {
   addActivity(projectId: string, activity: Activity): void;
   activity(projectId: string, taskId?: string): Activity[];
 
-  presets(projectId: string): Preset[];
+  presets(): Preset[];
   savePreset(preset: Preset): void;
   deletePreset(id: string): void;
 

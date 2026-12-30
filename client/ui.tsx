@@ -306,19 +306,26 @@ export function Dropdown<V extends string>(props: {
   caption?: string;
   muted?: boolean;
   textStyle?: object;
+  /** Framed like an input, for forms. */
+  boxed?: boolean;
 }) {
-  const { theme } = props;
+  const { theme, boxed } = props;
   const { text, muted } = styles(theme);
   const chosen = props.options.find((o) => o.value === props.value);
   return (
     <Popover
       theme={theme}
       label={`${props.label}: ${chosen?.label ?? ""}`}
-      triggerStyle={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, paddingHorizontal: 2 }}
+      width={boxed ? 320 : undefined}
+      triggerStyle={
+        boxed
+          ? { flexDirection: "row", alignItems: "center", gap: 6, padding: 8, borderRadius: 6, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }
+          : { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, paddingHorizontal: 2 }
+      }
       trigger={
         <>
           {chosen?.icon ? <Icon name={chosen.icon} size={14} color={chosen.color ?? theme.colors.foregroundMuted} /> : null}
-          <Text style={[props.muted ? muted : text, props.textStyle]} numberOfLines={1}>
+          <Text style={[props.muted ? muted : text, boxed ? { flex: 1 } : null, props.textStyle]} numberOfLines={1}>
             {props.caption ?? chosen?.label ?? props.label}
           </Text>
           <Icon name="ChevronDown" size={12} color={theme.colors.foregroundMuted} />

@@ -148,24 +148,19 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       return {};
     },
 
-    "preset.list": async (input, caller) => service.listPresets((await findProject(input.project, caller)).id),
-    "preset.get": async (input, caller) => {
-      const { id } = await findProject(input.project, caller);
-      return service.listPresets(id).find((p) => p.name === input.name) ?? fail("not_found", `No preset ${input.name}`);
-    },
-    "preset.create": async ({ project, ...preset }, caller) => {
-      const { id } = await findProject(project, caller);
+    "preset.list": async () => service.listPresets(),
+    "preset.get": async (input) =>
+      service.listPresets().find((p) => p.name === input.name) ?? fail("not_found", `No preset ${input.name}`),
+    "preset.create": async (preset, caller) => {
       if (preset.provider) await caller.host.checkProvider(preset.provider);
-      return service.createPreset(caller.actor, id, preset);
+      return service.createPreset(caller.actor, preset);
     },
-    "preset.update": async ({ project, name, newName, ...patch }, caller) => {
-      const { id } = await findProject(project, caller);
+    "preset.update": async ({ name, newName, ...patch }, caller) => {
       if (patch.provider) await caller.host.checkProvider(patch.provider);
-      return service.updatePreset(caller.actor, id, name, newName ? { ...patch, name: newName } : patch);
+      return service.updatePreset(caller.actor, name, newName ? { ...patch, name: newName } : patch);
     },
     "preset.delete": async (input, caller) => {
-      const { id } = await findProject(input.project, caller);
-      service.deletePreset(caller.actor, id, input.name);
+      service.deletePreset(caller.actor, input.name);
       return {};
     },
     "preset.set-default": async (input, caller) => {

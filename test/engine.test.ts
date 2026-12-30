@@ -41,7 +41,7 @@ beforeEach(() => {
   world = new FakeWorld();
   engine = build();
   projectId = service.createProject(person, { paseoProjectId: "p", name: "P", prefix: "PRJ" }).id;
-  service.updatePreset(person, projectId, "Developer", { provider: "claude/m", prompt: "Be brief." });
+  service.updatePreset(person, "Developer", { provider: "claude/m", prompt: "Be brief." });
   engine.start(projectId);
 });
 
@@ -156,10 +156,10 @@ describe("starting work", () => {
     expect(task(id).status).toBe("todo");
     expect(engine.status(projectId).errors).toEqual([{ key: "PRJ-1", message: "`gh` is not logged in" }]);
     world.forgeProblem = null;
-    service.updatePreset(person, projectId, "Developer", { provider: "" });
+    service.updatePreset(person, "Developer", { provider: "" });
     await tick();
     expect(engine.status(projectId).errors[0].message).toMatch(/Choose a model/);
-    service.updatePreset(person, projectId, "Developer", { provider: "claude/m" });
+    service.updatePreset(person, "Developer", { provider: "claude/m" });
     await tick();
     expect(task(id).status).toBe("in_progress");
     expect(engine.status(projectId).errors).toEqual([]);

@@ -323,19 +323,18 @@ export function Tracker(props: {
   );
 
   const detail = open && (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin }}>
-      <Detail
-        key={open.id}
-        theme={theme}
-        id={open.id}
-        editing={open.edit}
-        projects={projects}
-        act={act}
-        navigation={props.navigation}
-        onOpen={onOpen}
-        onClose={() => setOpen(null)}
-      />
-    </ScrollView>
+    <Detail
+      key={open.id}
+      theme={theme}
+      id={open.id}
+      editing={open.edit}
+      projects={projects}
+      act={act}
+      navigation={props.navigation}
+      onOpen={onOpen}
+      onClose={() => setOpen(null)}
+      margin={margin}
+    />
   );
 
   return (

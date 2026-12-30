@@ -1,7 +1,7 @@
 // Everything about one task (spec 11.5). A side panel when wide, a full page when narrow.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
-import { ExternalLink, Icon, Markdown, TextInput } from "@getpaseo/plugin/client/ui";
+import { ExternalLink, Icon, Markdown, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -29,8 +29,9 @@ export function Detail(props: {
   navigation?: Navigation;
   onOpen(id: string): void;
   onClose(): void;
+  margin: number;
 }) {
-  const { theme, id, act } = props;
+  const { theme, id, act, margin } = props;
   const getTask = useRpc(RPC["task.get"]);
   const query = useQuery({
     queryKey: ["waypoint", "task", id],
@@ -38,17 +39,21 @@ export function Detail(props: {
   });
   const { muted, error } = styles(theme);
   return (
-    <View style={{ gap: 14 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <View
+        style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: margin, paddingVertical: 8, borderBottomWidth: 1, borderColor: theme.colors.border }}
+      >
         <Text style={muted}>{query.data?.key}</Text>
         <IconButton theme={theme} icon="X" label="Close task" onPress={props.onClose} />
       </View>
-      {query.error ? <Text style={error}>{query.error.message}</Text> : null}
-      {query.data ? (
-        <Body key={query.data.id} {...props} task={query.data} act={act} />
-      ) : query.isPending ? (
-        <Text style={muted}>Loading…</Text>
-      ) : null}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 14 }}>
+        {query.error ? <Text style={error}>{query.error.message}</Text> : null}
+        {query.data ? (
+          <Body key={query.data.id} {...props} task={query.data} act={act} />
+        ) : query.isPending ? (
+          <Text style={muted}>Loading…</Text>
+        ) : null}
+      </ScrollView>
     </View>
   );
 }
@@ -72,7 +77,7 @@ function Body(props: {
   const [reply, setReply] = useState("");
   const key = task.id;
   const project = props.projects.find((p) => task.key.startsWith(`${p.prefix}-`));
-  const presets = usePresets(project?.id ?? "");
+  const presets = usePresets();
   const siblings = useTasks(project ? [project] : []).tasks;
   const sub = !!task.parent;
 
@@ -167,7 +172,7 @@ function Body(props: {
       {task.status === "proposed" ? (
         <Section theme={theme} title="Proposal">
           <Text style={text}>{task.proposal?.rationale}</Text>
-          <Text style={muted}>Accept or dismiss it under Proposals.</Text>
+          <Text style={muted}>Accept or dismiss it in the Inbox.</Text>
         </Section>
       ) : null}
 

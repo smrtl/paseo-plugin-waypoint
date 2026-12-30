@@ -1,46 +1,59 @@
-// Agent presets of one project (spec 5): who runs a task, and with which instructions.
+// The agent presets, one list for all projects (spec 3.1): who runs a task, and with which instructions.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { usePaseo } from "@getpaseo/plugin/client";
-import { SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import type { Preset, ProjectRecord } from "../shared/core/ports";
-import { useAct, usePresets } from "./data";
+import { useAct, usePresets, useProjects } from "./data";
+import { FORM_WIDTH, FormRow, Select } from "./form";
 import { Button, Field, styles } from "./ui";
 
-export function Presets({ theme, project }: { theme: PluginTheme; project: ProjectRecord }) {
-  const presets = usePresets(project.id);
+export function Presets({ theme }: { theme: PluginTheme }) {
+  const presets = usePresets();
+  const projects = useProjects().projects.data ?? [];
   const [editing, setEditing] = useState<string | null>(null);
   const { text, muted, row } = styles(theme);
+  const usedBy = (name: string, field: keyof ProjectRecord) =>
+    projects.filter((p) => p[field] === name).map((p) => p.prefix);
   return (
-    <SettingsSection title="Agent presets">
-      {presets.data?.map((preset) =>
-        editing === preset.id ? (
-          <Editor key={preset.id} theme={theme} project={project} preset={preset} onClose={() => setEditing(null)} />
-        ) : (
-          <View key={preset.id} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+    <View style={{ gap: 10, width: "100%", maxWidth: FORM_WIDTH }}>
+      <Text style={muted}>Shared by all projects. Each project picks its default developer and reviewer in its settings.</Text>
+      {presets.data?.map((preset) => {
+        if (editing === preset.id) {
+          return <Editor key={preset.id} theme={theme} preset={preset} onClose={() => setEditing(null)} />;
+        }
+        const uses = [
+          ["developer", usedBy(preset.name, "defaultDeveloperPreset")] as const,
+          ["reviewer", usedBy(preset.name, "defaultReviewerPreset")] as const,
+        ].flatMap(([role, where]) => (where.length ? [`Default ${role} in ${where.join(", ")}`] : []));
+        return (
+          <View
+            key={preset.id}
+            style={{ flexDirection: "row", gap: 8, alignItems: "center", padding: 10, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border }}
+          >
             <View style={{ flex: 1 }}>
-              <Text style={text}>{preset.name}</Text>
+              <Text style={[text, { fontWeight: "600" }]}>{preset.name}</Text>
               <Text style={muted}>{preset.provider || "No model chosen yet"}</Text>
+              {uses.length ? <Text style={muted}>{uses.join(" · ")}</Text> : null}
             </View>
             <Button theme={theme} label="Edit" onPress={() => setEditing(preset.id)} />
           </View>
-        ),
-      )}
+        );
+      })}
       {editing === "new" ? (
-        <Editor theme={theme} project={project} onClose={() => setEditing(null)} />
+        <Editor theme={theme} onClose={() => setEditing(null)} />
       ) : (
         <View style={row}>
           <Button theme={theme} label="New preset" onPress={() => setEditing("new")} />
         </View>
       )}
-    </SettingsSection>
+    </View>
   );
 }
 
-function Editor(props: { theme: PluginTheme; project: ProjectRecord; preset?: Preset; onClose(): void }) {
-  const { theme, project, preset } = props;
+function Editor(props: { theme: PluginTheme; preset?: Preset; onClose(): void }) {
+  const { theme, preset } = props;
   const act = useAct();
   const { row } = styles(theme);
   const [draft, setDraft] = useState({
@@ -75,20 +88,18 @@ function Editor(props: { theme: PluginTheme; project: ProjectRecord; preset?: Pr
     const values = { ...rest, mode: mode.trim() || null, thinking: thinking.trim() || null };
     const saved = preset
       ? await act("preset.update", {
-          project: project.id,
           name: preset.name,
           ...(name !== preset.name && { newName: name }),
           ...values,
         })
-      : await act("preset.create", { project: project.id, name, ...values });
+      : await act("preset.create", { name, ...values });
     if (saved) props.onClose();
   }
 
   return (
     <View style={{ gap: 8, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border }}>
       {fields.map(([field, label]) => (
-        <View key={field} style={{ gap: 4 }}>
-          <Text style={styles(theme).muted}>{label}</Text>
+        <FormRow key={field} theme={theme} label={label}>
           <Field
             theme={theme}
             label={label}
@@ -96,38 +107,47 @@ function Editor(props: { theme: PluginTheme; project: ProjectRecord; preset?: Pr
             multiline={field === "prompt"}
             onChange={(value) => setDraft((d) => ({ ...d, [field]: value }))}
           />
-        </View>
+        </FormRow>
       ))}
-      <SettingsSelect
-        label="Model"
-        value={draft.provider}
-        options={options(
-          "Not chosen",
-          models.map((m) => ({ label: `${m.entry.label ?? m.entry.provider}: ${m.model.label}`, value: m.value })),
-          draft.provider,
-        )}
-        onValueChange={(provider) => setDraft((d) => ({ ...d, provider, mode: "", thinking: "" }))}
-      />
-      <SettingsSelect
-        label="Permission mode"
-        value={draft.mode}
-        options={options(
-          "Provider default",
-          (current?.entry.modes ?? []).map((m) => ({ label: m.label, value: m.id })),
-          draft.mode,
-        )}
-        onValueChange={(mode) => setDraft((d) => ({ ...d, mode }))}
-      />
-      <SettingsSelect
-        label="Thinking level"
-        value={draft.thinking}
-        options={options(
-          "Model default",
-          (current?.model.thinkingOptions ?? []).map((o) => ({ label: o.label, value: o.id })),
-          draft.thinking,
-        )}
-        onValueChange={(thinking) => setDraft((d) => ({ ...d, thinking }))}
-      />
+      <FormRow theme={theme} label="Model">
+        <Select
+          theme={theme}
+          label="Model"
+          value={draft.provider}
+          options={options(
+            "Not chosen",
+            models.map((m) => ({ label: `${m.entry.label ?? m.entry.provider}: ${m.model.label}`, value: m.value })),
+            draft.provider,
+          )}
+          onChange={(provider) => setDraft((d) => ({ ...d, provider, mode: "", thinking: "" }))}
+        />
+      </FormRow>
+      <FormRow theme={theme} label="Permission mode">
+        <Select
+          theme={theme}
+          label="Permission mode"
+          value={draft.mode}
+          options={options(
+            "Provider default",
+            (current?.entry.modes ?? []).map((m) => ({ label: m.label, value: m.id })),
+            draft.mode,
+          )}
+          onChange={(mode) => setDraft((d) => ({ ...d, mode }))}
+        />
+      </FormRow>
+      <FormRow theme={theme} label="Thinking level">
+        <Select
+          theme={theme}
+          label="Thinking level"
+          value={draft.thinking}
+          options={options(
+            "Model default",
+            (current?.model.thinkingOptions ?? []).map((o) => ({ label: o.label, value: o.id })),
+            draft.thinking,
+          )}
+          onChange={(thinking) => setDraft((d) => ({ ...d, thinking }))}
+        />
+      </FormRow>
       <View style={row}>
         <Button theme={theme} selected label="Save preset" onPress={save} />
         <Button theme={theme} label="Cancel" onPress={props.onClose} />
@@ -137,7 +157,7 @@ function Editor(props: { theme: PluginTheme; project: ProjectRecord; preset?: Pr
             danger
             label="Delete preset"
             onPress={async () => {
-              if (await act("preset.delete", { project: project.id, name: preset.name })) props.onClose();
+              if (await act("preset.delete", { name: preset.name })) props.onClose();
             }}
           />
         ) : null}

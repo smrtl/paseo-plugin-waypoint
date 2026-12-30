@@ -19,7 +19,7 @@ export interface ProjectPatch {
   defaultReviewerPreset?: string;
 }
 
-export type PresetInput = Partial<Omit<Preset, "id" | "projectId">> & { name: string };
+export type PresetInput = Partial<Omit<Preset, "id">> & { name: string };
 
 const PREFIX = /^[A-Z][A-Z0-9]{0,9}$/;
 const KEY = /^([A-Za-z][A-Za-z0-9]*)-(\d+)$/;
@@ -72,6 +72,14 @@ export class Service {
         if (!existing.archivedAt) fail("not_allowed", `That Paseo project is already tracked as ${existing.name}`);
         return this.restore(actor, existing, input, touch);
       }
+      // The usual presets, or what the latest project uses if they were renamed.
+      const latest = this.storage.projects().at(-1);
+      const defaultFor = (role: string, used?: string) => {
+        const presets = this.storage.presets();
+        const found = [role, used].find((name) => presets.some((p) => p.name === name));
+        if (!found) this.storage.savePreset(this.newPreset({ name: role }));
+        return found ?? role;
+      };
       const project: ProjectRecord = {
         id: this.newId(),
         paseoProjectId: input.paseoProjectId,
@@ -80,15 +88,12 @@ export class Service {
         nextNumber: 1,
         automation: "paused",
         settings: { ...DEFAULT_SETTINGS },
-        defaultDeveloperPreset: "Developer",
-        defaultReviewerPreset: "Reviewer",
+        defaultDeveloperPreset: defaultFor("Developer", latest?.defaultDeveloperPreset),
+        defaultReviewerPreset: defaultFor("Reviewer", latest?.defaultReviewerPreset),
         createdAt: this.now(),
       };
       this.storage.saveProject(project);
       this.storage.claimPrefix(project.prefix, project.id);
-      for (const name of ["Developer", "Reviewer"]) {
-        this.storage.savePreset(this.newPreset(project.id, { name }));
-      }
       this.note(project.id, actor, "project_created", project.name);
       touch(project.id);
       return project;
@@ -107,7 +112,7 @@ export class Service {
       for (const field of ["defaultDeveloperPreset", "defaultReviewerPreset"] as const) {
         const name = patch[field];
         if (name === undefined) continue;
-        this.requirePreset(id, name);
+        this.requirePreset(name);
         project[field] = name;
       }
       this.storage.saveProject(project);
@@ -161,58 +166,72 @@ export class Service {
 
   // Presets
 
-  listPresets = (projectId: string): Preset[] => this.storage.presets(projectId);
+  listPresets = (): Preset[] => this.storage.presets();
 
-  createPreset(actor: Actor, projectId: string, input: PresetInput): Preset {
+  createPreset(actor: Actor, input: PresetInput): Preset {
     return this.write((touch) => {
-      this.getProject(projectId);
-      this.requireFreeName(projectId, input.name, null);
-      const preset = this.newPreset(projectId, input);
+      this.requireFreeName(input.name, null);
+      const preset = this.newPreset(input);
       this.storage.savePreset(preset);
-      this.note(projectId, actor, "preset_created", preset.name);
-      touch(projectId);
+      this.notePreset(actor, "preset_created", preset.name, touch);
       return preset;
     });
   }
 
-  updatePreset(actor: Actor, projectId: string, name: string, patch: Partial<PresetInput>): Preset {
+  updatePreset(actor: Actor, name: string, patch: Partial<PresetInput>): Preset {
     return this.write((touch) => {
-      const current = this.requirePreset(projectId, name);
+      const current = this.requirePreset(name);
       const preset: Preset = { ...current, ...patch };
       preset.name = requireName(preset.name);
       if (preset.name !== name) {
-        this.requireFreeName(projectId, preset.name, current.id);
-        this.renamePresetReferences(projectId, name, preset.name, touch);
+        this.requireFreeName(preset.name, current.id);
+        this.renamePresetReferences(name, preset.name, touch);
       }
       this.storage.savePreset(preset);
-      this.note(projectId, actor, "preset_updated", `${name}: ${Object.keys(patch).join(", ")}`);
-      touch(projectId);
+      this.notePreset(actor, "preset_updated", `${name}: ${Object.keys(patch).join(", ")}`, touch);
       return preset;
     });
   }
 
-  deletePreset(actor: Actor, projectId: string, name: string): void {
+  deletePreset(actor: Actor, name: string): void {
     this.write((touch) => {
-      const preset = this.requirePreset(projectId, name);
-      const project = this.getProject(projectId);
+      const preset = this.requirePreset(name);
       const uses = (t: Task) => t.developerPreset === name || t.reviewerPreset === name;
-      const tasks = this.storage.tasks(projectId).filter(uses);
-      const open = tasks.filter((t) => t.status !== "done" && t.status !== "cancelled");
-      const users = open.map((t) => t.key);
-      if (project.defaultDeveloperPreset === name) users.unshift("the default developer");
-      if (project.defaultReviewerPreset === name) users.unshift("the default reviewer");
+      const projects = this.storage.projects();
+      const users = projects.flatMap((project) => [
+        ...(project.defaultDeveloperPreset === name ? [`the default developer of ${project.name}`] : []),
+        ...(project.defaultReviewerPreset === name ? [`the default reviewer of ${project.name}`] : []),
+        ...this.storage
+          .tasks(project.id)
+          .filter((t) => uses(t) && t.status !== "done" && t.status !== "cancelled")
+          .map((t) => t.key),
+      ]);
       if (users.length) fail("not_allowed", `${name} is used by ${users.join(", ")}`);
       // Finished tasks fall back to the default if they are ever reopened.
-      for (const task of tasks) {
-        if (task.developerPreset === name) task.developerPreset = null;
-        if (task.reviewerPreset === name) task.reviewerPreset = null;
-        this.storage.saveTask(projectId, { ...task, version: task.version + 1 });
-        touch(projectId, task.id);
+      for (const project of projects) {
+        for (const task of this.storage.tasks(project.id).filter(uses)) {
+          if (task.developerPreset === name) task.developerPreset = null;
+          if (task.reviewerPreset === name) task.reviewerPreset = null;
+          this.storage.saveTask(project.id, { ...task, version: task.version + 1 });
+          touch(project.id, task.id);
+        }
       }
       this.storage.deletePreset(preset.id);
-      this.note(projectId, actor, "preset_deleted", name);
-      touch(projectId);
+      this.notePreset(actor, "preset_deleted", name, touch);
     });
+  }
+
+  /** Every project records it, since any of them may run the preset. */
+  private notePreset(
+    actor: Actor,
+    kind: "preset_created" | "preset_updated" | "preset_deleted",
+    detail: string,
+    touch: (projectId: string, taskId?: string) => void,
+  ): void {
+    for (const project of this.storage.projects()) {
+      this.note(project.id, actor, kind, detail);
+      touch(project.id);
+    }
   }
 
   // Tasks
@@ -262,7 +281,7 @@ export class Service {
         const before = tasks.get(task.id);
         for (const field of ["developerPreset", "reviewerPreset"] as const) {
           const name = task[field];
-          if (name && name !== before?.[field]) this.requirePreset(projectId, name);
+          if (name && name !== before?.[field]) this.requirePreset(name);
         }
         this.storage.saveTask(projectId, task);
         touch(projectId, task.id);
@@ -336,7 +355,7 @@ export class Service {
     return prefix;
   }
 
-  private newPreset(projectId: string, input: PresetInput): Preset {
+  private newPreset(input: PresetInput): Preset {
     return {
       description: "",
       provider: "",
@@ -346,38 +365,34 @@ export class Service {
       ...input,
       name: requireName(input.name),
       id: this.newId(),
-      projectId,
     };
   }
 
-  private requirePreset(projectId: string, name: string): Preset {
-    return (
-      this.storage.presets(projectId).find((p) => p.name === name) ??
-      fail("not_found", `No preset ${name}`)
-    );
+  private requirePreset(name: string): Preset {
+    return this.storage.presets().find((p) => p.name === name) ?? fail("not_found", `No preset ${name}`);
   }
 
-  private requireFreeName(projectId: string, name: string, ownId: string | null): void {
-    const clash = this.storage.presets(projectId).find((p) => p.name === name.trim());
+  private requireFreeName(name: string, ownId: string | null): void {
+    const clash = this.storage.presets().find((p) => p.name === name.trim());
     if (clash && clash.id !== ownId) fail("not_allowed", `There is already a preset ${name}`);
   }
 
   private renamePresetReferences(
-    projectId: string,
     from: string,
     to: string,
     touch: (projectId: string, taskId?: string) => void,
   ): void {
-    const project = this.getProject(projectId);
-    if (project.defaultDeveloperPreset === from) project.defaultDeveloperPreset = to;
-    if (project.defaultReviewerPreset === from) project.defaultReviewerPreset = to;
-    this.storage.saveProject(project);
-    for (const task of this.storage.tasks(projectId)) {
-      if (task.developerPreset !== from && task.reviewerPreset !== from) continue;
-      if (task.developerPreset === from) task.developerPreset = to;
-      if (task.reviewerPreset === from) task.reviewerPreset = to;
-      this.storage.saveTask(projectId, { ...task, version: task.version + 1 });
-      touch(projectId, task.id);
+    for (const project of this.storage.projects()) {
+      if (project.defaultDeveloperPreset === from) project.defaultDeveloperPreset = to;
+      if (project.defaultReviewerPreset === from) project.defaultReviewerPreset = to;
+      this.storage.saveProject(project);
+      for (const task of this.storage.tasks(project.id)) {
+        if (task.developerPreset !== from && task.reviewerPreset !== from) continue;
+        if (task.developerPreset === from) task.developerPreset = to;
+        if (task.reviewerPreset === from) task.reviewerPreset = to;
+        this.storage.saveTask(project.id, { ...task, version: task.version + 1 });
+        touch(project.id, task.id);
+      }
     }
   }
 }

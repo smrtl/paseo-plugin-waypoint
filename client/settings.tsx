@@ -1,21 +1,16 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
-import {
-  SettingsAction,
-  SettingsInput,
-  SettingsSection,
-  SettingsSelect,
-  SettingsSwitch,
-} from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import { usePresets, useRefresh } from "./data";
+import { DangerZone, FORM_WIDTH, FormRow, FormSection, Select, sectionTitle, Toggle } from "./form";
 import { Presets } from "./presets";
-import { Button, styles } from "./ui";
+import { Button, Field, styles } from "./ui";
 
 type NumberKey = {
   [K in keyof Settings]: Settings[K] extends number ? K : never;
@@ -33,30 +28,39 @@ const ADVANCED: [NumberKey, string, number][] = [
   ["idleNudgeAfterMs", "Seconds before an idle agent is nudged", 1000],
   ["maxNudges", "Nudges before asking you", 1],
 ];
+const ADVANCED_KEYS: (keyof Settings)[] = [
+  ...ADVANCED.map(([k]) => k),
+  "mergeMethod",
+  "archiveWorkspaceOnDone",
+  "branchPattern",
+  "baseBranch",
+];
 
 export function ProjectSettings(props: {
   theme: PluginTheme;
   project: ProjectRecord;
-  onClose(): void;
+  /** Absent when something around the settings already leads back. */
+  onClose?(): void;
+  onArchived?(): void;
 }) {
   const { theme, project } = props;
   const update = useRpc(RPC["project.update"]);
   const setDefault = useRpc(RPC["preset.set-default"]);
   const remove = useRpc(RPC["project.archive"]);
   const refresh = useRefresh();
-  const presets = usePresets(project.id);
+  const presets = usePresets();
   const [name, setName] = useState(project.name);
   const [prefix, setPrefix] = useState(project.prefix);
   const [draft, setDraft] = useState<Partial<Settings>>({});
   const [advanced, setAdvanced] = useState(false);
+  const [managing, setManaging] = useState(false);
   const [confirming, setConfirming] = useState(false);
   // Remounts the inputs, which keep their own text, after a reset.
   const [resets, setResets] = useState(0);
   const value = { ...project.settings, ...draft };
   const set = (patch: Partial<Settings>) => setDraft((d) => ({ ...d, ...patch }));
   const dirty = name !== project.name || prefix !== project.prefix || Object.keys(draft).length > 0;
-  const changedAdvanced = [...ADVANCED.map(([k]) => k), "mergeMethod", "archiveWorkspaceOnDone", "branchPattern", "baseBranch"]
-    .filter((k) => value[k as keyof Settings] !== DEFAULT_SETTINGS[k as keyof Settings]).length;
+  const changedAdvanced = ADVANCED_KEYS.filter((k) => value[k] !== DEFAULT_SETTINGS[k]).length;
 
   const save = useMutation({
     mutationFn: () => update({ project: project.id, name, prefix, settings: draft }),
@@ -74,131 +78,178 @@ export function ProjectSettings(props: {
     mutationFn: () => remove({ project: project.id }),
     onSuccess: () => {
       void refresh();
-      props.onClose();
+      props.onArchived?.();
     },
   });
   const failed = save.error ?? choose.error ?? drop.error ?? presets.error;
-  const { muted, heading, error } = styles(theme);
+  const { text, muted, error, row } = styles(theme);
 
   const numbers = (fields: typeof MAIN) =>
     fields.map(([key, label, unit]) => (
-      <SettingsInput
-        key={`${key}-${resets}`}
-        label={label}
-        hint={`Default ${DEFAULT_SETTINGS[key] / unit}`}
-        initialValue={String(value[key] / unit)}
-        onChangeText={(t) => set({ [key]: t.trim() ? Math.round(Number(t) * unit) : Number.NaN })}
-      />
+      <FormRow key={`${key}-${resets}`} theme={theme} label={label} hint={`Default ${DEFAULT_SETTINGS[key] / unit}`}>
+        <Field
+          theme={theme}
+          label={label}
+          initial={String(value[key] / unit)}
+          onChange={(t) => set({ [key]: t.trim() ? Math.round(Number(t) * unit) : Number.NaN })}
+        />
+      </FormRow>
     ));
   const presetOptions = (presets.data ?? []).map((p) => ({ label: p.name, value: p.name }));
 
   return (
-    <View style={{ gap: 16 }}>
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        <Button theme={theme} label="Back" onPress={props.onClose} />
-        <Text style={heading}>{project.name} settings</Text>
-      </View>
-      <SettingsSection title="Project">
-        <SettingsInput label="Name" initialValue={project.name} onChangeText={setName} />
-        <SettingsInput
-          label="Key prefix"
-          hint="Renaming changes the keys shown. Old keys keep working."
-          initialValue={project.prefix}
-          onChangeText={(t) => setPrefix(t.trim().toUpperCase())}
-        />
-      </SettingsSection>
-      <SettingsSection title="Automation">
-        <SettingsSelect
-          label="Default developer preset"
-          value={project.defaultDeveloperPreset}
-          options={presetOptions}
-          onValueChange={(name) => choose.mutate({ role: "developer", name })}
-        />
-        <SettingsSelect
-          label="Default reviewer preset"
-          value={project.defaultReviewerPreset}
-          options={presetOptions}
-          onValueChange={(name) => choose.mutate({ role: "reviewer", name })}
-        />
-        <SettingsSelect
-          label="Merging"
-          value={value.mergeMode}
-          options={[
-            { label: "I merge approved pull requests", value: "manual" },
-            { label: "Merge automatically", value: "auto" },
-          ]}
-          onValueChange={(mergeMode) => set({ mergeMode })}
-        />
-        {numbers(MAIN)}
-      </SettingsSection>
-      <View style={{ alignItems: "flex-start" }}>
-        <Button
-          theme={theme}
-          label={`${advanced ? "Hide" : "Show"} advanced${changedAdvanced ? ` (${changedAdvanced} changed)` : ""}`}
-          onPress={() => setAdvanced((v) => !v)}
-        />
-      </View>
-      {advanced ? (
-        <SettingsSection title="Advanced">
-          {numbers(ADVANCED)}
-          <SettingsSelect
-            label="Merge method"
-            value={value.mergeMethod}
-            options={(["squash", "merge", "rebase"] as const).map((v) => ({ label: v, value: v }))}
-            onValueChange={(mergeMethod) => set({ mergeMethod })}
-          />
-          <SettingsSwitch
-            label="Archive the workspace when a task is done"
-            value={value.archiveWorkspaceOnDone}
-            onValueChange={(archiveWorkspaceOnDone) => set({ archiveWorkspaceOnDone })}
-          />
-          <SettingsInput
-            key={`branch-${resets}`}
-            label="Branch name pattern"
-            hint={`Default ${DEFAULT_SETTINGS.branchPattern}`}
-            initialValue={value.branchPattern}
-            onChangeText={(branchPattern) => set({ branchPattern })}
-          />
-          <SettingsInput
-            key={`base-${resets}`}
-            label="Base branch"
-            hint="Empty uses the repository's default branch"
-            initialValue={value.baseBranch}
-            onChangeText={(t) => set({ baseBranch: t.trim() })}
-          />
-          <SettingsAction
-            label="Advanced settings"
-            actionLabel="Reset to defaults"
-            disabled={!changedAdvanced}
-            onPress={() => {
-              const defaults = [...ADVANCED.map(([k]) => k), "mergeMethod", "archiveWorkspaceOnDone", "branchPattern", "baseBranch"];
-              set(Object.fromEntries(defaults.map((k) => [k, DEFAULT_SETTINGS[k as keyof Settings]])));
-              setResets((n) => n + 1);
-            }}
-          />
-        </SettingsSection>
-      ) : null}
-      {failed ? <Text style={error}>{failed.message}</Text> : null}
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        <Button theme={theme} label="Save" selected disabled={!dirty || save.isPending} onPress={() => save.mutate()} />
-        {save.isSuccess && !dirty ? <Text style={muted}>Saved</Text> : null}
-      </View>
-      <Presets theme={theme} project={project} />
-      <SettingsSection title="Archive">
-        <Text style={muted}>
-          Hides the project and its tasks, and keeps everything. Restore it, or delete it for good, from the
-          list of archived projects. The Paseo project is not touched.
-        </Text>
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <Button
-            theme={theme}
-            danger
-            label={confirming ? `Yes, archive ${project.name}` : "Archive project"}
-            onPress={() => (confirming ? drop.mutate() : setConfirming(true))}
-          />
-          {confirming ? <Button theme={theme} label="Cancel" onPress={() => setConfirming(false)} /> : null}
+    <View style={{ width: "100%", maxWidth: FORM_WIDTH }}>
+      {managing ? (
+        <View style={{ gap: 12 }}>
+          <View style={row}>
+            <Button theme={theme} label="Back to settings" onPress={() => setManaging(false)} />
+            <Text style={sectionTitle(theme)}>Agent presets</Text>
+          </View>
+          <Presets theme={theme} />
         </View>
-      </SettingsSection>
+      ) : null}
+      {/* Hidden rather than removed, so that unsaved changes survive the visit. */}
+      <View style={{ gap: 20, display: managing ? "none" : "flex" }}>
+        {props.onClose ? (
+          <View style={row}>
+            <Button theme={theme} label="Back" onPress={props.onClose} />
+            <Text style={styles(theme).heading}>{project.name} settings</Text>
+          </View>
+        ) : null}
+        <FormSection theme={theme} title="Project">
+          <FormRow theme={theme} label="Name">
+            <Field theme={theme} label="Name" initial={project.name} onChange={setName} />
+          </FormRow>
+          <FormRow theme={theme} label="Key prefix" hint="Old keys keep working after a change.">
+            <Field theme={theme} label="Key prefix" initial={project.prefix} onChange={(t) => setPrefix(t.trim().toUpperCase())} />
+          </FormRow>
+        </FormSection>
+        <FormSection theme={theme} title="Automation">
+          <FormRow theme={theme} label="Default developer preset">
+            <Select
+              theme={theme}
+              label="Default developer preset"
+              value={project.defaultDeveloperPreset}
+              options={presetOptions}
+              onChange={(name) => choose.mutate({ role: "developer", name })}
+            />
+          </FormRow>
+          <FormRow theme={theme} label="Default reviewer preset">
+            <Select
+              theme={theme}
+              label="Default reviewer preset"
+              value={project.defaultReviewerPreset}
+              options={presetOptions}
+              onChange={(name) => choose.mutate({ role: "reviewer", name })}
+            />
+          </FormRow>
+          <View style={{ alignItems: "flex-end" }}>
+            <Button theme={theme} label="Manage agent presets" onPress={() => setManaging(true)} />
+          </View>
+          <FormRow theme={theme} label="Merging">
+            <Select
+              theme={theme}
+              label="Merging"
+              value={value.mergeMode}
+              options={[
+                { label: "I merge approved pull requests", value: "manual" },
+                { label: "Merge automatically", value: "auto" },
+              ]}
+              onChange={(mergeMode) => set({ mergeMode })}
+            />
+          </FormRow>
+          {numbers(MAIN)}
+        </FormSection>
+
+        <View style={advanced ? { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8 } : null}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Advanced settings"
+            accessibilityState={{ expanded: advanced }}
+            onPress={() => setAdvanced((v) => !v)}
+            style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8, paddingHorizontal: advanced ? 12 : 0 }}
+          >
+            <Icon name={advanced ? "ChevronDown" : "ChevronRight"} size={16} color={theme.colors.foregroundMuted} />
+            <Text style={sectionTitle(theme)}>Advanced</Text>
+            {changedAdvanced ? <Text style={muted}>{changedAdvanced} changed</Text> : null}
+            {advanced ? null : <View style={{ flex: 1, height: 1, backgroundColor: theme.colors.border }} />}
+          </Pressable>
+          {advanced ? (
+            <View style={{ gap: 8, padding: 12, paddingTop: 4 }}>
+              {numbers(ADVANCED)}
+              <FormRow theme={theme} label="Merge method">
+                <Select
+                  theme={theme}
+                  label="Merge method"
+                  value={value.mergeMethod}
+                  options={(["squash", "merge", "rebase"] as const).map((v) => ({ label: v, value: v }))}
+                  onChange={(mergeMethod) => set({ mergeMethod })}
+                />
+              </FormRow>
+              <FormRow theme={theme} label="Archive the workspace when a task is done">
+                <Toggle
+                  theme={theme}
+                  label="Archive the workspace when a task is done"
+                  value={value.archiveWorkspaceOnDone}
+                  onChange={(archiveWorkspaceOnDone) => set({ archiveWorkspaceOnDone })}
+                />
+              </FormRow>
+              <FormRow theme={theme} label="Branch name pattern" hint={`Default ${DEFAULT_SETTINGS.branchPattern}`}>
+                <Field
+                  key={`branch-${resets}`}
+                  theme={theme}
+                  label="Branch name pattern"
+                  initial={value.branchPattern}
+                  onChange={(branchPattern) => set({ branchPattern })}
+                />
+              </FormRow>
+              <FormRow theme={theme} label="Base branch" hint="Empty uses the repository's default.">
+                <Field
+                  key={`base-${resets}`}
+                  theme={theme}
+                  label="Base branch"
+                  initial={value.baseBranch}
+                  onChange={(t) => set({ baseBranch: t.trim() })}
+                />
+              </FormRow>
+              <View style={{ alignItems: "flex-end" }}>
+                <Button
+                  theme={theme}
+                  label="Reset to defaults"
+                  disabled={!changedAdvanced}
+                  onPress={() => {
+                    set(Object.fromEntries(ADVANCED_KEYS.map((k) => [k, DEFAULT_SETTINGS[k]])));
+                    setResets((n) => n + 1);
+                  }}
+                />
+              </View>
+            </View>
+          ) : null}
+        </View>
+
+        {failed ? <Text style={error}>{failed.message}</Text> : null}
+        <View style={{ flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "flex-end" }}>
+          {save.isSuccess && !dirty ? <Text style={muted}>Saved</Text> : null}
+          <Button theme={theme} label="Save" selected disabled={!dirty || save.isPending} onPress={() => save.mutate()} />
+        </View>
+
+        <DangerZone theme={theme}>
+          <Text style={text}>Archive this project</Text>
+          <Text style={muted}>
+            Hides the project and its tasks, and keeps everything. Restore it, or delete it for good, from the
+            list of archived projects. The Paseo project is not touched.
+          </Text>
+          <View style={row}>
+            <Button
+              theme={theme}
+              danger
+              label={confirming ? `Yes, archive ${project.name}` : "Archive project"}
+              onPress={() => (confirming ? drop.mutate() : setConfirming(true))}
+            />
+            {confirming ? <Button theme={theme} label="Cancel" onPress={() => setConfirming(false)} /> : null}
+          </View>
+        </DangerZone>
+      </View>
     </View>
   );
 }

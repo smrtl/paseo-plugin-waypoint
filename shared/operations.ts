@@ -95,16 +95,15 @@ export const OPERATIONS = {
   "project.delete": write(APP, "Permanently delete an archived project and its tasks", {
     project: z.string().describe("Id"),
   }),
-  "preset.list": read(ALL, "List agent presets", { project }),
-  "preset.get": read(ALL, "Show one agent preset", { project, name: z.string() }),
-  "preset.create": write(APP, "Create an agent preset", { project: z.string(), name: z.string(), ...preset }),
+  "preset.list": read(ALL, "List agent presets", {}),
+  "preset.get": read(ALL, "Show one agent preset", { name: z.string() }),
+  "preset.create": write(APP, "Create an agent preset", { name: z.string(), ...preset }),
   "preset.update": write(APP, "Change an agent preset", {
-    project: z.string(),
     name: z.string(),
     newName: z.string().optional(),
     ...preset,
   }),
-  "preset.delete": write(APP, "Delete an unused preset", { project: z.string(), name: z.string() }),
+  "preset.delete": write(APP, "Delete an unused preset", { name: z.string() }),
   "preset.set-default": write(APP, "Choose the default preset for a role", {
     project: z.string(),
     name: z.string(),

@@ -249,7 +249,7 @@ export class Engine {
   /** What a new developer gets. Fails before anything is changed if it could not work. */
   private async assignment(project: ProjectRecord, task: Task): Promise<Assignment> {
     const name = task.developerPreset ?? project.defaultDeveloperPreset;
-    const preset = this.deps.service.listPresets(project.id).find((p) => p.name === name);
+    const preset = this.deps.service.listPresets().find((p) => p.name === name);
     if (!preset) throw new Error(`There is no preset ${name}`);
     if (!preset.provider) throw new Error(`Choose a model for the preset ${name}`);
     await this.requireForge(project);

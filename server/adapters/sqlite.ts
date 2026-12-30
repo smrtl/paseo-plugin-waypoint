@@ -5,7 +5,7 @@ import type { Activity, Comment, Effect, Task } from "../../shared/core/model";
 import type { PendingEffect, Preset, ProjectRecord, Storage } from "../../shared/core/ports";
 
 // Append only: released migrations are never edited.
-const MIGRATIONS = [
+const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `CREATE TABLE projects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
    CREATE TABLE prefixes (prefix TEXT PRIMARY KEY, project_id TEXT NOT NULL);
    CREATE TABLE tasks (
@@ -18,7 +18,57 @@ const MIGRATIONS = [
    CREATE INDEX activity_by_task ON activity (project_id, task_id);
    CREATE TABLE presets (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, data TEXT NOT NULL);
    CREATE TABLE effects (id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, data TEXT NOT NULL);`,
+  sharePresets,
 ];
+
+/**
+ * Presets belonged to a project; now one list serves all of them. Presets of the same name are
+ * merged, a configured one winning over an untouched one. Where two were configured differently,
+ * the later project keeps its own under a new name, so nothing changes for any task.
+ */
+function sharePresets(db: DatabaseSync): void {
+  const read = (table: string) =>
+    (db.prepare(`SELECT data FROM ${table} ORDER BY rowid`).all() as { data: string }[]).map((r) => JSON.parse(r.data));
+  const fields = ["description", "provider", "prompt", "mode", "thinking"];
+  const untouched = (p: any) => fields.every((f) => !p[f]);
+  const same = (a: any, b: any) => fields.every((f) => a[f] === b[f]);
+  const old = read("presets");
+  const shared = new Map<string, any>();
+
+  for (const project of read("projects")) {
+    const renamed = new Map<string, string>();
+    for (const { projectId, ...preset } of old.filter((p) => p.projectId === project.id)) {
+      const kept = shared.get(preset.name);
+      if (!kept || untouched(kept)) shared.set(preset.name, preset);
+      else if (!untouched(preset) && !same(kept, preset)) {
+        let name = `${preset.name} (${project.prefix})`;
+        while (shared.has(name)) name += "*";
+        shared.set(name, { ...preset, name });
+        renamed.set(preset.name, name);
+      }
+    }
+    if (!renamed.size) continue;
+    const now = (name: string | null) => (name && renamed.get(name)) ?? name;
+    project.defaultDeveloperPreset = now(project.defaultDeveloperPreset);
+    project.defaultReviewerPreset = now(project.defaultReviewerPreset);
+    db.prepare("UPDATE projects SET data = ? WHERE id = ?").run(JSON.stringify(project), project.id);
+    const tasks = db.prepare("SELECT id, data FROM tasks WHERE project_id = ?").all(project.id) as {
+      id: string;
+      data: string;
+    }[];
+    for (const row of tasks) {
+      const task = JSON.parse(row.data);
+      task.developerPreset = now(task.developerPreset);
+      task.reviewerPreset = now(task.reviewerPreset);
+      db.prepare("UPDATE tasks SET data = ? WHERE id = ?").run(JSON.stringify(task), row.id);
+    }
+  }
+
+  db.exec("DROP TABLE presets; CREATE TABLE presets (id TEXT PRIMARY KEY, data TEXT NOT NULL);");
+  for (const preset of shared.values()) {
+    db.prepare("INSERT INTO presets VALUES (?, ?)").run(preset.id, JSON.stringify(preset));
+  }
+}
 
 /** Records are stored as JSON documents; columns exist only where they are queried. */
 export function openSqlite(path: string): Storage {
@@ -59,7 +109,7 @@ export function openSqlite(path: string): Storage {
     },
     deleteProject(id) {
       run("DELETE FROM comments WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?)", id);
-      for (const table of ["tasks", "activity", "presets", "effects", "prefixes"]) {
+      for (const table of ["tasks", "activity", "effects", "prefixes"]) {
         run(`DELETE FROM ${table} WHERE project_id = ?`, id);
       }
       run("DELETE FROM projects WHERE id = ?", id);
@@ -118,13 +168,11 @@ export function openSqlite(path: string): Storage {
           )
         : documents<Activity>("SELECT data FROM activity WHERE project_id = ? ORDER BY seq", projectId),
 
-    presets: (projectId) =>
-      documents<Preset>("SELECT data FROM presets WHERE project_id = ? ORDER BY rowid", projectId),
+    presets: () => documents<Preset>("SELECT data FROM presets ORDER BY rowid"),
     savePreset(preset) {
       run(
-        "INSERT INTO presets VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data",
+        "INSERT INTO presets VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data",
         preset.id,
-        preset.projectId,
         JSON.stringify(preset),
       );
     },
@@ -155,6 +203,15 @@ function migrate(db: DatabaseSync): void {
     throw new Error("This database was written by a newer version of Waypoint");
   }
   for (let next = version; next < MIGRATIONS.length; next++) {
-    db.exec(`BEGIN; ${MIGRATIONS[next]}; PRAGMA user_version = ${next + 1}; COMMIT;`);
+    const step = MIGRATIONS[next];
+    db.exec("BEGIN");
+    try {
+      if (typeof step === "string") db.exec(step);
+      else step(db);
+      db.exec(`PRAGMA user_version = ${next + 1}; COMMIT;`);
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
 }

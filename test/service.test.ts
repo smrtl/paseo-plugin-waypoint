@@ -48,7 +48,7 @@ describe("projects", () => {
     const service = open();
     const project = setup(service);
     expect(project).toMatchObject({ automation: "paused", nextNumber: 1 });
-    expect(service.listPresets(project.id).map((p) => p.name)).toEqual(["Developer", "Reviewer"]);
+    expect(service.listPresets().map((p) => p.name)).toEqual(["Developer", "Reviewer"]);
   });
 
   it("keeps prefixes and Paseo projects unique", () => {
@@ -89,25 +89,25 @@ describe("presets", () => {
   it("blocks deleting a preset in use and names the users", () => {
     const service = open();
     const { id } = setup(service);
-    service.createPreset(person, id, { name: "Fast", provider: "claude/claude-haiku-4-5" });
+    service.createPreset(person, { name: "Fast", provider: "claude/claude-haiku-4-5" });
     add(service, id, { title: "One", developerPreset: "Fast" });
-    expect(() => service.deletePreset(person, id, "Fast")).toThrow(/used by PRJ-1/);
-    expect(() => service.deletePreset(person, id, "Developer")).toThrow(/default developer/);
-    expect(() => service.createPreset(person, id, { name: "Fast" })).toThrow(/already/);
+    expect(() => service.deletePreset(person, "Fast")).toThrow(/used by PRJ-1/);
+    expect(() => service.deletePreset(person, "Developer")).toThrow(/default developer/);
+    expect(() => service.createPreset(person, { name: "Fast" })).toThrow(/already/);
   });
 
   it("follows a rename and clears finished tasks on delete", () => {
     const service = open();
     const { id } = setup(service);
     const task = add(service, id, { title: "One", reviewerPreset: "Reviewer" });
-    service.updatePreset(person, id, "Reviewer", { name: "Critic" });
+    service.updatePreset(person, "Reviewer", { name: "Critic" });
     expect(service.getProject(id).defaultReviewerPreset).toBe("Critic");
     expect(service.getTask(task).reviewerPreset).toBe("Critic");
 
-    service.createPreset(person, id, { name: "Other" });
+    service.createPreset(person, { name: "Other" });
     service.updateProject(person, id, { defaultReviewerPreset: "Other" });
     move(service, id, task, "cancelled");
-    service.deletePreset(person, id, "Critic");
+    service.deletePreset(person, "Critic");
     expect(service.getTask(task).reviewerPreset).toBeNull();
     expect(service.activity(id).map((a) => a.kind)).toContain("preset_deleted");
   });
