@@ -137,3 +137,23 @@ export function nudgePrompt(task: Task, again: boolean, role: Role = "developer"
     ? `Task ${task.key} is still waiting for your report, and you must call a tool now: \`${report}\` if ${when}, or \`request_input\` with what is blocking you.`
     : `You stopped without reporting on ${task.key}. If ${when}, call \`${report}\`. If you need a person, call \`request_input\`. Otherwise carry on.`;
 }
+
+/** What an agent of this role is told before its preset's instructions, with the task's parts named. */
+export function builtInPrompt(role: Role): string {
+  const task = {
+    key: "<key>",
+    title: "<title>",
+    description: "<the task's description>",
+    acceptance: "<its acceptance criteria>",
+    execution: null,
+  } as Task;
+  const brief = {
+    task,
+    subtasks: [],
+    comments: [],
+    base: "<base branch>",
+    branch: "<task branch>",
+    instructions: "<the preset's instructions>",
+  };
+  return role === "reviewer" ? reviewerPrompt({ ...brief, diff: "<the pull request's diff>" }) : developerPrompt(brief);
+}

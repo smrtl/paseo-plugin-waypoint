@@ -7,18 +7,24 @@ import { Text, View } from "react-native";
 import type { Preset, ProjectRecord } from "../shared/core/ports";
 import { useAct, usePresets, useProjects } from "./data";
 import { FORM_WIDTH, FormRow, ListCard, Select } from "./form";
-import { Button, Field, styles } from "./ui";
+import { BuiltInInstructions, Instructions } from "./instructions";
+import { Button, Field, styles, TextButton } from "./ui";
 
 export function Presets({ theme }: { theme: PluginTheme }) {
   const presets = usePresets();
   const projects = useProjects().projects.data ?? [];
   const [editing, setEditing] = useState<string | null>(null);
+  const [builtIn, setBuiltIn] = useState(false);
   const { text, muted, row } = styles(theme);
   const usedBy = (name: string, field: keyof ProjectRecord) =>
     projects.filter((p) => p[field] === name).map((p) => p.prefix);
   return (
     <View style={{ gap: 10, width: "100%", maxWidth: FORM_WIDTH }}>
       <Text style={muted}>Shared by all projects. Each project picks its default developer and reviewer in its settings.</Text>
+      <View style={row}>
+        <TextButton theme={theme} icon="ScrollText" label="View built-in instructions" onPress={() => setBuiltIn(true)} />
+      </View>
+      {builtIn ? <BuiltInInstructions theme={theme} onClose={() => setBuiltIn(false)} /> : null}
       {presets.data?.map((preset) => {
         if (editing === preset.id) {
           return <Editor key={preset.id} theme={theme} preset={preset} onClose={() => setEditing(null)} />;
@@ -61,10 +67,9 @@ function Editor(props: { theme: PluginTheme; preset?: Preset; onClose(): void })
     thinking: preset?.thinking ?? "",
     prompt: preset?.prompt ?? "",
   });
-  const fields: ["name" | "description" | "prompt", string][] = [
+  const fields: ["name" | "description", string][] = [
     ["name", "Name"],
     ["description", "Description"],
-    ["prompt", "Instructions for the agent"],
   ];
   // What this host can actually run.
   const paseo = usePaseo();
@@ -101,11 +106,18 @@ function Editor(props: { theme: PluginTheme; preset?: Preset; onClose(): void })
             theme={theme}
             label={label}
             initial={draft[field]}
-            multiline={field === "prompt"}
             onChange={(value) => setDraft((d) => ({ ...d, [field]: value }))}
           />
         </FormRow>
       ))}
+      <FormRow theme={theme} label="Instructions for the agent" hint="Added to the built-in ones">
+        <Instructions
+          theme={theme}
+          title={draft.name ? `Instructions for ${draft.name}` : "Instructions"}
+          value={draft.prompt}
+          onChange={(prompt) => setDraft((d) => ({ ...d, prompt }))}
+        />
+      </FormRow>
       <FormRow theme={theme} label="Model">
         <Select
           theme={theme}
