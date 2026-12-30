@@ -16,9 +16,9 @@ export function since(iso: string): string {
 
 /**
  * The first lines of an entry: the key with its age at the far end, so that ages line up down a
- * list, and the title under them. Without a title, only the age.
+ * list, and the title under them.
  */
-export function Heading(props: { theme: PluginTheme; taskKey?: string; age: string; title?: string; onOpen?(): void }) {
+export function Heading(props: { theme: PluginTheme; taskKey: string; age: string; title: string; onOpen?(): void }) {
   const { theme } = props;
   const { text, muted } = styles(theme);
   const size = (theme.fontSize?.base ?? 14) + 2;
@@ -28,7 +28,7 @@ export function Heading(props: { theme: PluginTheme; taskKey?: string; age: stri
         <Text style={muted}>{props.taskKey}</Text>
         <Text style={muted}>{props.age}</Text>
       </View>
-      {props.title ? <Text style={[text, { fontSize: size, fontWeight: "600" }]}>{props.title}</Text> : null}
+      <Text style={[text, { fontSize: size, fontWeight: "600" }]}>{props.title}</Text>
     </View>
   );
   return props.onOpen ? (
@@ -92,13 +92,10 @@ export function AttentionBox(props: {
     <View
       style={{ gap: 12, padding: 12, borderRadius: 8, borderWidth: 2, ...shade(theme, goldColor(theme), "faint"), borderColor: goldColor(theme) }}
     >
-      <Heading
-        theme={theme}
-        taskKey={props.heading ? key : undefined}
-        age={`waiting ${since(attention.since)}`}
-        title={props.heading?.title}
-        onOpen={props.heading?.onOpen}
-      />
+      {/* The panel of a task says the rest itself. */}
+      {props.heading ? (
+        <Heading theme={theme} taskKey={key} age={`waiting ${since(attention.since)}`} {...props.heading} />
+      ) : null}
       <Text style={spaced(text)}>{attention.message}</Text>
       {asking && permission?.detail ? (
         <Text style={[text, { fontFamily: "monospace", padding: 8, borderRadius: 6, backgroundColor: theme.colors.surface1 }]}>

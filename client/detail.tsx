@@ -9,7 +9,7 @@ import { PRIORITIES, STATUSES, SUBTASK_STATUSES, type Actor, type Priority } fro
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import type { TaskDetail } from "../shared/views";
-import { AttentionBox, type Navigation } from "./attention";
+import { AttentionBox, since, type Navigation } from "./attention";
 import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
 import { PullRequestLink } from "./links";
@@ -58,7 +58,8 @@ export function Detail(props: {
         <Text style={muted}>{query.data?.key}</Text>
         <IconButton theme={theme} icon="X" label="Close task" onPress={props.onClose} />
       </View>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 18 }}>
+      {/* Less above: the title box has room of its own over its text. */}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, paddingTop: margin - EDITABLE - 3, gap: 18 }}>
         {query.error ? <Text style={error}>{query.error.message}</Text> : null}
         {query.data ? (
           <Body key={query.data.id} {...props} task={query.data} act={act} />
@@ -144,6 +145,7 @@ function Body(props: {
           options={PRIORITIES.map((p) => ({ value: p, label: p, icon: "Signal", color: priorityColor(theme, p) }))}
           onChange={(priority) => act("task.update", { key, priority })}
         />
+        {attention ? <Text style={muted}>waiting {since(attention.since)}</Text> : null}
         {task.phase && !attention ? (
           <Text style={muted}>
             {task.phase.name.replace(/_/g, " ")}
