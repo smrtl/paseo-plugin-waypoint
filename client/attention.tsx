@@ -42,6 +42,8 @@ export function AttentionBox(props: {
     act("task.attention.resolve", { key, action, comment: reply || undefined });
   const answerPermission = (allow: boolean) =>
     act("task.permission", { key, requestId: permission!.id, allow });
+  // A little more air than the default, for text that is read through.
+  const spaced = (style: typeof text | typeof muted) => [style, { lineHeight: Math.round((style.fontSize ?? 14) * 1.45) }];
   const merging = attention.reason === "awaiting_merge";
   const asking = attention.reason === "permission";
 
@@ -50,7 +52,7 @@ export function AttentionBox(props: {
       style={{ gap: 8, padding: 10, borderRadius: 8, borderWidth: 2, ...shade(theme, goldColor(theme), "faint"), borderColor: goldColor(theme) }}
     >
       {props.children}
-      <Text style={text}>{attention.message}</Text>
+      <Text style={spaced(text)}>{attention.message}</Text>
       {asking && permission?.detail ? (
         <Text style={[text, { fontFamily: "monospace", padding: 8, borderRadius: 6, backgroundColor: theme.colors.surface1 }]}>
           {permission.detail}
@@ -59,7 +61,7 @@ export function AttentionBox(props: {
       {asking && permission && !permission.answerable ? (
         <Text style={muted}>Answer it in the agent's conversation.</Text>
       ) : null}
-      {merging && approval ? <Text style={muted}>{approval}</Text> : null}
+      {merging && approval ? <Text style={spaced(muted)}>{approval}</Text> : null}
       {merging && merge ? (
         <Text style={muted}>
           {merge.conflict ? "Merge conflict" : `Checks ${merge.checks}`}
@@ -70,7 +72,7 @@ export function AttentionBox(props: {
         <Text style={[text, { fontWeight: "600" }]}>New commits since approval. They have not been reviewed.</Text>
       ) : null}
       {!merging && lastActivity ? (
-        <Text style={muted} numberOfLines={3}>Agent: {lastActivity}</Text>
+        <Text style={spaced(muted)} numberOfLines={3}>Agent: {lastActivity}</Text>
       ) : null}
       <Text style={muted}>Waiting {since(attention.since)}</Text>
       {asking ? null : <Field key={sent} theme={theme} label="Reply or instructions" onChange={setReply} />}
