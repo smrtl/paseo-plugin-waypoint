@@ -82,7 +82,7 @@ export const OPERATIONS = {
   "project.create": write(APP, "Start tracking a Paseo project", {
     paseoProjectId: z.string(),
     name: z.string(),
-    prefix: z.string(),
+    prefix: z.string().optional(),
   }),
   "project.update": write(APP, "Change project settings", {
     project: z.string(),

@@ -2,6 +2,7 @@
 import { DomainError, fail, type Changes, type Context, type Result, type State } from "./change";
 import { DEFAULT_SETTINGS, type Actor, type Settings, type Task } from "./model";
 import type { PendingEffect, Preset, ProjectRecord, Storage } from "./ports";
+import { suggestPrefix } from "./prefix";
 import { mergeSettings } from "./settings";
 
 export interface ChangeEvent {
@@ -64,13 +65,13 @@ export class Service {
 
   createProject(
     actor: Actor,
-    input: { paseoProjectId: string; name: string; prefix: string },
+    input: { paseoProjectId: string; name: string; prefix?: string },
   ): ProjectRecord {
     return this.write((touch) => {
       const existing = this.storage.projects().find((p) => p.paseoProjectId === input.paseoProjectId);
       if (existing) {
         if (!existing.archivedAt) fail("not_allowed", `That Paseo project is already tracked as ${existing.name}`);
-        return this.restore(actor, existing, input, touch);
+        return this.restore(actor, existing, input.prefix ?? existing.prefix, touch);
       }
       // The usual presets, or what the latest project uses if they were renamed.
       const latest = this.storage.projects().at(-1);
@@ -84,7 +85,7 @@ export class Service {
         id: this.newId(),
         paseoProjectId: input.paseoProjectId,
         name: requireName(input.name),
-        prefix: this.freePrefix(input.prefix, null),
+        prefix: this.freePrefix(input.prefix ?? this.unusedPrefix(input.name), null),
         nextNumber: 1,
         automation: "paused",
         settings: { ...DEFAULT_SETTINGS },
@@ -141,7 +142,7 @@ export class Service {
   unarchiveProject(actor: Actor, id: string): ProjectRecord {
     return this.write((touch) => {
       const project = this.requireArchived(id);
-      return this.restore(actor, project, project, touch);
+      return this.restore(actor, project, project.prefix, touch);
     });
   }
 
@@ -327,13 +328,12 @@ export class Service {
   private restore(
     actor: Actor,
     archived: ProjectRecord,
-    input: { name: string; prefix: string },
+    prefix: string,
     touch: (projectId: string) => void,
   ): ProjectRecord {
     const project: ProjectRecord = {
       ...archived,
-      name: requireName(input.name),
-      prefix: this.freePrefix(input.prefix, archived.id),
+      prefix: this.freePrefix(prefix, archived.id),
       archivedAt: null,
     };
     this.storage.saveProject(project);
@@ -352,6 +352,14 @@ export class Service {
     if (!PREFIX.test(prefix)) fail("invalid", "A prefix is up to 10 letters and digits, such as PRJ");
     const owner = this.storage.prefixOwner(prefix);
     if (owner && owner !== projectId) fail("not_allowed", `The prefix ${prefix} is taken`);
+    return prefix;
+  }
+
+  /** The suggestion for a name, numbered from 2 if some project has or had it. */
+  private unusedPrefix(name: string): string {
+    const suggested = suggestPrefix(name);
+    let prefix = suggested;
+    for (let n = 2; this.storage.prefixOwner(prefix); n++) prefix = suggested.slice(0, 10 - `${n}`.length) + n;
     return prefix;
   }
 

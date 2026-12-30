@@ -107,16 +107,17 @@ export function useAddProject(onAdded?: () => void) {
   return useMutation({
     /** Takes a project Paseo knows, or a folder, which is added to Paseo first. */
     mutationFn: async (input: { project: PaseoProject } | { folder: string; prefix: string }) => {
+      // Without a prefix the daemon keeps the one a project had, or picks a free one.
       if ("project" in input) {
         const { id, name } = input.project;
-        return createProject({ paseoProjectId: id, name, prefix: suggestPrefix(name) });
+        return createProject({ paseoProjectId: id, name });
       }
       const added = await paseo.projects.add(input.folder.trim());
       const name = added.projectCustomName ?? added.projectDisplayName;
       return createProject({
         paseoProjectId: added.projectId,
         name,
-        prefix: input.prefix.trim() || suggestPrefix(name),
+        prefix: input.prefix.trim() || undefined,
       });
     },
     onSuccess: () => {
@@ -124,11 +125,4 @@ export function useAddProject(onAdded?: () => void) {
       onAdded?.();
     },
   });
-}
-
-/** Initials for a name of several words, otherwise its first letters. */
-export function suggestPrefix(name: string): string {
-  const words = name.split(/[^A-Za-z0-9]+/).filter((w) => /^[A-Za-z]/.test(w));
-  const prefix = words.length > 1 ? words.map((w) => w[0]).join("") : (words[0] ?? "PRJ").slice(0, 3);
-  return prefix.slice(0, 5).toUpperCase();
 }
