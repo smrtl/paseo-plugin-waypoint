@@ -146,8 +146,11 @@ export function Field(props: {
   onSubmit?(): void;
   onFocusChange?(focused: boolean): void;
   multiline?: boolean;
+  /** A box of a few lines in which Enter still submits, and Shift+Enter starts a new line. */
+  lines?: number;
 }) {
-  const { theme, multiline } = props;
+  const { theme, lines } = props;
+  const multiline = props.multiline || !!lines;
   const [value, setValue] = useState(props.initial ?? "");
   return (
     <TextInput
@@ -163,6 +166,9 @@ export function Field(props: {
       onFocus={() => props.onFocusChange?.(true)}
       onBlur={() => props.onFocusChange?.(false)}
       multiline={multiline}
+      numberOfLines={lines}
+      // The first is what native reads, the second what the web does.
+      {...(lines && props.onSubmit ? { submitBehavior: "blurAndSubmit" as const, blurOnSubmit: true } : null)}
       style={{
         color: theme.colors.foreground,
         backgroundColor: theme.colors.surface1,
@@ -170,7 +176,8 @@ export function Field(props: {
         borderWidth: 1,
         borderRadius: 6,
         padding: 8,
-        minHeight: multiline ? 96 : undefined,
+        // The lines, with the padding and border around them.
+        minHeight: lines ? Math.round((theme.fontSize?.base ?? 14) * 1.45) * lines + 18 : multiline ? 96 : undefined,
         textAlignVertical: multiline ? "top" : "auto",
         alignSelf: "stretch",
       }}

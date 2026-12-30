@@ -122,6 +122,7 @@ export function AttentionBox(props: {
           key={sent}
           theme={theme}
           label="Reply or instructions"
+          lines={2}
           onChange={setReply}
           // Enter presses the green button. While a merge waits, what is typed sends the work back.
           onSubmit={merging ? (underway ? undefined : rework) : answer}
