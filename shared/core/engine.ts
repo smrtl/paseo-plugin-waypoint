@@ -214,11 +214,9 @@ export function recordFailure(
     draft.log(id, "failure", `${kind}: ${message}`);
     if (wait === undefined) {
       const text = `Gave up after ${count} failures: ${message}`;
-      draft.comment(id, { type: "system", text });
       raiseAttention(draft, id, kind === "lost" ? "workspace_lost" : "retries_exhausted", text);
       return;
     }
-    draft.comment(id, { type: "system", text: `Will retry: ${message}` });
     engine.nextRetryAt = new Date(Date.parse(ctx.now) + Math.round(wait * (1 + jitter))).toISOString();
   });
 }
@@ -239,7 +237,6 @@ export function escalate(
 ): Result {
   return apply(state, ctx, (draft) => {
     raiseAttention(draft, id, reason, message);
-    draft.comment(id, { type: "system", text: message });
   });
 }
 

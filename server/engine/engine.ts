@@ -51,7 +51,7 @@ export class Engine {
   private readonly errors = new Map<string, Map<string, string>>();
   private readonly prStates = new Map<string, PullRequest["state"]>();
   private readonly archiveTries = new Map<number, { count: number; after: number }>();
-  private forgeChecked: { at: number; problem: string | null } | null = null;
+  private readonly forgeChecked = new Map<string, { at: number; problem: string | null }>();
   private lastPrPoll = 0;
   private lastTick: number | null = null;
   private current: Promise<void> | null = null;
@@ -170,7 +170,7 @@ export class Engine {
           this.run(project.id, (s, c) => assignAgent(s, c, id, assignment));
           return this.provision(project, id);
         }
-        await this.requireForge();
+        await this.requireForge(project);
         return this.prompt(project, id, "resume", resumePrompt(task, service.comments(id)));
       }
       case "nudge":
@@ -228,13 +228,16 @@ export class Engine {
     return this.provision(project, task.id);
   }
 
-  private async requireForge(): Promise<void> {
+  private async requireForge(project: ProjectRecord): Promise<void> {
+    const repo = await this.repositoryOf(project);
     const at = this.deps.now();
-    // A failure is rechecked at once, so logging in takes effect without waiting.
-    if (!this.forgeChecked || this.forgeChecked.problem || at - this.forgeChecked.at > CHECK_FORGE_MS) {
-      this.forgeChecked = { at, problem: await this.deps.forge.problem() };
+    let checked = this.forgeChecked.get(repo);
+    // A failure is rechecked at once, so fixing the login takes effect without waiting.
+    if (!checked || checked.problem || at - checked.at > CHECK_FORGE_MS) {
+      checked = { at, problem: await this.deps.forge.problem(repo) };
+      this.forgeChecked.set(repo, checked);
     }
-    if (this.forgeChecked.problem) throw new Error(this.forgeChecked.problem);
+    if (checked.problem) throw new Error(checked.problem);
   }
 
   /** What a new developer gets. Fails before anything is changed if it could not work. */
@@ -243,8 +246,7 @@ export class Engine {
     const preset = this.deps.service.listPresets(project.id).find((p) => p.name === name);
     if (!preset) throw new Error(`There is no preset ${name}`);
     if (!preset.provider) throw new Error(`Choose a model for the preset ${name}`);
-    await this.requireForge();
-    await this.repositoryOf(project);
+    await this.requireForge(project);
     return {
       session: this.deps.newSessionId(),
       workspace: this.deps.newWorkspaceId(),

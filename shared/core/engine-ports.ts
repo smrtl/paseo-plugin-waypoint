@@ -41,8 +41,8 @@ export interface PullRequest {
 }
 
 export interface Forge {
-  /** Why pull requests cannot be used right now, or null. */
-  problem(): Promise<string | null>;
+  /** Why pull requests of this repository cannot be used right now, or null. */
+  problem(repo: string): Promise<string | null>;
   defaultBranch(repo: string): Promise<string>;
   branchExists(repo: string, branch: string): Promise<boolean>;
   /** The ref to branch from: the base as it is on the remote now, if it is there. */

@@ -66,9 +66,6 @@ export function setStatus(
       draft.effect({ type: "close_pr", taskId: task.id, prUrl: task.execution.prUrl });
     }
     const leavingReview = task.status === "in_review" && to === "in_progress";
-    if (to === "todo" || to === "backlog") {
-      draft.comment(task.id, { type: "system", text: `Moved from ${task.status} to ${to}` });
-    }
     moveTo(draft, task.id, to);
     if (leavingReview) draft.edit(task.id).execution!.currentReview = null;
   });

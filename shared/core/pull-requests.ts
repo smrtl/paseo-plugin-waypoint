@@ -21,7 +21,6 @@ export function pullRequestEvent(state: State, ctx: Context, id: string, event: 
     if (event === "closed") {
       // Backlog and todo tasks cannot need input; a flagged task keeps its reason.
       if (!isStarted(task.status) || task.attention) return;
-      draft.comment(id, { type: "system", text: "The PR was closed without merging" });
       raiseAttention(draft, id, "pr_closed", "The PR was closed without merging");
       cancelRun(draft, task);
       return;

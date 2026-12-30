@@ -85,7 +85,7 @@ describe("effects of manual moves", () => {
     expect(execution!.attachment?.session).toBe("rev-1");
     expect(execution!.prUrl).not.toBeNull();
     expect(w.effects).toEqual([{ type: "cancel_run", taskId: "A", session: "rev-1" }]);
-    expect(w.comments[0]).toMatchObject({ type: "system" });
+    expect(w.comments).toEqual([]);
   });
 
   it("cancel closes open sub-tasks, releases the workspace and can close the PR", () => {
@@ -266,7 +266,7 @@ describe("accept and dismiss", () => {
     expect(w.get("A")).toMatchObject({ status: "todo", priority: "high" });
     w.run(dismiss(w.state, w.ctx(), "B", "Not now"));
     expect(w.get("B").status).toBe("cancelled");
-    expect(w.comments[0]).toMatchObject({ type: "system", text: "Dismissed: Not now" });
+    expect(w.comments[0]).toMatchObject({ type: "comment", text: "Dismissed: Not now" });
     refused(accept(w.state, w.ctx(), { id: "A", to: "todo" }), /Only a proposal/);
     refused(dismiss(w.state, w.ctx(), "A"), /Only a proposal/);
   });

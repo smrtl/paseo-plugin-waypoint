@@ -65,7 +65,7 @@ export function accept(
 export function dismiss(state: State, ctx: Context, id: string, reason?: string): Result {
   return apply(state, ctx, (draft) => {
     if (draft.find(id)?.status !== "proposed") fail("not_allowed", "Only a proposal can be dismissed");
-    if (reason?.trim()) draft.comment(id, { type: "system", text: `Dismissed: ${reason}` });
+    if (reason?.trim()) draft.comment(id, { type: "comment", text: `Dismissed: ${reason}` });
     moveTo(draft, id, "cancelled");
   });
 }

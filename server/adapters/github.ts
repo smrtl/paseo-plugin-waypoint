@@ -34,16 +34,20 @@ export function githubForge(): Forge {
     (await git(repo, "ls-remote", "origin", `refs/heads/${branch}`)).split(/\s+/)[0] || null;
 
   return {
-    async problem() {
+    async problem(repo) {
       try {
         await run("gh", ["auth", "status"]);
-        return null;
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
         return text.includes("ENOENT")
           ? "The GitHub CLI `gh` is not installed on this machine"
           : "`gh` is not logged in. Run `gh auth login` on this machine";
       }
+      // Pushing can work, over SSH, while the login has no access to the repository's pull requests.
+      return run("gh", ["pr", "list", "--limit", "1", "--json", "number"], repo).then(
+        () => null,
+        (error: Error) => `\`gh\` cannot read this repository's pull requests: ${error.message}`,
+      );
     },
     async defaultBranch(repo) {
       const head = await git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").catch(() => "");
