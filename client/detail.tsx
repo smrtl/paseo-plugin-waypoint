@@ -7,14 +7,15 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { PRIORITIES, STATUSES, SUBTASK_STATUSES, type Actor, type Priority, type Status } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
+import type { Input } from "../shared/operations";
 import { RPC } from "../shared/rpc";
 import type { TaskDetail } from "../shared/views";
 import { AttentionBox, since, type Navigation } from "./attention";
 import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
 import { PullRequestLink } from "./links";
-import { moveWarning } from "./moves";
-import { Button, Check, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles, TextButton } from "./ui";
+import { canForceDone, confirmation, forceDoneConfirmation } from "./moves";
+import { Button, Check, Confirm, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles, TextButton } from "./ui";
 
 /** The GitHub mark, which the icon set does not have (Octicons `mark-github`). */
 const GITHUB = {
@@ -106,14 +107,14 @@ function Body(props: {
   const siblings = useTasks(project ? [project] : []).tasks;
   const sub = !!task.parent;
 
-  const save = async (patch: { title?: string; description?: string; acceptance?: string; labels?: string[] }) =>
-    !!(await act("task.update", { key, ...patch }));
+  const save = async (patch: Omit<Input<"task.update">, "key">) => !!(await act("task.update", { key, ...patch }));
   const used = async (draft: { clear(): void }, result: Promise<unknown>) => {
     if (await result) draft.clear();
   };
-  const move = (status: Status) => act("task.set_status", { key, status });
+  const move = (status: Status, closePr?: boolean) => act("task.set_status", { key, status, closePr });
   // Gone once the reason is, such as when the agent was detached meanwhile.
-  const warning = moving && moving !== task.status && !task.blocked[moving] ? moveWarning(task, moving) : null;
+  const asked = moving && moving !== task.status && !task.blocked[moving] ? confirmation(task, moving) : null;
+  const [forcing, setForcing] = useState(false);
   // Creating the workspace and the agent takes a while.
   const [starting, setStarting] = useState(false);
   const start = async () => {
@@ -137,7 +138,7 @@ function Body(props: {
 
   return (
     <View style={{ gap: 18 }}>
-      <Editable theme={theme} label="Title" value={task.title} textStyle={heading} onSave={(title) => save({ title })}>
+      <Editable theme={theme} label="Title" value={task.title} textStyle={heading} onSave={(title, was) => save({ title, was: { title: was } })}>
         <Text style={heading}>{task.title}</Text>
       </Editable>
 
@@ -157,7 +158,7 @@ function Body(props: {
               blocked: status === task.status ? undefined : task.blocked[status],
             }))}
             onChange={(status) => {
-              if (moveWarning(task, status)) return setMoving(status);
+              if (confirmation(task, status)) return setMoving(status);
               setMoving(null);
               void move(status);
             }}
@@ -179,20 +180,17 @@ function Body(props: {
         ) : null}
       </View>
 
-      {warning ? (
-        <View style={row}>
-          <Text style={text}>{warning}</Text>
-          <Button
-            theme={theme}
-            danger
-            label="Move"
-            onPress={() => {
-              void move(moving!);
-              setMoving(null);
-            }}
-          />
-          <Button theme={theme} label="Keep" onPress={() => setMoving(null)} />
-        </View>
+      {asked ? (
+        <Confirm
+          theme={theme}
+          {...asked}
+          action="Move"
+          onConfirm={(closePr) => {
+            void move(moving!, closePr);
+            setMoving(null);
+          }}
+          onKeep={() => setMoving(null)}
+        />
       ) : null}
 
       {attention ? <AttentionBox key={attention.since} theme={theme} task={task} act={act} navigation={navigation} /> : null}
@@ -239,12 +237,12 @@ function Body(props: {
       ) : null}
 
       <Section theme={theme} title="Description" inset={EDITABLE + (task.description ? MARKDOWN : 0)}>
-        <Editable theme={theme} label="Description (Markdown)" value={task.description} multiline textStyle={text} startEditing={props.editing} onSave={(description) => save({ description })}>
+        <Editable theme={theme} label="Description (Markdown)" value={task.description} multiline textStyle={text} startEditing={props.editing} onSave={(description, was) => save({ description, was: { description: was } })}>
           {task.description ? <Markdown>{task.description}</Markdown> : <Text style={muted}>None. Press to add one.</Text>}
         </Editable>
       </Section>
       <Section theme={theme} title="Acceptance criteria" inset={EDITABLE + (task.acceptance ? MARKDOWN : 0)}>
-        <Editable theme={theme} label="Acceptance criteria (Markdown)" value={task.acceptance} multiline textStyle={text} onSave={(acceptance) => save({ acceptance })}>
+        <Editable theme={theme} label="Acceptance criteria (Markdown)" value={task.acceptance} multiline textStyle={text} onSave={(acceptance, was) => save({ acceptance, was: { acceptance: was } })}>
           {task.acceptance ? <Markdown>{task.acceptance}</Markdown> : <Text style={muted}>None. A reviewer would rely on the description alone.</Text>}
         </Editable>
       </Section>
@@ -315,6 +313,23 @@ function Body(props: {
               </View>
             </View>
           ) : null}
+          {!canForceDone(task) ? null : forcing ? (
+            <Confirm
+              theme={theme}
+              {...forceDoneConfirmation(task)}
+              action="Force done"
+              onConfirm={(closePr) => {
+                void act("task.force-done", { key, closePr });
+                setForcing(false);
+              }}
+              onKeep={() => setForcing(false)}
+            />
+          ) : (
+            // No wider than its words, so that only they can be pressed.
+            <View style={{ alignSelf: "flex-start" }}>
+              <TextButton theme={theme} muted icon="CircleCheck" label="Force done" onPress={() => setForcing(true)} />
+            </View>
+          )}
         </Section>
       )}
 

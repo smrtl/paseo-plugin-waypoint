@@ -12,12 +12,15 @@ import type { Host } from "./host";
 const MAX_BODY = 1_000_000;
 
 async function readJson(request: IncomingMessage): Promise<any> {
-  let body = "";
+  // Decoded once: a character can be split across two chunks.
+  const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of request) {
-    body += chunk;
-    if (body.length > MAX_BODY) throw new Error("Request too large");
+    chunks.push(chunk);
+    size += chunk.length;
+    if (size > MAX_BODY) throw new Error("Request too large");
   }
-  return JSON.parse(body);
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
 /** What the CLI and MCP server may see of the operation table. */

@@ -57,6 +57,8 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       const why = moveBlocker(task, to, { automation: project.automation, surface: "ui" });
       if (why && to !== task.status) blocked[to] = why;
     }
+    const live = engine.live(task);
+    const activeRole = engine.activeRole(task);
     return {
       rank: task.rank,
       createdAt: task.createdAt,
@@ -72,12 +74,12 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         task.execution?.attachment && task.execution.attachment.provisioned !== false
           ? task.execution.attachment.session
           : null,
-      ...engine.live(task.id),
+      ...live,
       run: handRun({
         project,
         task,
         waitingOn: waitingOn(task, (id) => byId.get(id)).map((t) => t.key),
-        working: engine.activeRole(task.id) !== null,
+        working: activeRole !== null,
       }),
       approval:
         task.attention?.reason === "awaiting_merge"
@@ -106,8 +108,8 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       phase: phase(
         task,
         {
-          activeRole: engine.activeRole(task.id),
-          mergeBlocked: (({ merge }) => !!merge && (merge.blocked || merge.checks === "pending"))(engine.live(task.id)),
+          activeRole,
+          mergeBlocked: !!live.merge && (live.merge.blocked || live.merge.checks === "pending"),
         },
         project.settings,
       ),
@@ -240,7 +242,13 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     "task.update": ({ key, ...edit }, caller) => onTask(key, caller, (id) => (s, c) => updateTask(s, c, id, edit)),
     "task.set_status": (input, caller) =>
       onTask(input.key, caller, (id) => (s, c) =>
-        setStatus(s, c, { id, to: input.status, expectedFrom: input.from, surface: caller.surface }),
+        setStatus(s, c, {
+          id,
+          to: input.status,
+          expectedFrom: input.from,
+          surface: caller.surface,
+          closePr: input.closePr,
+        }),
       ),
     "task.cancel": (input, caller) =>
       onTask(input.key, caller, (id) => (s, c) => setStatus(s, c, { id, to: "cancelled", surface: caller.surface })),

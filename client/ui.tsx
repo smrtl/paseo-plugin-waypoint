@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import type { Priority, Status } from "../shared/core/model";
 
 export const STATUS: Record<Status, { label: string; icon: string }> = {
@@ -115,6 +115,36 @@ export function Button(props: {
         </View>
       ) : null}
     </Pressable>
+  );
+}
+
+/** A question asked in place before something is thrown away. */
+export function Confirm(props: {
+  theme: PluginTheme;
+  text: string;
+  /** What the button that goes ahead says. */
+  action: string;
+  /** Offers two ways ahead, leaving the pull request open or closing it too. */
+  offerClose: boolean;
+  onConfirm(closePr: boolean): void;
+  onKeep(): void;
+  style?: ViewStyle;
+}) {
+  const { theme, action, offerClose } = props;
+  const { text, row } = styles(theme);
+  return (
+    <View style={[row, props.style]}>
+      <Text style={[text, { flexShrink: 1 }]}>{props.text}</Text>
+      {offerClose ? (
+        <>
+          <Button theme={theme} label={`${action}, leave PR open`} onPress={() => props.onConfirm(false)} />
+          <Button theme={theme} danger label={`${action} and close PR`} onPress={() => props.onConfirm(true)} />
+        </>
+      ) : (
+        <Button theme={theme} danger label={action} onPress={() => props.onConfirm(false)} />
+      )}
+      <Button theme={theme} label="Keep" onPress={props.onKeep} />
+    </View>
   );
 }
 

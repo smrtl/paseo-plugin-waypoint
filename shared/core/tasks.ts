@@ -82,12 +82,24 @@ export function createTask(state: State, ctx: Context, input: NewTask): Result<{
   });
 }
 
-export type TaskEdit = Partial<Omit<NewTask, "status" | "parentId">>;
+type Written = Pick<Task, "title" | "description" | "acceptance">;
+
+export type TaskEdit = Partial<Omit<NewTask, "status" | "parentId">> & {
+  /** The text the edit started from. Checked, never stored. */
+  was?: Partial<Written>;
+};
 
 const FROZEN_FIELDS = ["title", "description", "acceptance", "dependsOn"] as const;
 
 export function editTask(draft: Draft, id: string, edit: TaskEdit): void {
   const task = draft.edit(id);
+  const { was = {}, ...changes } = edit;
+  // Saving over a change its author has not seen would lose it.
+  for (const field of ["title", "description", "acceptance"] as const) {
+    if (was[field] !== undefined && was[field] !== task[field]) {
+      fail("not_allowed", `The ${field} changed while you were editing it. Copy your text, then cancel to see the new version`);
+    }
+  }
   const touchesFrozen = FROZEN_FIELDS.some((field) => edit[field] !== undefined);
   // The criteria a reviewer judges against must not move under a working agent.
   if (touchesFrozen && !task.parentId && isStarted(task.status) && draft.running && !task.attention) {
@@ -96,11 +108,11 @@ export function editTask(draft: Draft, id: string, edit: TaskEdit): void {
   if (task.parentId && (edit.labels?.length || edit.developerPreset || edit.reviewerPreset)) {
     fail("invalid", "Sub-tasks have no labels or preset overrides");
   }
-  const { dependsOn, title, ...rest } = edit;
+  const { dependsOn, title, ...rest } = changes;
   Object.assign(task, Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)));
   if (title !== undefined) task.title = requireTitle(title);
   if (dependsOn !== undefined) setDependencies(draft, id, dependsOn);
-  draft.log(id, "edited", Object.keys(edit).join(", "));
+  draft.log(id, "edited", Object.keys(changes).join(", "));
 }
 
 export function updateTask(state: State, ctx: Context, id: string, edit: TaskEdit): Result {

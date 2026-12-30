@@ -6,7 +6,8 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { TaskSummary } from "../shared/views";
 import type { Act } from "./data";
-import { Button, Field, goldColor, shade, styles } from "./ui";
+import { confirmation } from "./moves";
+import { Button, Confirm, Field, goldColor, shade, styles } from "./ui";
 
 export function since(iso: string): string {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -48,7 +49,21 @@ export type Navigation = PluginScreenProps["navigation"];
 
 export function AttentionBox(props: {
   theme: PluginTheme;
-  task: Pick<TaskSummary, "key" | "attention" | "session" | "permission" | "approval" | "merge">;
+  task: Pick<
+    TaskSummary,
+    | "key"
+    | "attention"
+    | "session"
+    | "permission"
+    | "approval"
+    | "merge"
+    | "status"
+    | "parent"
+    | "agent"
+    | "branch"
+    | "prUrl"
+    | "subtaskCount"
+  >;
   act: Act;
   navigation?: Navigation;
   /** Names the task, for a list of several. The panel of a task has no need to. */
@@ -66,8 +81,11 @@ export function AttentionBox(props: {
   const used = async (result: Promise<unknown>) => {
     if (await result) setSent((n) => n + 1);
   };
-  const resolve = (action: "retry" | "rework" | "todo" | "cancel") =>
+  const resolve = (action: "retry" | "rework" | "todo") =>
     act("task.attention.resolve", { key, action, comment: reply || undefined });
+  const [cancelling, setCancelling] = useState(false);
+  const asked = confirmation(props.task, "cancelled");
+  const cancel = (closePr?: boolean) => act("task.set_status", { key, status: "cancelled", closePr });
   const answerPermission = (allow: boolean) =>
     act("task.permission", { key, requestId: permission!.id, allow });
   // A little more air than the default, for text that is read through.
@@ -109,7 +127,11 @@ export function AttentionBox(props: {
       {merging && merge ? (
         <Text style={muted}>
           {merge.conflict ? "Merge conflict" : `Checks ${merge.checks}`}
-          {merge.blocked ? ". The forge does not allow the merge yet." : ""}
+          {merge.behind
+            ? ". The branch is behind the base branch."
+            : merge.blocked
+              ? ". The forge does not allow the merge yet."
+              : ""}
         </Text>
       ) : null}
       {merging && merge?.newCommits ? (
@@ -144,8 +166,25 @@ export function AttentionBox(props: {
         {props.aside ? <View style={{ marginLeft: "auto" }}>{props.aside}</View> : null}
       </View>
       <MoreActions theme={theme}>
-        <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
-        <Button theme={theme} danger label="Cancel task" onPress={() => resolve("cancel")} />
+        {cancelling && asked ? (
+          <Confirm
+            theme={theme}
+            {...asked}
+            action="Cancel task"
+            // Inside a row, where it would otherwise not wrap.
+            style={{ flexShrink: 1 }}
+            onConfirm={(closePr) => {
+              void cancel(closePr);
+              setCancelling(false);
+            }}
+            onKeep={() => setCancelling(false)}
+          />
+        ) : (
+          <>
+            <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
+            <Button theme={theme} danger label="Cancel task" onPress={() => (asked ? setCancelling(true) : void cancel())} />
+          </>
+        )}
       </MoreActions>
     </View>
   );

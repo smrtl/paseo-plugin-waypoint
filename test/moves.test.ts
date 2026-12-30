@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { moveWarning } from "../client/moves";
+import { canForceDone, confirmation, forceDoneConfirmation, moveWarning } from "../client/moves";
 
 const task = {
   key: "PRJ-1",
@@ -8,6 +8,8 @@ const task = {
   agent: null,
   branch: null,
   subtaskCount: { done: 0, total: 0 },
+  prUrl: null,
+  attention: null,
 };
 
 describe("moving a task", () => {
@@ -24,5 +26,60 @@ describe("moving a task", () => {
     expect(moveWarning(task, "done")).toBeNull();
     expect(moveWarning({ ...task, branch: "prj-1-a" }, "todo")).toBeNull();
     expect(moveWarning({ ...task, parent: "PRJ-2" }, "done")).toBeNull();
+  });
+});
+
+const withPr = { ...task, status: "todo" as const, prUrl: "https://forge.test/pr/1" };
+const closed = { reason: "pr_closed" as const, message: "", raisedBy: { kind: "engine" as const }, since: "" };
+
+describe("cancelling a task with a pull request", () => {
+  it("always asks, and offers to close it", () => {
+    expect(confirmation(withPr, "cancelled")).toEqual({
+      text: "Cancel PRJ-1? Its pull request may still be open.",
+      offerClose: true,
+    });
+    expect(confirmation({ ...withPr, agent: "developer" }, "cancelled")).toEqual({
+      text: "Moving PRJ-1 stops its agent. Its pull request may still be open.",
+      offerClose: true,
+    });
+  });
+
+  it("does not offer to close one that is closed or merged", () => {
+    const flagged = { ...withPr, status: "in_review" as const, attention: closed };
+    expect(confirmation(flagged, "cancelled")).toBeNull();
+    expect(confirmation({ ...flagged, agent: "developer" }, "cancelled")).toMatchObject({ offerClose: false });
+    expect(confirmation({ ...withPr, status: "done" }, "cancelled")).toBeNull();
+  });
+
+  it("asks only about what else is lost on other moves", () => {
+    expect(confirmation(withPr, "backlog")).toBeNull();
+    expect(confirmation({ ...withPr, agent: "developer" }, "backlog")).toEqual({
+      text: "Moving PRJ-1 stops its agent.",
+      offerClose: false,
+    });
+    expect(confirmation(task, "cancelled")).toBeNull();
+  });
+});
+
+describe("forcing a task to done", () => {
+  it("is offered for an unfinished top-level task with a pull request", () => {
+    expect(canForceDone(withPr)).toBe(true);
+    expect(canForceDone({ ...withPr, status: "in_review" })).toBe(true);
+    for (const status of ["proposed", "done", "cancelled"] as const) {
+      expect(canForceDone({ ...withPr, status })).toBe(false);
+    }
+    expect(canForceDone({ ...withPr, prUrl: null })).toBe(false);
+    expect(canForceDone({ ...withPr, parent: "PRJ-2" })).toBe(false);
+  });
+
+  it("always asks, naming what it unblocks and what it stops", () => {
+    expect(forceDoneConfirmation({ ...withPr, blocks: [] })).toEqual({
+      text: "PRJ-1 will be done without its pull request being merged.",
+      offerClose: true,
+    });
+    expect(forceDoneConfirmation({ ...withPr, agent: "developer", blocks: ["PRJ-2", "PRJ-3"] }).text).toBe(
+      "PRJ-1 will be done without its pull request being merged. This unblocks PRJ-2, PRJ-3. Moving PRJ-1 stops its agent.",
+    );
+    expect(forceDoneConfirmation({ ...withPr, attention: closed, blocks: [] }).offerClose).toBe(false);
   });
 });

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readiness } from "../server/adapters/github";
+import { diffTooLarge, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { answer, detach, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
@@ -482,7 +482,7 @@ describe("review", () => {
     await tick();
     await expect(engine.answerPermission(id, "p1", true)).rejects.toThrow(/no longer waiting/);
     expect(world.answered).toEqual([]);
-    expect(engine.live(id).permission).toMatchObject({ detail: "rm -r build" });
+    expect(engine.live(task(id)).permission).toMatchObject({ detail: "rm -r build" });
     await engine.answerPermission(id, "p2", false);
     expect(world.answered).toEqual([{ session: attached(id).session, requestId: "p2", allow: false }]);
     expect(task(id).attention).toBeNull();
@@ -554,7 +554,7 @@ describe("a merge the forge shows late", () => {
     engine = build();
     await tick(MINUTE);
     await engine.mergeNow(id);
-    expect(engine.live(id).merge).toMatchObject({ sent: true });
+    expect(engine.live(task(id)).merge).toMatchObject({ sent: true });
     await expect(engine.mergeNow(id)).rejects.toThrow(/already/);
     world.prs.get(url)!.state = "merged";
     await tick(5000);
@@ -674,7 +674,7 @@ describe("merging", () => {
     await finishTurn(id);
     pr.sha = "c2";
     await tick(MINUTE);
-    expect(engine.live(id).merge).toMatchObject({ newCommits: true });
+    expect(engine.live(task(id)).merge).toMatchObject({ newCommits: true });
     await engine.mergeNow(id);
     expect(world.merged).toEqual([{ url, method: METHOD, sha: "c2" }]);
     await tick();
@@ -691,6 +691,70 @@ describe("merging", () => {
     await expect(engine.mergeNow(id)).rejects.toThrow(/checks are pending/);
     run((s, c) => sendBackToRework(s, c, id, "No"));
     await expect(engine.mergeNow(id)).rejects.toThrow(/not an approved review/);
+  });
+
+  describe("a branch that is behind, where the repository requires it up to date", () => {
+    const behind = async (mergeMode: "auto" | "manual" = "auto") => {
+      const approved = await approve(mergeMode);
+      Object.assign(approved.pr, { behind: true, blocked: true });
+      await finishTurn(approved.id);
+      return approved;
+    };
+    const raised = (id: string) =>
+      service
+        .activity(projectId, id)
+        .filter((e) => e.kind === "attention_raised" && e.detail.startsWith("merge_failed")).length;
+
+    it("asks a person once, and merges nothing", async () => {
+      const { id } = await behind();
+      for (let i = 0; i < 3; i++) await tick(MINUTE);
+      expect(task(id)).toMatchObject({ status: "in_review", attention: { reason: "merge_failed" } });
+      expect(task(id).attention!.message).toContain("behind the base branch");
+      expect(raised(id)).toBe(1);
+      expect(world.merged).toEqual([]);
+    });
+
+    it("asks again after Retry while it is still behind", async () => {
+      const { id } = await behind();
+      run((s, c) => retryAttention(s, c, id));
+      await tick(1000);
+      expect(task(id).attention).toMatchObject({ reason: "merge_failed" });
+      expect(raised(id)).toBe(2);
+    });
+
+    it("asks for a review of an update made just before Retry", async () => {
+      const { id, url, pr } = await behind();
+      // Not seen by the watcher yet.
+      world.prs.set(url, { ...pr, sha: "c2", behind: false, blocked: false });
+      run((s, c) => retryAttention(s, c, id));
+      await tick(1000);
+      await tick(1000);
+      expect(raised(id)).toBe(1);
+      expect(task(id)).toMatchObject({ status: "in_review", attention: null, execution: { currentReview: { verdict: null } } });
+      expect(world.merged).toEqual([]);
+    });
+
+    it("finishes the task if a person merges it on GitHub", async () => {
+      const { id, pr } = await behind();
+      pr.state = "merged";
+      await tick(MINUTE);
+      expect(task(id)).toMatchObject({ status: "done", attention: null });
+    });
+
+    it("waits for the person to merge in manual mode, saying it is behind", async () => {
+      const { id } = await behind("manual");
+      await tick(MINUTE);
+      expect(task(id).attention).toMatchObject({ reason: "awaiting_merge" });
+      expect(engine.live(task(id)).merge).toMatchObject({ behind: true });
+    });
+
+    it("only waits for a merge that is blocked for another reason", async () => {
+      const { id, pr } = await approve();
+      pr.blocked = true;
+      await finishTurn(id);
+      await tick(MINUTE);
+      expect(task(id).attention).toBeNull();
+    });
   });
 
   it("retries a refused merge, then asks a person, and tries again after Retry", async () => {
@@ -776,12 +840,61 @@ describe("merging", () => {
   });
 });
 
+describe("a pull request too large for a diff", () => {
+  const toReviewer = async () => {
+    const id = add("a");
+    await tick();
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    return id;
+  };
+
+  it("tells a size refusal from other failures", () => {
+    const refusals = [
+      "could not find pull request diff: HTTP 406: Not Acceptable (https://api.github.com/repos/o/r/pulls/1)",
+      "PullRequest.diff too_large",
+      "Sorry, the diff exceeded the maximum number of files (300).",
+      "stdout maxBuffer length exceeded",
+    ];
+    for (const text of refusals) expect(diffTooLarge(text), text).toBe(true);
+    for (const text of ["error connecting to api.github.com", "HTTP 401: Bad credentials", "HTTP 502: Bad Gateway"]) {
+      expect(diffTooLarge(text), text).toBe(false);
+    }
+  });
+
+  it("still starts the reviewer, telling it how to read the diff", async () => {
+    world.ports.forge.diff = async () => null;
+    const id = await toReviewer();
+    expect(attached(id)).toMatchObject({ role: "reviewer", provisioned: true });
+    const prompt = agentOf(id).inbox[0];
+    expect(prompt).toContain("too large to include");
+    expect(prompt).toContain("git diff origin/main...HEAD");
+    expect(prompt).not.toContain("````diff");
+  });
+
+  it("retries a diff that fails for another reason", async () => {
+    world.ports.forge.diff = async () => {
+      throw new Error("error connecting to api.github.com");
+    };
+    const id = await toReviewer();
+    expect(task(id).execution!.engine.retries.agent).toBe(1);
+    expect(task(id).attention).toBeNull();
+    world.ports.forge.diff = async () => "the diff";
+    await tick(MINUTE);
+    await tick();
+    expect(agentOf(id).inbox[0]).toContain("the diff");
+  });
+});
+
 describe("what GitHub says about a pull request", () => {
   const ready = { mergeable: "MERGEABLE" as const, mergeStateStatus: "CLEAN" };
 
   it.each([
     ["clean", ready, [], { conflict: false, checks: "passed", blocked: false }],
     ["conflicting", { mergeable: "CONFLICTING" as const, mergeStateStatus: "DIRTY" }, [], { conflict: true, blocked: false }],
+    ["behind", { ...ready, mergeStateStatus: "BEHIND" }, [], { behind: true, blocked: true }],
+    ["behind and conflicting", { mergeable: "CONFLICTING" as const, mergeStateStatus: "BEHIND" }, [], { behind: false, conflict: true }],
     ["not worked out yet", { mergeable: "UNKNOWN" as const, mergeStateStatus: "UNKNOWN" }, [], { blocked: true }],
     ["protected", { ...ready, mergeStateStatus: "BLOCKED" }, [], { blocked: true, checks: "passed" }],
     ["running", ready, [{ name: "t", status: "IN_PROGRESS" }], { checks: "pending" }],

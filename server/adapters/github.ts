@@ -10,7 +10,8 @@ function run(command: string, args: string[], cwd?: string): Promise<string> {
       args,
       { cwd, timeout: 60_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" } },
       (error, stdout, stderr) => {
-        if (error) reject(new Error(stderr.trim() || error.message));
+        // Node's own reason for cutting the output off must not give way to a warning on stderr.
+        if (error) reject(new Error((!error.message.includes("maxBuffer") && stderr.trim()) || error.message));
         else resolve(stdout.trim());
       },
     );
@@ -51,7 +52,7 @@ const FAILED = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED",
 export function readiness(
   pr: Pick<PrView, "mergeable" | "mergeStateStatus">,
   checks: Check[] | null,
-): Pick<PullRequest, "conflict" | "checks" | "failing" | "blocked"> {
+): Pick<PullRequest, "conflict" | "checks" | "failing" | "blocked" | "behind"> {
   const conflict = pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY";
   const failing = (checks ?? [])
     .filter((c) => FAILED.includes(c.conclusion || c.state || ""))
@@ -63,9 +64,15 @@ export function readiness(
     conflict,
     failing,
     checks: failing.length ? "failed" : running ? "pending" : "passed",
+    behind: !conflict && pr.mergeStateStatus === "BEHIND",
     // UNKNOWN is GitHub still working it out.
     blocked: !conflict && (pr.mergeable === "UNKNOWN" || ["BLOCKED", "BEHIND", "DRAFT", "UNKNOWN"].includes(pr.mergeStateStatus)),
   };
+}
+
+/** Whether getting a diff failed for its size, which trying again cannot change. */
+export function diffTooLarge(message: string): boolean {
+  return /HTTP 406|too_large|diff exceeded the maximum|maxBuffer length exceeded/.test(message);
 }
 
 export function githubForge(): Forge {
@@ -149,7 +156,11 @@ export function githubForge(): Forge {
       // Still checked out if its workspace was kept, which is fine.
       if (local === sha) await succeeds(git(repo, "branch", "-D", branch));
     },
-    diff: (repo, url) => run("gh", ["pr", "diff", requireUrl(url)], repo),
+    diff: (repo, url) =>
+      run("gh", ["pr", "diff", requireUrl(url)], repo).catch((error: Error) => {
+        if (diffTooLarge(error.message)) return null;
+        throw error;
+      }),
     async close(repo, url) {
       await run("gh", ["pr", "close", requireUrl(url)], repo).catch(async (error) => {
         if ((await this.pullRequest(repo, url)).state === "open") throw error;

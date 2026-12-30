@@ -82,7 +82,7 @@ export const OPERATIONS = {
   "project.create": write(APP, "Start tracking a Paseo project", {
     paseoProjectId: z.string(),
     name: z.string(),
-    prefix: z.string(),
+    prefix: z.string().optional(),
   }),
   "project.update": write(APP, "Change project settings", {
     project: z.string(),
@@ -141,8 +141,17 @@ export const OPERATIONS = {
     ...fields,
     title: title.optional(),
     ...presets,
+    was: z
+      .strictObject({ title: z.string().optional(), description: z.string().optional(), acceptance: z.string().optional() })
+      .optional()
+      .describe("The text the edit started from. It is refused if that has changed since"),
   }),
-  "task.set_status": write(ALL, "Move a task to another status", { key, status, from: status.optional() }),
+  "task.set_status": write(ALL, "Move a task to another status", {
+    key,
+    status,
+    from: status.optional(),
+    closePr: z.boolean().optional().describe("App only, when cancelling: close the pull request too"),
+  }),
   "task.cancel": write(ALL, "Cancel a task and its open sub-tasks", { key }),
   "task.depends.add": write(ALL, "Make a task wait for others", { key, on: z.array(z.string()).min(1) }),
   "task.depends.remove": write(ALL, "Stop a task waiting for others", { key, on: z.array(z.string()).min(1) }),

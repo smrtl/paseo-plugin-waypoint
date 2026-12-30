@@ -41,6 +41,7 @@ export function setStatus(
   input: { id: string; to: Status; expectedFrom?: Status; surface: Surface; closePr?: boolean },
 ): Result {
   return apply(state, ctx, (draft) => {
+    if (input.closePr && input.surface !== "ui") fail("not_allowed", "Only the app can close a pull request");
     const task = find(draft, input.id);
     const { to } = input;
     if (input.expectedFrom && task.status !== input.expectedFrom) {

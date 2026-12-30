@@ -3,14 +3,16 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { request } from "node:http";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { startBridge } from "../server/surfaces/bridge";
 import { createDispatcher, type Caller, type Dispatch } from "../server/surfaces/handlers";
 import type { Host } from "../server/surfaces/host";
+import { setPullRequest } from "../shared/core/engine";
 import { Service } from "../shared/core/service";
 import { OPERATIONS, type Operation, type OperationName } from "../shared/operations";
 import { FakeWorld } from "./fake-ports";
@@ -168,6 +170,51 @@ describe("surfaces", () => {
     await expect(call("task.list", { project: "TWO" }, app)).resolves.toEqual([]);
   });
 
+  it("lists tasks without reading the task table for each one", async () => {
+    for (const title of ["a", "b", "c", "d", "e"]) await call("task.create", { title }, app);
+    const reads = vi.spyOn(storage, "tasks");
+    await expect(call("task.list", {}, app)).resolves.toHaveLength(5);
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a save over text that changed since the edit started", async () => {
+    await call("task.create", { title: "Old" }, app);
+    await call("task.update", { key: "ONE-1", title: "Theirs" }, app);
+    const mine = { key: "ONE-1", title: "Mine" };
+    await expect(call("task.update", { ...mine, was: { title: "Old" } }, app)).rejects.toThrow(/title changed/);
+    await expect(call("task.update", { ...mine, was: { title: "Theirs" } }, app)).resolves.toMatchObject({ title: "Mine" });
+  });
+
+  /** A task in To Do with a pull request on record. */
+  const withPr = async (url = "https://forge.test/pr/1") => {
+    await call("task.create", { title: "x", status: "todo" }, app);
+    const { projectId, id } = service.resolve("ONE-1");
+    service.execute(projectId, person, (s, c) => setPullRequest(s, c, id, url));
+    return url;
+  };
+  const closing = () => service.pendingEffects().flatMap((p) => (p.effect.type === "close_pr" ? [p.effect.prUrl] : []));
+
+  it("closes the pull request of a cancelled task only when the app asks", async () => {
+    const url = await withPr();
+    const cancel = { key: "ONE-1", status: "cancelled", closePr: true };
+    for (const surface of ["cli", "mcp"] as const) {
+      await expect(call("task.set_status", cancel, { ...agent, surface })).rejects.toThrow(/Only the app/);
+    }
+    await expect(call("task.get", { key: "ONE-1" }, app)).resolves.toMatchObject({ status: "todo" });
+    expect(closing()).toEqual([]);
+    await call("task.set_status", cancel, app);
+    expect(closing()).toEqual([url]);
+  });
+
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])("forces a task to done, closing its pull request: %s", async (closePr, closed) => {
+    await withPr();
+    await expect(call("task.force-done", { key: "ONE-1", closePr }, app)).resolves.toMatchObject({ status: "done" });
+    expect(closing()).toHaveLength(closed);
+  });
+
   it("tells the app what it may do with a task, and reorders and accepts", async () => {
     await call("task.create", { title: "First" }, app);
     await call("task.create", { title: "Second" }, app);
@@ -213,6 +260,22 @@ describe("surfaces", () => {
       body: JSON.stringify({ op: "project.list", surface: "ui" }),
     });
     expect(asApp.status).toBe(400);
+  });
+
+  it("keeps a character whole when its bytes arrive in two parts", async () => {
+    const { url, token } = JSON.parse(readFileSync(join(dir, "bridge.json"), "utf8"));
+    const title = "Grüße 👋";
+    const body = Buffer.from(JSON.stringify({ op: "task.create", input: { title }, surface: "cli" }));
+    // In the middle of the ü.
+    const at = body.indexOf("ü") + 1;
+    await new Promise<void>((resolve, reject) => {
+      const sent = request(`${url}/call`, { method: "POST", headers: { authorization: `Bearer ${token}` } }, (response) => {
+        response.resume().on("end", resolve);
+      });
+      sent.on("error", reject);
+      sent.write(body.subarray(0, at), () => setTimeout(() => sent.end(body.subarray(at)), 50));
+    });
+    await expect(call("task.get", { key: "ONE-1" }, app)).resolves.toMatchObject({ title });
   });
 
   it("serves MCP", async () => {

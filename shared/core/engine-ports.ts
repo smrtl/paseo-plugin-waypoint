@@ -46,6 +46,8 @@ export interface PullRequest {
   failing: string[];
   /** The forge does not allow the merge yet, for instance because of branch protection. */
   blocked: boolean;
+  /** The base branch has moved on, and the repository requires the branch to be up to date. */
+  behind: boolean;
 }
 
 export interface Forge {
@@ -64,6 +66,7 @@ export interface Forge {
   /** Deletes the branch here and on the remote, unless it has moved past that commit. */
   deleteBranch(repo: string, branch: string, sha: string): Promise<void>;
   pullRequest(repo: string, url: string): Promise<PullRequest>;
-  diff(repo: string, url: string): Promise<string>;
+  /** Null when it is too large to get. */
+  diff(repo: string, url: string): Promise<string | null>;
   close(repo: string, url: string): Promise<void>;
 }

@@ -59,6 +59,36 @@ describe("projects", () => {
     expect(() => service.createProject(person, { paseoProjectId: "other", name: "x", prefix: "a-b" })).toThrow(/prefix/);
   });
 
+  const track = (service: Service, paseoProjectId: string, name: string, prefix?: string) =>
+    service.createProject(person, { paseoProjectId, name, ...(prefix ? { prefix } : {}) });
+
+  it("keeps a custom name and prefix when a project is added again", () => {
+    const service = open();
+    const { id } = track(service, "p", "web-app", "SHOP");
+    service.updateProject(person, id, { name: "The shop" });
+    service.archiveProject(person, id);
+    expect(track(service, "p", "web-app")).toMatchObject({ id, name: "The shop", prefix: "SHOP" });
+  });
+
+  it("applies a prefix given when a project is added again, unless it is taken", () => {
+    const service = open();
+    const { id } = track(service, "p", "web-app", "SHOP");
+    track(service, "other", "other", "OTHER");
+    service.archiveProject(person, id);
+    expect(() => track(service, "p", "renamed", "other")).toThrow(/taken/);
+    expect(track(service, "p", "renamed", "new")).toMatchObject({ id, name: "web-app", prefix: "NEW" });
+  });
+
+  it("numbers a suggested prefix that is taken, also by a retired one", () => {
+    const service = open();
+    expect(track(service, "a", "web-app").prefix).toBe("WA");
+    const second = track(service, "b", "web-admin");
+    expect(second.prefix).toBe("WA2");
+    service.updateProject(person, second.id, { prefix: "ADM" });
+    expect(track(service, "c", "web-api").prefix).toBe("WA3");
+    expect(() => track(service, "d", "web-auth", "WA")).toThrow(/taken/);
+  });
+
   it("validates settings", () => {
     const service = open();
     const { id } = setup(service);
