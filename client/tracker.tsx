@@ -134,6 +134,8 @@ export function Tracker(props: {
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             onPress={() => {
+              // A task opened from one list does not follow to another.
+              if (t.id !== tab || shownPage) setOpen(null);
               setTab(t.id);
               setPage(null);
             }}
@@ -233,6 +235,7 @@ export function Tracker(props: {
                 icon={p.icon}
                 onPress={() => {
                   p.onOpen?.();
+                  setOpen(null);
                   setPage(p.label);
                   close();
                 }}
