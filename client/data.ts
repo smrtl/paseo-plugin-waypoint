@@ -70,6 +70,7 @@ export function useAct() {
     "task.permission": useRpc(RPC["task.permission"]),
     "task.run": useRpc(RPC["task.run"]),
     "task.merge": useRpc(RPC["task.merge"]),
+    "task.force-done": useRpc(RPC["task.force-done"]),
     "task.comment.add": useRpc(RPC["task.comment.add"]),
     "task.depends.add": useRpc(RPC["task.depends.add"]),
     "task.depends.remove": useRpc(RPC["task.depends.remove"]),

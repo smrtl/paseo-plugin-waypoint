@@ -146,7 +146,12 @@ export const OPERATIONS = {
       .optional()
       .describe("The text the edit started from. It is refused if that has changed since"),
   }),
-  "task.set_status": write(ALL, "Move a task to another status", { key, status, from: status.optional() }),
+  "task.set_status": write(ALL, "Move a task to another status", {
+    key,
+    status,
+    from: status.optional(),
+    closePr: z.boolean().optional().describe("App only, when cancelling: close the pull request too"),
+  }),
   "task.cancel": write(ALL, "Cancel a task and its open sub-tasks", { key }),
   "task.depends.add": write(ALL, "Make a task wait for others", { key, on: z.array(z.string()).min(1) }),
   "task.depends.remove": write(ALL, "Stop a task waiting for others", { key, on: z.array(z.string()).min(1) }),

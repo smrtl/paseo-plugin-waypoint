@@ -7,8 +7,8 @@ import type { Status } from "../shared/core/model";
 import { Card } from "./card";
 import type { Act, Item } from "./data";
 import { compare, type Filters } from "./filters";
-import { moveWarning } from "./moves";
-import { Button, GroupTitle, shade, STATUS, statusColor, styles } from "./ui";
+import { confirmation } from "./moves";
+import { Button, Confirm, GroupTitle, shade, STATUS, statusColor, styles } from "./ui";
 
 interface Props {
   theme: PluginTheme;
@@ -90,7 +90,8 @@ export function Board(props: Props) {
     return () => cancelAnimationFrame(frame);
     // Only for a task that was just opened: it must not scroll again as tasks change.
   }, [props.selected, !!covered, available]);
-  const move = (task: Item, to: Status) => act("task.set_status", { key: task.id, status: to });
+  const move = (task: Item, to: Status, closePr?: boolean) => act("task.set_status", { key: task.id, status: to, closePr });
+  const asked = confirm ? confirmation(confirm.task, confirm.to) : null;
 
   // Measured as the drag starts, before anything can move the columns.
   const bounds = useRef<[Status, number, number][]>([]);
@@ -127,7 +128,7 @@ export function Board(props: Props) {
     if (!to || to === task.status) return;
     const why = task.blocked[to];
     if (why) toast.show(why);
-    else if (moveWarning(task, to)) setConfirm({ task, to });
+    else if (confirmation(task, to)) setConfirm({ task, to });
     else void move(task, to);
   }
 
@@ -197,22 +198,18 @@ export function Board(props: Props) {
   return (
     // Dragging a card must not select text.
     <View ref={board} collapsable={false} style={[{ flex: 1, minHeight: 0, gap: 8 }, { userSelect: "none" } as object]}>
-      {confirm ? (
-        <View style={[styles(theme).row, { paddingRight: covered }]}>
-          <Text style={styles(theme).text}>
-            {moveWarning(confirm.task, confirm.to)}
-          </Text>
-          <Button
-            theme={theme}
-            danger
-            label="Move"
-            onPress={() => {
-              void move(confirm.task, confirm.to);
-              setConfirm(null);
-            }}
-          />
-          <Button theme={theme} label="Keep" onPress={() => setConfirm(null)} />
-        </View>
+      {confirm && asked ? (
+        <Confirm
+          theme={theme}
+          {...asked}
+          action="Move"
+          style={{ paddingRight: covered }}
+          onConfirm={(closePr) => {
+            void move(confirm.task, confirm.to, closePr);
+            setConfirm(null);
+          }}
+          onKeep={() => setConfirm(null)}
+        />
       ) : null}
       <ScrollView
         ref={scroller}

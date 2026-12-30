@@ -242,7 +242,13 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     "task.update": ({ key, ...edit }, caller) => onTask(key, caller, (id) => (s, c) => updateTask(s, c, id, edit)),
     "task.set_status": (input, caller) =>
       onTask(input.key, caller, (id) => (s, c) =>
-        setStatus(s, c, { id, to: input.status, expectedFrom: input.from, surface: caller.surface }),
+        setStatus(s, c, {
+          id,
+          to: input.status,
+          expectedFrom: input.from,
+          surface: caller.surface,
+          closePr: input.closePr,
+        }),
       ),
     "task.cancel": (input, caller) =>
       onTask(input.key, caller, (id) => (s, c) => setStatus(s, c, { id, to: "cancelled", surface: caller.surface })),

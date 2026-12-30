@@ -14,8 +14,8 @@ import { AttentionBox, since, type Navigation } from "./attention";
 import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
 import { PullRequestLink } from "./links";
-import { moveWarning } from "./moves";
-import { Button, Check, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles, TextButton } from "./ui";
+import { canForceDone, confirmation, forceDoneConfirmation } from "./moves";
+import { Button, Check, Confirm, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles, TextButton } from "./ui";
 
 /** The GitHub mark, which the icon set does not have (Octicons `mark-github`). */
 const GITHUB = {
@@ -111,9 +111,10 @@ function Body(props: {
   const used = async (draft: { clear(): void }, result: Promise<unknown>) => {
     if (await result) draft.clear();
   };
-  const move = (status: Status) => act("task.set_status", { key, status });
+  const move = (status: Status, closePr?: boolean) => act("task.set_status", { key, status, closePr });
   // Gone once the reason is, such as when the agent was detached meanwhile.
-  const warning = moving && moving !== task.status && !task.blocked[moving] ? moveWarning(task, moving) : null;
+  const asked = moving && moving !== task.status && !task.blocked[moving] ? confirmation(task, moving) : null;
+  const [forcing, setForcing] = useState(false);
   // Creating the workspace and the agent takes a while.
   const [starting, setStarting] = useState(false);
   const start = async () => {
@@ -157,7 +158,7 @@ function Body(props: {
               blocked: status === task.status ? undefined : task.blocked[status],
             }))}
             onChange={(status) => {
-              if (moveWarning(task, status)) return setMoving(status);
+              if (confirmation(task, status)) return setMoving(status);
               setMoving(null);
               void move(status);
             }}
@@ -179,20 +180,17 @@ function Body(props: {
         ) : null}
       </View>
 
-      {warning ? (
-        <View style={row}>
-          <Text style={text}>{warning}</Text>
-          <Button
-            theme={theme}
-            danger
-            label="Move"
-            onPress={() => {
-              void move(moving!);
-              setMoving(null);
-            }}
-          />
-          <Button theme={theme} label="Keep" onPress={() => setMoving(null)} />
-        </View>
+      {asked ? (
+        <Confirm
+          theme={theme}
+          {...asked}
+          action="Move"
+          onConfirm={(closePr) => {
+            void move(moving!, closePr);
+            setMoving(null);
+          }}
+          onKeep={() => setMoving(null)}
+        />
       ) : null}
 
       {attention ? <AttentionBox key={attention.since} theme={theme} task={task} act={act} navigation={navigation} /> : null}
@@ -315,6 +313,23 @@ function Body(props: {
               </View>
             </View>
           ) : null}
+          {!canForceDone(task) ? null : forcing ? (
+            <Confirm
+              theme={theme}
+              {...forceDoneConfirmation(task)}
+              action="Force done"
+              onConfirm={(closePr) => {
+                void act("task.force-done", { key, closePr });
+                setForcing(false);
+              }}
+              onKeep={() => setForcing(false)}
+            />
+          ) : (
+            // No wider than its words, so that only they can be pressed.
+            <View style={{ alignSelf: "flex-start" }}>
+              <TextButton theme={theme} muted icon="CircleCheck" label="Force done" onPress={() => setForcing(true)} />
+            </View>
+          )}
         </Section>
       )}
 
