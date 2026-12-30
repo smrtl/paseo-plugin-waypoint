@@ -52,7 +52,7 @@ export function Detail(props: {
         <Text style={muted}>{query.data?.key}</Text>
         <IconButton theme={theme} icon="X" label="Close task" onPress={props.onClose} />
       </View>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 14 }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 18 }}>
         {query.error ? <Text style={error}>{query.error.message}</Text> : null}
         {query.data ? (
           <Body key={query.data.id} {...props} task={query.data} act={act} />
@@ -108,7 +108,7 @@ function Body(props: {
   );
 
   return (
-    <View style={{ gap: 14 }}>
+    <View style={{ gap: 18 }}>
       <Editable theme={theme} label="Title" value={task.title} textStyle={heading} onSave={(title) => save({ title })}>
         <Text style={heading}>{task.title}</Text>
       </Editable>
