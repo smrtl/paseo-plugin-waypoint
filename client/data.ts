@@ -68,6 +68,7 @@ export function useAct() {
     "task.dismiss": useRpc(RPC["task.dismiss"]),
     "task.detach": useRpc(RPC["task.detach"]),
     "task.permission": useRpc(RPC["task.permission"]),
+    "task.merge": useRpc(RPC["task.merge"]),
     "task.comment.add": useRpc(RPC["task.comment.add"]),
     "task.depends.add": useRpc(RPC["task.depends.add"]),
     "task.depends.remove": useRpc(RPC["task.depends.remove"]),

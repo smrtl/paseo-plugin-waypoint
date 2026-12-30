@@ -22,7 +22,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -95,7 +95,14 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       dependsOn: task.dependsOn.map(keyOf),
       waitingOn: waitingOn(task, (id) => byId.get(id)).map((t) => t.key),
       attention: task.attention,
-      phase: phase(task, { activeRole: engine.activeRole(task.id), mergeBlocked: false }, project.settings),
+      phase: phase(
+        task,
+        {
+          activeRole: engine.activeRole(task.id),
+          mergeBlocked: (({ merge }) => !!merge && (merge.blocked || merge.checks === "pending"))(engine.live(task.id)),
+        },
+        project.settings,
+      ),
     };
   }
 
@@ -260,6 +267,10 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       }),
     "task.permission": async (input, caller) => {
       await engine.answerPermission(input.key, input.requestId, input.allow);
+      return detail(input.key);
+    },
+    "task.merge": async (input, caller) => {
+      await engine.mergeNow(input.key);
       return detail(input.key);
     },
     "task.execution.set_pr": async (input, caller) => {

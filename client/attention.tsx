@@ -21,14 +21,14 @@ export type Navigation = PluginScreenProps["navigation"];
 
 export function AttentionBox(props: {
   theme: PluginTheme;
-  task: Pick<TaskSummary, "key" | "attention" | "session" | "permission" | "lastActivity" | "approval">;
+  task: Pick<TaskSummary, "key" | "attention" | "session" | "permission" | "lastActivity" | "approval" | "merge">;
   act: Act;
   navigation?: Navigation;
   /** Above the message, for a list of several. */
   children?: React.ReactNode;
 }) {
   const { theme, act, navigation } = props;
-  const { key, session, permission, lastActivity, approval } = props.task;
+  const { key, session, permission, lastActivity, approval, merge } = props.task;
   const attention = props.task.attention!;
   const { text, muted, row } = styles(theme);
   const [reply, setReply] = useState("");
@@ -59,6 +59,15 @@ export function AttentionBox(props: {
         <Text style={muted}>Answer it in the agent's conversation.</Text>
       ) : null}
       {merging && approval ? <Text style={muted}>{approval}</Text> : null}
+      {merging && merge ? (
+        <Text style={muted}>
+          {merge.conflict ? "Merge conflict" : `Checks ${merge.checks}`}
+          {merge.blocked ? ". The forge does not allow the merge yet." : ""}
+        </Text>
+      ) : null}
+      {merging && merge?.newCommits ? (
+        <Text style={[text, { fontWeight: "600" }]}>New commits since approval. They have not been reviewed.</Text>
+      ) : null}
       {!merging && lastActivity ? (
         <Text style={muted} numberOfLines={3}>Agent: {lastActivity}</Text>
       ) : null}
@@ -75,6 +84,7 @@ export function AttentionBox(props: {
           <Button theme={theme} selected label="Answer and resume" onPress={() => used(act("task.attention.answer", { key, text: reply }))} />
         ) : null}
         {NOT_RETRYABLE.includes(attention.reason) ? null : <Button theme={theme} label="Retry" onPress={() => resolve("retry")} />}
+        {merging ? <Button theme={theme} selected label="Merge now" onPress={() => act("task.merge", { key })} /> : null}
         {merging ? <Button theme={theme} label="Send back to rework" onPress={() => used(resolve("rework"))} /> : null}
         {session && navigation ? (
           <Button theme={theme} label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />

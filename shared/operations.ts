@@ -186,6 +186,7 @@ export const OPERATIONS = {
     requestId: z.string(),
     allow: z.boolean(),
   }),
+  "task.merge": write(APP, "Merge the approved pull request now", { key }),
   "task.execution.set_pr": write(ALL, "Record a task's pull request", {
     key,
     pr: z.string().describe("The pull request's https URL"),

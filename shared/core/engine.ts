@@ -114,8 +114,8 @@ export function decide(input: {
       continue;
     }
     if (!wanted) {
-      // Merging by itself arrives with M7; until then a person merges in both modes.
-      if (running && settings.mergeMode === "auto" && seen?.state !== "working") act("await_merge", task);
+      // In manual mode every approval waits on a person, also one given while the mode was auto.
+      if (settings.mergeMode === "manual" && seen?.state !== "working") act("await_merge", task);
       continue;
     }
     if (!holds) {
@@ -272,7 +272,11 @@ export function markPrompted(state: State, ctx: Context, id: string, kind: "resu
 
 const MINUTE = 60_000;
 /** Spec 8.4. One wait per retry. */
-const BACKOFF = { agent: [MINUTE / 2, 2 * MINUTE, 10 * MINUTE], lost: [0] };
+const BACKOFF = {
+  agent: [MINUTE / 2, 2 * MINUTE, 10 * MINUTE],
+  lost: [0],
+  merge: [MINUTE / 6, MINUTE, 5 * MINUTE],
+};
 export type Failure = keyof typeof BACKOFF;
 
 /** Counts a failure, and either schedules another try or asks for help. */
@@ -295,7 +299,8 @@ export function recordFailure(
     draft.log(id, "failure", `${kind}: ${message}`);
     if (wait === undefined) {
       const text = `Gave up after ${count} failures: ${message}`;
-      raiseAttention(draft, id, kind === "lost" ? "workspace_lost" : "retries_exhausted", text);
+      const reason = { agent: "retries_exhausted", lost: "workspace_lost", merge: "merge_failed" } as const;
+      raiseAttention(draft, id, reason[kind], text);
       return;
     }
     engine.nextRetryAt = new Date(Date.parse(ctx.now) + Math.round(wait * (1 + jitter))).toISOString();

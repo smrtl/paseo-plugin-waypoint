@@ -2,13 +2,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
-import { answer, detach, sendBackToRework, setStatus } from "../shared/core/manual";
+import { answer, detach, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
 import type { Settings, Task } from "../shared/core/model";
 import { Service, type Command } from "../shared/core/service";
 import { createTask } from "../shared/core/tasks";
-import { FakeWorld } from "./fake-ports";
+import { FakeWorld, openPullRequest } from "./fake-ports";
 import { person } from "./support";
 
 const MINUTE = 60_000;
@@ -69,7 +70,7 @@ const finishTurn = async (id: string) => {
 };
 const openPr = async (id: string) => {
   const url = `https://forge.test/pr/${id}`;
-  world.prs.set(url, { url, state: "open", head: task(id).execution!.branch! });
+  world.prs.set(url, openPullRequest(url, task(id).execution!.branch!));
   await engine.setPullRequest(id, url, { kind: "agent", session: attached(id).session });
   return url;
 };
@@ -108,7 +109,7 @@ describe("starting work", () => {
   it("refuses a pull request for another branch", async () => {
     const id = add("One");
     await tick();
-    world.prs.set("https://forge.test/pr/9", { url: "https://forge.test/pr/9", state: "open", head: "other" });
+    world.prs.set("https://forge.test/pr/9", openPullRequest("https://forge.test/pr/9", "other"));
     await expect(engine.setPullRequest(id, "https://forge.test/pr/9", person)).rejects.toThrow(/for other/);
   });
 
@@ -461,14 +462,6 @@ describe("review", () => {
     expect(world.spaces.size).toBe(1);
   });
 
-  it("leaves a merge to a person in auto mode too, for now", async () => {
-    settings({ mergeMode: "auto" });
-    const { id, reviewer } = await reviewing();
-    await engine.submitReview(reviewer, "approved", []);
-    await finishTurn(id);
-    expect(task(id).attention).toMatchObject({ reason: "awaiting_merge" });
-  });
-
   it("reviews a task put in review by hand while paused", async () => {
     const id = add("a");
     await tick();
@@ -493,5 +486,187 @@ describe("review", () => {
     await engine.answerPermission(id, "p2", false);
     expect(world.answered).toEqual([{ session: attached(id).session, requestId: "p2", allow: false }]);
     expect(task(id).attention).toBeNull();
+  });
+});
+
+describe("merging", () => {
+  const METHOD = "squash";
+
+  /** Developed and reviewed, with the reviewer's turn still open. */
+  const approve = async (mergeMode: "auto" | "manual" = "auto") => {
+    settings({ mergeMode });
+    const id = add("a");
+    await tick();
+    const developer = attached(id).session;
+    const url = await openPr(id);
+    await engine.requestReview(developer, "Done");
+    await finishTurn(id);
+    const reviewer = attached(id).session;
+    const workspace = attached(id).workspace;
+    await engine.submitReview(reviewer, "approved", []);
+    return { id, developer, reviewer, url, workspace, pr: world.prs.get(url)! };
+  };
+
+  it("merges once the reviewer's turn has ended, then cleans up", async () => {
+    const { id, url, workspace } = await approve();
+    await tick(MINUTE);
+    expect(world.merged).toEqual([]);
+    await finishTurn(id);
+    expect(world.merged).toEqual([{ url, method: METHOD, sha: "c1" }]);
+    await tick();
+    await tick();
+    expect(task(id)).toMatchObject({ status: "done", execution: { attachment: null } });
+    expect(world.spaces.get(workspace)!.archived).toBe(true);
+    expect(world.deleted).toEqual(["prj-1-a"]);
+  });
+
+  it("merges while paused, since no agent is involved", async () => {
+    const { id } = await approve();
+    engine.pause(projectId);
+    await finishTurn(id);
+    expect(world.merged).toHaveLength(1);
+  });
+
+  it("waits for checks and branch protection", async () => {
+    const { id, pr } = await approve();
+    pr.checks = "pending";
+    await finishTurn(id);
+    expect(world.merged).toEqual([]);
+    expect(engine.status(projectId).waiting).toEqual([{ key: "PRJ-1", message: "Waiting for its checks" }]);
+    pr.checks = "passed";
+    pr.blocked = true;
+    await tick(MINUTE);
+    expect(world.merged).toEqual([]);
+    pr.blocked = false;
+    await tick(MINUTE);
+    expect(world.merged).toHaveLength(1);
+  });
+
+  for (const [name, change, words] of [
+    ["a conflict", { conflict: true }, "merge conflict"],
+    ["failing checks", { checks: "failed" as const, failing: ["lint"] }, "checks failed: lint"],
+  ] as const) {
+    for (const mode of ["auto", "manual"] as const) {
+      it(`sends the work back on ${name} in ${mode} mode`, async () => {
+        const { id, developer, pr } = await approve(mode);
+        Object.assign(pr, change);
+        await finishTurn(id);
+        await tick(MINUTE);
+        await tick();
+        expect(task(id)).toMatchObject({ status: "in_progress", attention: null, execution: { reviewRounds: 1 } });
+        expect(attached(id).session).toBe(developer);
+        expect(world.agents.get(developer)!.inbox.at(-1)).toContain(words);
+        expect(world.merged).toEqual([]);
+      });
+    }
+  }
+
+  it("sends a conflict back from merge_failed too", async () => {
+    const { id, pr } = await approve();
+    world.failures.set("merge", "before");
+    await finishTurn(id);
+    for (let i = 0; i < 4; i++) await tick(6 * MINUTE);
+    expect(task(id).attention).toMatchObject({ reason: "merge_failed" });
+    pr.conflict = true;
+    await tick(MINUTE);
+    expect(task(id)).toMatchObject({ status: "in_progress", attention: null });
+  });
+
+  it("asks for another review of commits pushed after the approval", async () => {
+    const { id, reviewer, pr } = await approve();
+    pr.sha = "c2";
+    await finishTurn(id);
+    await tick();
+    expect(world.merged).toEqual([]);
+    expect(attached(id).role).toBe("reviewer");
+    expect(attached(id).session).not.toBe(reviewer);
+  });
+
+  it("only warns about new commits in manual mode, and merges them when a person says so", async () => {
+    const { id, pr, url } = await approve("manual");
+    await finishTurn(id);
+    pr.sha = "c2";
+    await tick(MINUTE);
+    expect(engine.live(id).merge).toMatchObject({ newCommits: true });
+    await engine.mergeNow(id);
+    expect(world.merged).toEqual([{ url, method: METHOD, sha: "c2" }]);
+    await tick();
+    expect(task(id).status).toBe("done");
+    expect(world.deleted).toEqual(["prj-1-a"]);
+  });
+
+  it("refuses to merge now what is not approved, not ready or still being reviewed", async () => {
+    const { id, pr } = await approve("manual");
+    await expect(engine.mergeNow(id)).rejects.toThrow(/not ended its turn/);
+    agentOf(id).state = "idle";
+    await tick();
+    pr.checks = "pending";
+    await expect(engine.mergeNow(id)).rejects.toThrow(/checks are pending/);
+    run((s, c) => sendBackToRework(s, c, id, "No"));
+    await expect(engine.mergeNow(id)).rejects.toThrow(/not an approved review/);
+  });
+
+  it("retries a refused merge, then asks a person, and tries again after Retry", async () => {
+    const { id } = await approve();
+    world.failures.set("merge", "before");
+    await finishTurn(id);
+    for (let i = 0; i < 4; i++) await tick(6 * MINUTE);
+    expect(task(id).attention).toMatchObject({ reason: "merge_failed" });
+    expect(task(id).attention!.message).toContain("merge failed");
+    world.failures.clear();
+    run((s, c) => retryAttention(s, c, id));
+    await tick(MINUTE);
+    expect(world.merged).toHaveLength(1);
+  });
+
+  it("deletes the branch when stopped right after merging", async () => {
+    const { id } = await approve();
+    world.failures.set("merge", "after");
+    await finishTurn(id);
+    world.failures.clear();
+    engine = build();
+    await tick(MINUTE);
+    await tick();
+    expect(task(id).status).toBe("done");
+    expect(world.deleted).toEqual(["prj-1-a"]);
+  });
+
+  it("keeps the branch of a pull request a person merged elsewhere", async () => {
+    const { id, pr } = await approve("manual");
+    await finishTurn(id);
+    pr.state = "merged";
+    await tick(MINUTE);
+    await tick();
+    expect(task(id).status).toBe("done");
+    expect(world.deleted).toEqual([]);
+  });
+
+  it("starts a reopened task on a fresh branch and pull request", async () => {
+    const { id } = await approve();
+    await finishTurn(id);
+    await tick();
+    engine.pause(projectId);
+    run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+    engine.start(projectId);
+    await tick();
+    expect(task(id).execution).toMatchObject({ prUrl: null, reviewRounds: 0 });
+    expect(world.spaces.get(attached(id).workspace)).toMatchObject({ existing: false });
+  });
+});
+
+describe("what GitHub says about a pull request", () => {
+  const ready = { mergeable: "MERGEABLE" as const, mergeStateStatus: "CLEAN" };
+
+  it.each([
+    ["clean", ready, [], { conflict: false, checks: "passed", blocked: false }],
+    ["conflicting", { mergeable: "CONFLICTING" as const, mergeStateStatus: "DIRTY" }, [], { conflict: true, blocked: false }],
+    ["not worked out yet", { mergeable: "UNKNOWN" as const, mergeStateStatus: "UNKNOWN" }, [], { blocked: true }],
+    ["protected", { ...ready, mergeStateStatus: "BLOCKED" }, [], { blocked: true, checks: "passed" }],
+    ["running", ready, [{ name: "t", status: "IN_PROGRESS" }], { checks: "pending" }],
+    ["failed", ready, [{ name: "t", status: "COMPLETED", conclusion: "FAILURE" }, { context: "ci", state: "SUCCESS" }], { checks: "failed", failing: ["t"] }],
+    ["skipped", ready, [{ name: "t", status: "COMPLETED", conclusion: "SKIPPED" }], { checks: "passed" }],
+    ["unreadable and unstable", { ...ready, mergeStateStatus: "UNSTABLE" }, null, { checks: "pending" }],
+  ])("reads a %s one", (_, pr, checks, expected) => {
+    expect(readiness(pr, checks)).toMatchObject(expected);
   });
 });

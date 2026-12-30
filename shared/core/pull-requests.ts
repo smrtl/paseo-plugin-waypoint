@@ -4,7 +4,14 @@ import { cancelRun, clearAttention, isStarted, moveTo, raiseAttention, returnToD
 
 export type PrEvent = "merged" | "closed" | "conflict" | "checks_failed";
 
-export function pullRequestEvent(state: State, ctx: Context, id: string, event: PrEvent): Result {
+export function pullRequestEvent(
+  state: State,
+  ctx: Context,
+  id: string,
+  event: PrEvent,
+  /** Names of the failed checks, when known. */
+  failing: string[] = [],
+): Result {
   return apply(state, ctx, (draft) => {
     const task = draft.find(id) ?? fail("not_found", `No task ${id}`);
     const execution = task.execution;
@@ -14,7 +21,12 @@ export function pullRequestEvent(state: State, ctx: Context, id: string, event: 
       if (task.status === "proposed") return;
       cancelRun(draft, task);
       draft.log(id, "merged", execution.prUrl);
+      const { branch, currentReview } = execution;
       moveTo(draft, id, "done");
+      // After the workspace is archived, so the branch is no longer checked out.
+      if (currentReview?.merging && currentReview.head && branch) {
+        draft.effect({ type: "delete_branch", taskId: id, branch, head: currentReview.head });
+      }
       return;
     }
 
@@ -30,9 +42,39 @@ export function pullRequestEvent(state: State, ctx: Context, id: string, event: 
     if (task.status !== "in_review" || execution.currentReview?.verdict !== "approved") return;
     const reason = task.attention?.reason;
     if (reason && reason !== "awaiting_merge" && reason !== "merge_failed") return;
-    const what = event === "conflict" ? "The PR has a merge conflict" : "The PR checks failed";
+    const what =
+      event === "conflict"
+        ? "The PR has a merge conflict. Merge the latest base branch from origin into your branch, resolve it, test and push."
+        : `The PR checks failed${failing.length ? `: ${failing.join(", ")}` : ""}. Fix them and push.`;
     draft.comment(id, { type: "system", text: what });
     clearAttention(draft, id);
     returnToDeveloper(draft, id, what);
+  });
+}
+
+/** Recorded before the merge call, so the branch is still deleted if the plugin stops in between. */
+export function startMerge(state: State, ctx: Context, id: string, sha: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = draft.edit(id);
+    const review = task.execution?.currentReview;
+    if (task.status !== "in_review" || review?.verdict !== "approved") {
+      fail("not_allowed", `${task.key} is not an approved review`);
+    }
+    review.merging = true;
+    // What gets merged, which is what the branch can be deleted at.
+    review.head = sha;
+    draft.log(id, "merge_started");
+  });
+}
+
+/** An approval covers the commits that were reviewed, not ones pushed since. */
+export function reviewAgain(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = draft.edit(id);
+    const execution = task.execution;
+    if (task.status !== "in_review" || execution?.currentReview?.verdict !== "approved") return;
+    draft.comment(id, { type: "system", text: "Commits were pushed after the approval, so they are reviewed too." });
+    clearAttention(draft, id);
+    execution.currentReview = { round: execution.reviewRounds + 1, requestedAt: ctx.now, verdict: null };
   });
 }

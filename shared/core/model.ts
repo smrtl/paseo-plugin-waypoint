@@ -104,6 +104,10 @@ export interface CurrentReview {
   round: number;
   requestedAt: string;
   verdict: Verdict | null;
+  /** The commit under review. */
+  head?: string;
+  /** Waypoint is merging it, so the branch is deleted once merged. */
+  merging?: boolean;
 }
 
 export interface Execution {
@@ -207,4 +211,5 @@ export const DEFAULT_SETTINGS: Settings = {
 export type Effect =
   | { type: "cancel_run"; taskId: string; session: string }
   | { type: "archive_workspace"; taskId: string; workspace: string }
-  | { type: "close_pr"; taskId: string; prUrl: string };
+  | { type: "close_pr"; taskId: string; prUrl: string }
+  | { type: "delete_branch"; taskId: string; branch: string; head: string };

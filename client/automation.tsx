@@ -158,6 +158,11 @@ function Stats({ theme, status }: { theme: PluginTheme; status: EngineStatus }) 
           <Text style={{ fontWeight: "700", color: theme.colors.foreground }}>{name}</Text> {value}
         </Text>
       ))}
+      {status.waiting.map((w) => (
+        <Text key={w.key} style={muted}>
+          {w.key}: {w.message}
+        </Text>
+      ))}
       {status.errors.map((e, i) => (
         <Text key={i} style={[error, { fontSize: theme.fontSize?.sm ?? 12 }]}>
           {e.key ? `${e.key}: ` : ""}

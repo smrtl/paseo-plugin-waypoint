@@ -3,6 +3,15 @@ import type { PermissionRequest } from "./core/engine";
 import type { Phase } from "./core/phase";
 import type { Activity, Attention, Comment, Priority, Role, Status, Task } from "./core/model";
 
+/** Where an approved pull request stands. */
+export interface MergeState {
+  checks: "passed" | "pending" | "failed";
+  conflict: boolean;
+  blocked: boolean;
+  /** Pushed after the approval. */
+  newCommits: boolean;
+}
+
 export interface TaskSummary {
   id: string;
   key: string;
@@ -34,6 +43,7 @@ export interface TaskSummary {
   lastActivity: string | null;
   /** The approving review, while the merge is waiting. */
   approval: string | null;
+  merge: MergeState | null;
   /** The task the engine would pick next. */
   next: boolean;
   /** Why a person in the app cannot move the task to a status. Absent means they can. */
@@ -67,6 +77,8 @@ export interface EngineStatus {
   working: string[];
   /** Keys that would start, best first. */
   queue: string[];
+  /** Approved tasks the forge is not ready to merge. */
+  waiting: { key: string; message: string }[];
   lastTick: string | null;
   errors: { key: string | null; message: string }[];
 }

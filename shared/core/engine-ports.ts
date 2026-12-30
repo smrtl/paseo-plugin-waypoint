@@ -41,6 +41,13 @@ export interface PullRequest {
   url: string;
   state: "open" | "merged" | "closed";
   head: string;
+  /** The commit at the head of the branch. */
+  sha: string;
+  conflict: boolean;
+  checks: "passed" | "pending" | "failed";
+  failing: string[];
+  /** The forge does not allow the merge yet, for instance because of branch protection. */
+  blocked: boolean;
 }
 
 export interface Forge {
@@ -52,6 +59,12 @@ export interface Forge {
   startPoint(repo: string, base: string): Promise<string>;
   /** Why the work in a directory is not all pushed to the branch, or null. */
   unpushed(directory: string, branch: string): Promise<string | null>;
+  /** The commit checked out in a directory. */
+  headOf(directory: string): Promise<string>;
+  /** Merges only if the head is still that commit. */
+  merge(repo: string, url: string, method: "squash" | "merge" | "rebase", sha: string): Promise<void>;
+  /** Deletes the branch here and on the remote, unless it has moved past that commit. */
+  deleteBranch(repo: string, branch: string, sha: string): Promise<void>;
   pullRequest(repo: string, url: string): Promise<PullRequest>;
   diff(repo: string, url: string): Promise<string>;
   close(repo: string, url: string): Promise<void>;

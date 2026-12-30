@@ -46,7 +46,7 @@ describe("the operation table", () => {
       "all",
       ["task.attention.flag", "task.attention.answer", "task.attention.resolve"],
     ],
-    ["Permission approve or deny", "ui", ["task.permission", "task.force-done"]],
+    ["Permission approve or deny", "ui", ["task.permission", "task.merge", "task.force-done"]],
     ["Agent reporting tools", "none", []],
     ["Agent tool `propose_task", "all", []],
   ];

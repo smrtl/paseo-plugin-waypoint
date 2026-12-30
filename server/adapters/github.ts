@@ -28,6 +28,46 @@ function requireUrl(url: string): string {
   return url;
 }
 
+interface PrView {
+  url: string;
+  state: "OPEN" | "MERGED" | "CLOSED";
+  headRefName: string;
+  headRefOid: string;
+  mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  mergeStateStatus: string;
+}
+
+/** A check run has a status and conclusion; a commit status only a state. */
+interface Check {
+  name?: string;
+  context?: string;
+  status?: string;
+  conclusion?: string;
+  state?: string;
+}
+
+const FAILED = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"];
+
+export function readiness(
+  pr: Pick<PrView, "mergeable" | "mergeStateStatus">,
+  checks: Check[] | null,
+): Pick<PullRequest, "conflict" | "checks" | "failing" | "blocked"> {
+  const conflict = pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY";
+  const failing = (checks ?? [])
+    .filter((c) => FAILED.includes(c.conclusion || c.state || ""))
+    .map((c) => c.name ?? c.context ?? "unnamed");
+  const running = checks
+    ? checks.some((c) => (c.status && c.status !== "COMPLETED") || c.state === "PENDING" || c.state === "EXPECTED")
+    : pr.mergeStateStatus === "UNSTABLE";
+  return {
+    conflict,
+    failing,
+    checks: failing.length ? "failed" : running ? "pending" : "passed",
+    // UNKNOWN is GitHub still working it out.
+    blocked: !conflict && (pr.mergeable === "UNKNOWN" || ["BLOCKED", "BEHIND", "DRAFT", "UNKNOWN"].includes(pr.mergeStateStatus)),
+  };
+}
+
 export function githubForge(): Forge {
   const git = (repo: string, ...args: string[]) => run("git", args, repo);
   const onRemote = async (repo: string, branch: string) =>
@@ -71,11 +111,43 @@ export function githubForge(): Forge {
       return head === remote ? null : `The commits are not all on origin/${branch}`;
     },
     async pullRequest(repo, url): Promise<PullRequest> {
-      const found = JSON.parse(
-        await run("gh", ["pr", "view", requireUrl(url), "--json", "url,state,headRefName"], repo),
-      ) as { url: string; state: string; headRefName: string };
-      const state = found.state === "MERGED" ? "merged" : found.state === "CLOSED" ? "closed" : "open";
-      return { url: found.url, state, head: found.headRefName };
+      const view = async (fields: string) =>
+        JSON.parse(await run("gh", ["pr", "view", requireUrl(url), "--json", fields], repo));
+      const found = (await view("url,state,headRefName,headRefOid,mergeable,mergeStateStatus")) as PrView;
+      const open = found.state === "OPEN";
+      // A token may not be allowed to read checks; the merge state then has to do.
+      const rollup = open
+        ? await view("statusCheckRollup").then(
+            (r) => r.statusCheckRollup as Check[],
+            () => null,
+          )
+        : [];
+      return {
+        url: found.url,
+        state: found.state === "MERGED" ? "merged" : open ? "open" : "closed",
+        head: found.headRefName,
+        sha: found.headRefOid,
+        ...readiness(found, rollup),
+      };
+    },
+    async headOf(directory) {
+      return git(directory, "rev-parse", "HEAD");
+    },
+    async merge(repo, url, method, sha) {
+      await run("gh", ["pr", "merge", requireUrl(url), `--${method}`, "--match-head-commit", sha], repo).catch(
+        async (error) => {
+          if ((await this.pullRequest(repo, url)).state !== "merged") throw error;
+        },
+      );
+    },
+    async deleteBranch(repo, branch, sha) {
+      const ref = `refs/heads/${branch}`;
+      if ((await onRemote(repo, branch)) === sha) {
+        await git(repo, "push", `--force-with-lease=${ref}:${sha}`, "origin", `:${ref}`);
+      }
+      const local = await git(repo, "rev-parse", "--verify", "--quiet", ref).catch(() => null);
+      // Still checked out if its workspace was kept, which is fine.
+      if (local === sha) await succeeds(git(repo, "branch", "-D", branch));
     },
     diff: (repo, url) => run("gh", ["pr", "diff", requireUrl(url)], repo),
     async close(repo, url) {

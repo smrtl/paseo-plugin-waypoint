@@ -10,6 +10,10 @@ export class FakeWorld {
   branches = new Set<string>();
   prs = new Map<string, PullRequest>();
   cancelled: string[] = [];
+  /** The commit checked out in every workspace. */
+  head = "c1";
+  merged: { url: string; method: string; sha: string }[] = [];
+  deleted: string[] = [];
   answered: { session: string; requestId: string; allow: boolean }[] = [];
   forgeProblem: string | null = null;
   notPushed: string | null = null;
@@ -82,6 +86,20 @@ export class FakeWorld {
     branchExists: async (_, branch) => this.branches.has(branch),
     startPoint: async (_, base) => `origin/${base}`,
     unpushed: async () => this.notPushed,
+    headOf: async () => this.head,
+    merge: async (_, url, method, sha) =>
+      this.step("merge", () => {
+        const pr = this.prs.get(url)!;
+        if (pr.sha !== sha) throw new Error("Head branch was modified");
+        pr.state = "merged";
+        this.merged.push({ url, method, sha });
+      }),
+    // Like git's lease: only at the commit given.
+    deleteBranch: async (_, branch, sha) => {
+      if ([...this.prs.values()].find((pr) => pr.head === branch)?.sha !== sha) return;
+      this.branches.delete(branch);
+      this.deleted.push(branch);
+    },
     pullRequest: async (_, url) => {
       const pr = this.prs.get(url);
       if (!pr) throw new Error(`No pull request ${url}`);
@@ -98,3 +116,14 @@ export class FakeWorld {
     repository: async (): Promise<string | null> => "/repo",
   };
 }
+
+export const openPullRequest = (url: string, head: string): PullRequest => ({
+  url,
+  head,
+  state: "open",
+  sha: "c1",
+  conflict: false,
+  checks: "passed",
+  failing: [],
+  blocked: false,
+});

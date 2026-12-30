@@ -23,7 +23,7 @@ export const findingLine = (f: Finding) => `- ${f.id} [${f.severity}] ${f.locati
 export function requestReview(
   state: State,
   ctx: Context,
-  input: { id: string; summary: string; responses?: FindingResponse[]; branchPushed: boolean },
+  input: { id: string; summary: string; responses?: FindingResponse[]; branchPushed: boolean; head?: string },
 ): Result {
   return apply(state, ctx, (draft) => {
     const task = reporting(draft, input.id, "developer");
@@ -32,7 +32,7 @@ export function requestReview(
     if (!execution.prUrl) fail("not_allowed", "Record the pull request first");
     if (!input.branchPushed) fail("not_allowed", "Push the branch first");
     const round = execution.reviewRounds + 1;
-    execution.currentReview = { round, requestedAt: ctx.now, verdict: null };
+    execution.currentReview = { round, requestedAt: ctx.now, verdict: null, ...(input.head ? { head: input.head } : {}) };
     draft.comment(task.id, {
       type: "comment",
       text: input.summary,
@@ -46,7 +46,7 @@ export function requestReview(
 export function submitReview(
   state: State,
   ctx: Context,
-  input: { id: string; verdict: Verdict; findings: Finding[] },
+  input: { id: string; verdict: Verdict; findings: Finding[]; head?: string },
 ): Result {
   return apply(state, ctx, (draft) => {
     const task = reporting(draft, input.id, "reviewer");
@@ -75,7 +75,9 @@ export function submitReview(
       returnToDeveloper(draft, task.id, `Open findings:\n${text}`);
       return;
     }
-    draft.edit(task.id).execution!.currentReview!.verdict = "approved";
+    const approved = draft.edit(task.id).execution!.currentReview!;
+    approved.verdict = "approved";
+    approved.head ??= input.head;
     if (draft.settings.mergeMode === "manual") {
       raiseAttention(draft, task.id, "awaiting_merge", "Approved. Merge the PR.", {
         kind: "engine",
