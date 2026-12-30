@@ -1,9 +1,9 @@
 // Where a person has to act: tasks that need input, then proposals (spec 11.4).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { ExternalLink } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
 import { AttentionBox, type Navigation } from "./attention";
 import type { Act, Item } from "./data";
+import { TextLink } from "./links";
 import { Proposals } from "./proposals";
 import { Section, styles } from "./ui";
 
@@ -25,7 +25,7 @@ export function Inbox(props: { theme: PluginTheme; tasks: Item[]; act: Act; navi
                 {task.title}
               </Text>
             </Pressable>
-            {task.prUrl ? <ExternalLink href={task.prUrl}>Pull request</ExternalLink> : null}
+            {task.prUrl ? <TextLink theme={theme} url={task.prUrl} label="Pull request" /> : null}
           </AttentionBox>
         ))}
         {waiting.length ? null : <Text style={muted}>Nothing is waiting on you.</Text>}
