@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import type { Act, Item } from "./data";
 import { compare, type Filters } from "./filters";
-import { Button, Check, priorityColor, styles } from "./ui";
+import { Check, priorityColor, styles, TextButton } from "./ui";
 
 export function Backlog(props: {
   theme: PluginTheme;
@@ -49,12 +49,17 @@ export function Backlog(props: {
   if (!tasks.length) return <Text style={muted}>The backlog is empty. Planned tasks land here.</Text>;
   return (
     <View style={{ gap: 12 }}>
-      {chosen.length ? (
-        <View style={row}>
-          <Button theme={theme} selected label={`Move ${chosen.length} to To Do`} onPress={promote} />
-          <Button theme={theme} label="Clear selection" onPress={() => setSelected([])} />
-        </View>
-      ) : null}
+      <View style={[row, { columnGap: 20 }]}>
+        {chosen.length < tasks.length ? (
+          <TextButton theme={theme} icon="ListChecks" label="Select all" onPress={() => setSelected(tasks.map((t) => t.id))} />
+        ) : null}
+        {chosen.length ? (
+          <>
+            <TextButton theme={theme} icon="ListX" label="Clear selection" onPress={() => setSelected([])} />
+            <TextButton theme={theme} icon="ArrowRight" label={`Move ${chosen.length} to To Do`} onPress={promote} />
+          </>
+        ) : null}
+      </View>
       {projects.map((project) => {
         const list = tasks.filter((t) => t.project.id === project.id);
         return (

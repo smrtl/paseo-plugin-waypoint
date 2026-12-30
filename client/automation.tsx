@@ -1,16 +1,16 @@
 // One control for the automation of every project shown (spec 11.1). With one project it is a
-// switch; with several it opens a panel.
+// switch; with several it opens a panel. Either way the figures show on hover.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQueries } from "@tanstack/react-query";
-import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useRef, useState } from "react";
+import { Platform, Pressable, Text, View, type ViewProps } from "react-native";
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import type { EngineStatus } from "../shared/views";
 import type { Act } from "./data";
-import { Button, Popover, shade, styles } from "./ui";
+import { Popover, shade, styles } from "./ui";
 
 export function useEngineStatuses(projects: ProjectRecord[]) {
   const getStatus = useRpc(RPC["engine.status"]);
@@ -32,7 +32,8 @@ export function Automation(props: {
   act: Act;
 }) {
   const { theme, projects, statuses, act, compact } = props;
-  const [hovered, setHovered] = useState(false);
+  const [open, setOpen] = useState(false);
+  const inside = useRef(false);
   const known = statuses.flatMap((s) => (s ? [s] : []));
   const running = known.filter((s) => s.automation === "running").length;
   const troubled = known.some((s) => s.errors.length);
@@ -67,68 +68,109 @@ export function Automation(props: {
       <ProjectAutomation key={project.id} theme={theme} project={project} status={statuses[i]} act={act} />
     ));
 
-  if (!single) {
+  // The mouse opens and closes the panel by being over it. A touch has no such thing, and
+  // reports entering and leaving around a tap, so it is left to the press.
+  const hover = (entered: boolean) => (e: { nativeEvent: unknown }) => {
+    if ((e.nativeEvent as { pointerType?: string }).pointerType === "touch") return;
+    inside.current = entered;
+    setOpen(entered);
+  };
+  const pointer = { onPointerEnter: hover(true), onPointerLeave: hover(false) } as ViewProps;
+  const status = statuses[0];
+
+  // Native has no hover, and clips what hangs outside its parent: the panel is a popup there.
+  if (!single && Platform.OS !== "web") {
     return (
-      <Popover theme={theme} label={`Automation: ${label}`} width={300} triggerStyle={pill} trigger={face}>
+      <Popover theme={theme} label={`Automation: ${label}`} width={220} triggerStyle={pill} trigger={face}>
         {details}
       </Popover>
     );
   }
-  const status = statuses[0];
   return (
-    <View>
-      <Pressable
-        accessibilityRole="switch"
-        accessibilityState={{ checked: !!running }}
-        accessibilityLabel={`Automation: ${label}. Press to ${running ? "pause" : "start"}`}
-        disabled={!status}
-        onPress={() => act(running ? "engine.pause" : "engine.start", { project: projects[0].id })}
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
-        style={pill}
-      >
-        {face}
-      </Pressable>
-      {hovered && status ? (
-        <View
-          style={{
-            position: "absolute",
-            top: "100%",
-            right: 0,
-            marginTop: 6,
-            width: 260,
-            padding: 10,
-            gap: 4,
-            borderRadius: 8,
-            borderWidth: 1,
-            borderColor: theme.colors.border,
-            backgroundColor: theme.colors.surface1,
-            pointerEvents: "none",
-          }}
+    <View {...pointer}>
+      {single ? (
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityState={{ checked: !!running }}
+          accessibilityLabel={`Automation: ${label}. Press to ${running ? "pause" : "start"}`}
+          disabled={!status}
+          onPress={() => act(running ? "engine.pause" : "engine.start", { project: projects[0].id })}
+          style={pill}
         >
-          <Stats theme={theme} status={status} />
+          {face}
+        </Pressable>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Automation: ${label}`}
+          accessibilityState={{ expanded: open }}
+          onPress={() => setOpen((v) => inside.current || !v)}
+          style={pill}
+        >
+          {face}
+        </Pressable>
+      )}
+      {open && (!single || status) ? (
+        // Padding, not margin, so that the mouse can travel from the control into the panel.
+        <View style={{ position: "absolute", top: "100%", left: 0, paddingTop: 6 }}>
+          <View
+            style={{
+              width: single ? 180 : 220,
+              padding: single ? 10 : 4,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              backgroundColor: theme.colors.surface1,
+            }}
+          >
+            {single && status ? <Stats theme={theme} status={status} /> : details()}
+          </View>
         </View>
       ) : null}
     </View>
   );
 }
 
+/** One figure per line. */
 function Stats({ theme, status }: { theme: PluginTheme; status: EngineStatus }) {
   const { muted, error } = styles(theme);
+  const lines: [string, string][] = [
+    ["Agents", `${status.activeAgents}/${status.maxAgents}`],
+    ["Open tasks", `${status.openTasks}/${status.maxOpenTasks}`],
+    ...(status.working.length ? [["Working on", status.working.join(", ")] as [string, string]] : []),
+    ["Next", status.queue[0] ?? "nothing ready"],
+  ];
   return (
-    <>
-      <Text style={muted}>
-        Agents {status.activeAgents}/{status.maxAgents} · Open tasks {status.openTasks}/{status.maxOpenTasks}
-      </Text>
-      {status.working.length ? <Text style={muted}>Working on {status.working.join(", ")}</Text> : null}
-      <Text style={muted}>{status.queue.length ? `Next: ${status.queue[0]}` : "Nothing is ready to start"}</Text>
+    <View style={{ gap: 2, alignItems: "flex-start" }}>
+      {lines.map(([name, value]) => (
+        <Text key={name} style={muted}>
+          <Text style={{ fontWeight: "700", color: theme.colors.foreground }}>{name}</Text> {value}
+        </Text>
+      ))}
       {status.errors.map((e, i) => (
-        <Text key={i} style={error}>
+        <Text key={i} style={[error, { fontSize: theme.fontSize?.sm ?? 12 }]}>
           {e.key ? `${e.key}: ` : ""}
           {e.message}
         </Text>
       ))}
-    </>
+    </View>
+  );
+}
+
+/** A rounded action inside the panel. */
+function Badge(props: { theme: PluginTheme; icon: string; label: string; color: string; onPress(): void }) {
+  const { theme, color } = props;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+      hitSlop={4}
+      style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12, borderWidth: 1, ...shade(theme, color, "card") }}
+    >
+      <Icon name={props.icon} size={11} color={color} />
+      <Text style={styles(theme).text}>{props.label}</Text>
+    </Pressable>
   );
 }
 
@@ -142,21 +184,22 @@ function ProjectAutomation(props: {
   const { text, muted, row } = styles(theme);
   if (!status) return <Text style={[muted, { padding: 8 }]}>{project.name}…</Text>;
   const running = status.automation === "running";
+  const { statusSuccess, statusDanger, foregroundMuted } = theme.colors;
   return (
     <View style={{ gap: 6, padding: 8 }}>
-      <Text style={[text, { fontWeight: "600" }]}>
+      <Text style={[text, { fontWeight: "700" }]}>
         {project.name}
-        <Text style={muted}> · {running ? "running" : "paused"}</Text>
+        <Text style={[muted, { fontWeight: "400" }]}> · {running ? "running" : "paused"}</Text>
       </Text>
       <Stats theme={theme} status={status} />
       <View style={row}>
         {running ? (
           <>
-            <Button theme={theme} label="Pause" onPress={() => act("engine.pause", { project: project.id })} />
-            <Button theme={theme} danger label="Stop now" onPress={() => act("engine.stop", { project: project.id })} />
+            <Badge theme={theme} icon="Pause" label="Pause" color={foregroundMuted} onPress={() => act("engine.pause", { project: project.id })} />
+            <Badge theme={theme} icon="Square" label="Stop now" color={statusDanger} onPress={() => act("engine.stop", { project: project.id })} />
           </>
         ) : (
-          <Button theme={theme} label="Start" onPress={() => act("engine.start", { project: project.id })} />
+          <Badge theme={theme} icon="Play" label="Start" color={statusSuccess} onPress={() => act("engine.start", { project: project.id })} />
         )}
       </View>
     </View>

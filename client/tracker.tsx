@@ -12,7 +12,7 @@ import { useAct, useTasks, type Act } from "./data";
 import { Detail, type Navigation } from "./detail";
 import { applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
 import { Inbox } from "./inbox";
-import { Button, Dropdown, Field, IconButton, MenuItem, Popover, goldColor, priorityColor, styles } from "./ui";
+import { Button, Dropdown, Field, IconButton, MenuItem, Popover, goldText, priorityColor, styles } from "./ui";
 
 type Tab = "board" | "backlog" | "inbox";
 type View_ = "auto" | "columns" | "list";
@@ -139,11 +139,14 @@ export function Tracker(props: {
             style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 10, marginBottom: -1, borderBottomWidth: 2, borderColor: selected ? theme.colors.foreground : "transparent" }}
           >
             {tight && !narrow ? null : <Icon name={t.icon} size={14} color={color} />}
-            <Text style={[text, { color, fontWeight: selected ? "600" : "400" }]}>{t.label}</Text>
-            {t.id === "inbox" && waiting ? (
-              <Text style={[muted, { color: goldColor(theme), fontWeight: "700" }]}>{waiting}</Text>
-            ) : null}
-            {t.id === "inbox" && proposals ? <Text style={muted}>{proposals}</Text> : null}
+            {/* The counts are part of the label's text, so they share its baseline. */}
+            <Text style={[text, { color, fontWeight: selected ? "600" : "400" }]}>
+              {t.label}
+              {t.id === "inbox" && waiting ? (
+                <Text style={[muted, { color: goldText(theme), fontWeight: "700" }]}>{`  ${waiting}`}</Text>
+              ) : null}
+              {t.id === "inbox" && proposals ? <Text style={muted}>{`  ${proposals}`}</Text> : null}
+            </Text>
           </Pressable>
         );
       })}

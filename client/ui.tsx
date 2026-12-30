@@ -26,7 +26,12 @@ export function statusColor(theme: PluginTheme, status: Status): string {
 
 /** For what waits on a person. Themes only have an orange-brown warning color. */
 export function goldColor(theme: PluginTheme): string {
-  return theme.appearance === "light" ? "#b58900" : "#ffc814";
+  return theme.appearance === "light" ? "#dba900" : "#ffd726";
+}
+
+/** Gold that stays readable as text, which on light themes has to be much darker. */
+export function goldText(theme: PluginTheme): string {
+  return theme.appearance === "light" ? "#8a6700" : "#ffe36b";
 }
 
 export function priorityColor(theme: PluginTheme, priority: Priority): string {
@@ -293,6 +298,23 @@ export interface Option<V extends string> {
   color?: string;
   /** Why it cannot be chosen. */
   blocked?: string;
+}
+
+/** An action written as text with an icon, without the frame of a button. */
+export function TextButton(props: { theme: PluginTheme; icon: string; label: string; onPress(): void }) {
+  const { theme } = props;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+      hitSlop={6}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4 }}
+    >
+      <Icon name={props.icon} size={14} color={theme.colors.foregroundMuted} />
+      <Text style={styles(theme).text}>{props.label}</Text>
+    </Pressable>
+  );
 }
 
 /** Text with a small arrow that opens a list of choices. */
