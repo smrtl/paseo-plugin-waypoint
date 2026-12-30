@@ -20,6 +20,17 @@ function history(comments: Comment[]): string {
   return `\n\n## Comments so far\n\n${comments.map(entry).join("\n")}`;
 }
 
+/** A step with all that was specified for it, as agents are not shown it anywhere else up front. */
+function step(s: Task): string {
+  const details = [s.description, s.acceptance && `Acceptance criteria:\n${s.acceptance}`].filter(Boolean);
+  return [`- ${s.key} [${s.status}] ${s.title}`, ...details].join("\n").replace(/\n/g, "\n  ");
+}
+
+function stepList(subtasks: Task[]): string {
+  if (!subtasks.length) return "";
+  return `\n\n## Steps (sub-tasks of this one pull request)\n\n${subtasks.map(step).join("\n")}`;
+}
+
 /** What the last review asked for, so the developer can answer each point. */
 function openFindings(comments: Comment[]): string {
   const review = [...comments].reverse().find((c) => c.review)?.review;
@@ -44,9 +55,7 @@ export function developerPrompt(input: {
 }): string {
   const { task, subtasks, comments, base, branch } = input;
   const steps = subtasks.length
-    ? `\n\n## Steps (sub-tasks of this one pull request)\n\n${subtasks
-        .map((s) => `- ${s.key} [${s.status}] ${s.title}`)
-        .join("\n")}\n\nMove each to done with \`task_set_status\` as you finish it.`
+    ? `${stepList(subtasks)}\n\nMove each to done with \`task_set_status\` as you finish it.`
     : "";
   const pr = task.execution?.prUrl
     ? `A pull request exists already: ${task.execution.prUrl}. Push to it.`
@@ -96,9 +105,7 @@ export function reviewerPrompt(input: {
   instructions: string;
 }): string {
   const { task, subtasks, base, branch, diff } = input;
-  const steps = subtasks.length
-    ? `\n\n## Steps (sub-tasks of this one pull request)\n\n${subtasks.map((s) => `- ${s.key} [${s.status}] ${s.title}`).join("\n")}`
-    : "";
+  const steps = stepList(subtasks);
   return `You are the reviewer for task ${task.key}: ${task.title}
 
 ## Description
@@ -119,7 +126,7 @@ ${diffBlock(diff, base)}
 
 The workspace has the branch checked out. Read the code around the changes and run the tests. To compare, use \`origin/${base}\`: the local \`${base}\` may be out of date. Do not edit, commit or push: the developer makes the changes.
 
-Judge the work against the description and the acceptance criteria. A finding is \`blocking\` when the task is not done or something is broken without it; anything else is \`non_blocking\`. Where an earlier finding was disputed, weigh the reason and drop it if it holds.
+Judge the work against the description and the acceptance criteria, including those of each step. A finding is \`blocking\` when the task is not done or something is broken without it; anything else is \`non_blocking\`. Where an earlier finding was disputed, weigh the reason and drop it if it holds.
 
 ## How to report (Waypoint tools)
 

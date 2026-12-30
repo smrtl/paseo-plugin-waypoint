@@ -840,6 +840,26 @@ describe("merging", () => {
   });
 });
 
+describe("sub-tasks in prompts", () => {
+  it("gives developer and reviewer each step's description and acceptance criteria", async () => {
+    const id = add("a");
+    const step = (title: string, more: object = {}) => run((s, c) => createTask(s, c, { title, parentId: id, ...more }));
+    step("Parser", { description: "Read the file.\nSkip blank lines.", acceptance: "- Empty input works" });
+    step("Docs");
+    await tick();
+    const developer = agentOf(id).inbox[0];
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    for (const prompt of [developer, agentOf(id).inbox[0]]) {
+      expect(prompt).toContain(
+        "- PRJ-2 [todo] Parser\n  Read the file.\n  Skip blank lines.\n  Acceptance criteria:\n  - Empty input works\n- PRJ-3 [todo] Docs\n",
+      );
+    }
+    expect(agentOf(id).inbox[0]).toContain("including those of each step");
+  });
+});
+
 describe("a pull request too large for a diff", () => {
   const toReviewer = async () => {
     const id = add("a");
