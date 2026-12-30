@@ -199,6 +199,22 @@ export function Section(props: {
   );
 }
 
+/** The title of a board column or an Inbox block: icon, name and how many. */
+export function GroupTitle(props: { theme: PluginTheme; icon: string; color: string; label: string; count: number }) {
+  const { text, muted } = styles(props.theme);
+  return (
+    <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+      <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+        <Icon name={props.icon} size={14} color={props.color} />
+        <Text accessibilityRole="header" style={[text, { fontWeight: "600" }]}>
+          {props.label}
+        </Text>
+      </View>
+      <Text style={muted}>{props.count}</Text>
+    </View>
+  );
+}
+
 export function IconButton(props: {
   theme: PluginTheme;
   icon: string;

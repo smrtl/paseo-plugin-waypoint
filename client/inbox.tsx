@@ -5,7 +5,7 @@ import { AttentionBox, type Navigation } from "./attention";
 import type { Act, Item } from "./data";
 import { TextLink } from "./links";
 import { Proposals } from "./proposals";
-import { Section, styles } from "./ui";
+import { goldColor, GroupTitle, shade, STATUS, styles } from "./ui";
 
 const WIDTH = 800;
 
@@ -16,10 +16,12 @@ export function Inbox(props: { theme: PluginTheme; tasks: Item[]; act: Act; navi
     .filter((t) => t.attention)
     .sort((a, b) => a.attention!.since.localeCompare(b.attention!.since));
 
+  const proposals = props.tasks.filter((t) => t.status === "proposed").length;
+
   return (
     // Narrow enough for the eye to follow a question from one line to the next.
     <View style={{ gap: 20, width: "100%", maxWidth: WIDTH }}>
-      <Section theme={theme} title="Needs input">
+      <Block theme={theme} icon="TriangleAlert" color={goldColor(theme)} label="Needs input" count={waiting.length}>
         {waiting.map((task) => (
           <AttentionBox
             key={`${task.id}-${task.attention!.since}`}
@@ -32,10 +34,21 @@ export function Inbox(props: { theme: PluginTheme; tasks: Item[]; act: Act; navi
           />
         ))}
         {waiting.length ? null : <Text style={muted}>Nothing is waiting on you.</Text>}
-      </Section>
-      <Section theme={theme} title="Proposals">
+      </Block>
+      <Block theme={theme} icon={STATUS.proposed.icon} color={theme.colors.foregroundMuted} label="Proposals" count={proposals}>
         <Proposals theme={theme} tasks={props.tasks} act={act} onOpen={onOpen} />
-      </Section>
+      </Block>
+    </View>
+  );
+}
+
+/** A tinted box with its title inside, like a column of the board. */
+function Block(props: React.ComponentProps<typeof GroupTitle> & { children: React.ReactNode }) {
+  const { children, ...title } = props;
+  return (
+    <View style={{ gap: 8, padding: 8, borderRadius: 10, backgroundColor: shade(title.theme, title.color, "faint").backgroundColor }}>
+      <GroupTitle {...title} />
+      {children}
     </View>
   );
 }

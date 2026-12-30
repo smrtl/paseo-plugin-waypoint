@@ -7,7 +7,7 @@ import type { Status } from "../shared/core/model";
 import { Card } from "./card";
 import type { Act, Item } from "./data";
 import { compare, type Filters } from "./filters";
-import { Button, shade, STATUS, statusColor, styles } from "./ui";
+import { Button, GroupTitle, shade, STATUS, statusColor, styles } from "./ui";
 
 interface Props {
   theme: PluginTheme;
@@ -46,17 +46,7 @@ function arrange(tasks: Item[], status: Status, filters: Filters): Item[] {
 }
 
 function ColumnTitle({ theme, status, count }: { theme: PluginTheme; status: Status; count: number }) {
-  const { text, muted } = styles(theme);
-  const color = statusColor(theme, status);
-  return (
-    <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-      <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-        <Icon name={STATUS[status].icon} size={14} color={color} />
-        <Text style={[text, { fontWeight: "600" }]}>{STATUS[status].label}</Text>
-      </View>
-      <Text style={muted}>{count}</Text>
-    </View>
-  );
+  return <GroupTitle theme={theme} icon={STATUS[status].icon} color={statusColor(theme, status)} label={STATUS[status].label} count={count} />;
 }
 
 export function Board(props: Props) {

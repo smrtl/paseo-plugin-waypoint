@@ -143,10 +143,10 @@ export function Tracker(props: {
             {/* The counts are part of the label's text, so they share its baseline. */}
             <Text style={[text, { color, fontWeight: selected ? "600" : "400" }]}>
               {t.label}
-              {t.id === "inbox" && waiting ? (
-                <Text style={[muted, { color: goldText(theme), fontWeight: "700" }]}>{`  ${waiting}`}</Text>
+              {t.id === "inbox" && waiting + proposals ? (
+                // One number for all that is in there, gold while something in it holds up work.
+                <Text style={[muted, waiting ? { color: goldText(theme), fontWeight: "700" } : null]}>{`  ${waiting + proposals}`}</Text>
               ) : null}
-              {t.id === "inbox" && proposals ? <Text style={muted}>{`  ${proposals}`}</Text> : null}
             </Text>
           </Pressable>
         );
