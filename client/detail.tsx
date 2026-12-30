@@ -13,7 +13,7 @@ import { AttentionBox, type Navigation } from "./attention";
 import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
 import { PullRequestLink } from "./links";
-import { Button, Check, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles } from "./ui";
+import { Button, Check, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles, TextButton } from "./ui";
 
 const who = (actor: Actor) => (actor.kind === "person" ? actor.name : actor.kind);
 const when = (iso: string) => new Date(iso).toLocaleString();
@@ -243,44 +243,51 @@ function Body(props: {
 
       {sub ? null : (
         <Section theme={theme} title="Agent">
-          <View style={[row, { gap: 16 }]}>
-            {(["developerPreset", "reviewerPreset"] as const).map((field) => {
-              const role = field === "developerPreset" ? "Developer" : "Reviewer";
-              const fallback = field === "developerPreset" ? project?.defaultDeveloperPreset : project?.defaultReviewerPreset;
-              return (
-                <View key={field} style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
-                  <Text style={muted}>{role}</Text>
-                  <Dropdown<string>
-                    theme={theme}
-                    label={`${role} preset`}
-                    muted
-                    value={task[field] ?? ""}
-                    options={[
-                      { value: "", label: `Default (${fallback})` },
-                      ...(presets.data ?? []).map((p) => ({ value: p.name, label: p.name })),
-                    ]}
-                    onChange={(name) => act("task.update", { key, [field]: name || null })}
-                  />
-                </View>
-              );
-            })}
-          </View>
-          {task.execution?.attachment ? (
-            <View style={{ gap: 8, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border }}>
-              <Text style={muted}>
-                {task.execution.attachment.role} attached{task.execution.attachment.adopted ? ", adopted" : ""}
-                {task.execution.branch ? ` · ${task.execution.branch}` : ""}
-              </Text>
-              <View style={row}>
-                {task.session && navigation ? (
-                  <Button theme={theme} label="Open agent" onPress={() => navigation.openAgent({ agentId: task.session! })} />
+          {(["developer", "reviewer"] as const).map((role) => {
+            const field = role === "developer" ? "developerPreset" : "reviewerPreset";
+            const label = role === "developer" ? "Developer" : "Reviewer";
+            const fallback = role === "developer" ? project?.defaultDeveloperPreset : project?.defaultReviewerPreset;
+            const attachment = task.execution?.attachment;
+            const current = attachment?.role === role ? attachment : null;
+            // The latest agent of this role, attached or not. One still being created cannot be opened.
+            const latest = [...(task.execution?.sessions ?? [])]
+              .reverse()
+              .find((r) => r.role === role && (r.session !== attachment?.session || task.session !== null));
+            const working = !!current && task.phase?.name === (role === "developer" ? "working" : "reviewing");
+            return (
+              <View key={role} style={[row, { columnGap: 10, rowGap: 2, minHeight: 28 }]}>
+                <Text style={[muted, { width: 64 }]}>{label}</Text>
+                <Dropdown<string>
+                  theme={theme}
+                  label={`${label} preset`}
+                  muted
+                  value={task[field] ?? ""}
+                  options={[
+                    { value: "", label: `Default (${fallback})` },
+                    ...(presets.data ?? []).map((p) => ({ value: p.name, label: p.name })),
+                  ]}
+                  onChange={(name) => act("task.update", { key, [field]: name || null })}
+                />
+                <View style={{ flexGrow: 1 }} />
+                {current ? (
+                  <Text style={[muted, working ? { color: statusColor(theme, "in_progress") } : null]}>
+                    {working ? "● working" : "attached"}
+                    {current.adopted ? ", adopted" : ""}
+                  </Text>
                 ) : null}
-                <Button theme={theme} label="Detach" onPress={() => act("task.detach", { key })} />
+                {latest && navigation ? (
+                  <TextButton theme={theme} icon="SquareArrowOutUpRight" label="Open" onPress={() => navigation.openAgent({ agentId: latest.session })} />
+                ) : null}
+                {/* Kept on both lines, so that Open stays in place. */}
+                <View style={{ width: 28 }}>
+                  {current ? <IconButton theme={theme} icon="Unlink" label="Detach" onPress={() => act("task.detach", { key })} /> : null}
+                </View>
               </View>
-            </View>
-          ) : (
-            <Text style={muted}>No agent attached{task.execution?.branch ? ` · ${task.execution.branch}` : ""}</Text>
-          )}
+            );
+          })}
+          <Text style={muted}>
+            {[task.execution?.attachment ? null : "No agent attached", task.execution?.branch].filter(Boolean).join(" · ")}
+          </Text>
         </Section>
       )}
 
