@@ -23,7 +23,7 @@ function history(comments: Comment[]): string {
 /** What the last review asked for, so the developer can answer each point. */
 function openFindings(comments: Comment[]): string {
   const review = [...comments].reverse().find((c) => c.review)?.review;
-  if (review?.verdict !== "changes_requested") return "";
+  if (review?.verdict !== "changes_requested" && !review?.sentBack) return "";
   return `\n\n## Review findings to answer\n\n${review.findings.map(findingLine).join("\n")}\n\nFix each, or say why you disagree. Pass one entry per finding in \`responses\` of \`request_review\`, as addressed or disputed with a reason.`;
 }
 
@@ -117,6 +117,7 @@ Judge the work against the description and the acceptance criteria. A finding is
 ## How to report (Waypoint tools)
 
 - \`submit_review\` with your verdict, \`approved\` or \`changes_requested\`, and your findings, each with its own id (F1, F2), severity, location and text. You cannot approve with a blocking finding. End your turn after it.
+- Findings can be sent to the developer to fix even when you approve. List only what is worth changing: no praise, and no remarks that call for no change.
 - \`request_input\` when you cannot judge without a person. Say exactly what you need, then end your turn.
 - \`task_propose\` for follow-up work worth doing that should not hold this pull request.
 - Never merge the pull request.${input.instructions ? `\n\n## Project instructions\n\n${input.instructions}` : ""}`;

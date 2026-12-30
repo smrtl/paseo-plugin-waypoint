@@ -2,6 +2,7 @@ import { fail } from "./change";
 import { DEFAULT_SETTINGS, type Settings } from "./model";
 
 const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = {
+  fixFindings: ["never", "first_review", "while_rounds_left"],
   mergeMode: ["manual", "auto"],
   mergeMethod: ["merge", "squash", "rebase"],
 };

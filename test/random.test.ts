@@ -101,7 +101,12 @@ async function simulate(seed: number) {
   service!.updatePreset(person, "Developer", { provider: "claude/m" });
   service!.updatePreset(person, "Reviewer", { provider: "claude/r" });
   service!.updateProject(person, projectId, {
-    settings: { maxAgents: 1 + rng.below(3), maxRounds: 1 + rng.below(3), mergeMode: rng.pick(["manual", "auto"]) },
+    settings: {
+      maxAgents: 1 + rng.below(3),
+      maxRounds: 1 + rng.below(3),
+      mergeMode: rng.pick(["manual", "auto"]),
+      fixFindings: rng.pick(["never", "first_review", "while_rounds_left"]),
+    },
   });
   engine!.start(projectId);
 
@@ -143,14 +148,17 @@ async function simulate(seed: number) {
       });
     } else {
       const verdict = approves ? "approved" : "changes_requested";
+      // Some approvals come with a remark, which may send the work back.
+      const nits = approves && rng.below(2) ? [{ id: "F2", severity: "non_blocking" as const, location: "a", text: "nit" }] : [];
       await attempt(`${task.key} reviewer: ${verdict}`, async () => {
         await engine.submitReview(
           session,
           verdict,
-          approves ? [] : [{ id: "F1", severity: "blocking", location: "a", text: "no" }],
+          approves ? nits : [{ id: "F1", severity: "blocking", location: "a", text: "no" }],
         );
         const approved = service.getTask(task.id).execution!.currentReview;
-        if (approves) reviewed.add(`${task.execution!.prUrl} ${approved?.head}`);
+        // An approval that was sent back covers nothing.
+        if (approves && approved) reviewed.add(`${task.execution!.prUrl} ${approved?.head}`);
       });
     }
   };

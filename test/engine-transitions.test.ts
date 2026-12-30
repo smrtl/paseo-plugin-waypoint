@@ -53,7 +53,7 @@ describe("submit_review", () => {
   it("approval in manual mode waits for a person", () => {
     const w = new World();
     w.started("A", "in_review");
-    w.run(submit(w, "approved", [minor]));
+    w.run(submit(w, "approved", []));
     expect(w.get("A")).toMatchObject({ status: "in_review", attention: { reason: "awaiting_merge" } });
     expect(w.comments[0].review).toMatchObject({ verdict: "approved", round: 1 });
     refused(submit(w, "approved", []), /waiting for input/);

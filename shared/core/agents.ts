@@ -65,14 +65,29 @@ export function submitReview(
       fail("invalid", "Give each finding its own id");
     }
     const text = input.findings.map(findingLine).join("\n");
+    // Approved, but with findings worth another round. Only while one is left after it, so that
+    // optional fixes never end in asking for a person.
+    const { fixFindings, maxRounds } = draft.settings;
+    const sentBack =
+      input.verdict === "approved" &&
+      input.findings.length > 0 &&
+      (fixFindings === "while_rounds_left" || (fixFindings === "first_review" && review.round === 1)) &&
+      task.execution!.reviewRounds + 1 < maxRounds;
     draft.comment(task.id, {
       type: "review",
       text: text || "No findings",
-      review: { round: review.round, verdict: input.verdict, findings: input.findings },
+      review: { round: review.round, verdict: input.verdict, findings: input.findings, ...(sentBack ? { sentBack } : {}) },
     });
     reported(draft, task.id);
     if (input.verdict === "changes_requested") {
       returnToDeveloper(draft, task.id, `Open findings:\n${text}`);
+      return;
+    }
+    if (sentBack) {
+      const what =
+        "Approved, with findings to fix before it is merged. Fix each, or say why not in `responses` of `request_review`, then push.";
+      draft.comment(task.id, { type: "system", text: what, author: { kind: "engine" } });
+      returnToDeveloper(draft, task.id, what);
       return;
     }
     const approved = draft.edit(task.id).execution!.currentReview!;

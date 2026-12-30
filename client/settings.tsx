@@ -150,6 +150,19 @@ export function ProjectSettings(props: {
             />
           </FormRow>
           {numbers(MAIN)}
+          <FormRow theme={theme} label="Fix non-blocking findings" hint="Sends an approved task back to the developer, while a review round is left.">
+            <Select
+              theme={theme}
+              label="Fix non-blocking findings"
+              value={value.fixFindings}
+              options={[
+                { value: "never", label: "Never" },
+                { value: "first_review", label: "In the first review" },
+                { value: "while_rounds_left", label: "While rounds are left" },
+              ]}
+              onChange={(fixFindings) => set({ fixFindings })}
+            />
+          </FormRow>
         </FormSection>
 
         <View style={advanced ? { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8 } : null}>

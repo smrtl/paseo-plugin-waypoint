@@ -489,6 +489,56 @@ describe("review", () => {
   });
 });
 
+describe("an approval with findings", () => {
+  const nit = { id: "F1", severity: "non_blocking" as const, location: "a.ts:1", text: "Rename it" };
+
+  const reviewed = async () => {
+    const id = add("a");
+    await tick();
+    const developer = attached(id).session;
+    await openPr(id);
+    await engine.requestReview(developer, "Done");
+    await finishTurn(id);
+    return { id, developer };
+  };
+  const again = async (id: string, developer: string) => {
+    await finishTurn(id);
+    await engine.requestReview(developer, "Fixed");
+    await finishTurn(id);
+  };
+
+  it("goes back to the developer once, by default", async () => {
+    const { id, developer } = await reviewed();
+    await engine.submitReview(attached(id).session, "approved", [nit]);
+    expect(task(id)).toMatchObject({ status: "in_progress", attention: null, execution: { reviewRounds: 1 } });
+    await finishTurn(id);
+    expect(attached(id).session).toBe(developer);
+    expect(world.agents.get(developer)!.inbox.at(-1)).toContain("Review findings to answer");
+    await again(id, developer);
+    await engine.submitReview(attached(id).session, "approved", [nit]);
+    expect(task(id)).toMatchObject({ status: "in_review", attention: { reason: "awaiting_merge" } });
+  });
+
+  it("goes back while a round is left, and never asks for a person", async () => {
+    settings({ fixFindings: "while_rounds_left", maxRounds: 3 });
+    const { id, developer } = await reviewed();
+    for (let round = 1; round < 3; round++) {
+      await engine.submitReview(attached(id).session, "approved", [nit]);
+      expect(task(id)).toMatchObject({ status: "in_progress", attention: null });
+      await again(id, developer);
+    }
+    await engine.submitReview(attached(id).session, "approved", [nit]);
+    expect(task(id).attention?.reason).toBe("awaiting_merge");
+  });
+
+  it("stands when the setting is off", async () => {
+    settings({ fixFindings: "never" });
+    const { id } = await reviewed();
+    await engine.submitReview(attached(id).session, "approved", [nit]);
+    expect(task(id).status).toBe("in_review");
+  });
+});
+
 describe("a merge the forge shows late", () => {
   it("is marked as sent, not sent twice, and watched until it shows", async () => {
     const id = add("a");

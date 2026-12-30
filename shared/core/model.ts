@@ -163,7 +163,8 @@ export interface Comment {
   author: Actor;
   type: "comment" | "review" | "system";
   text: string;
-  review?: { round: number; verdict: Verdict; findings: Finding[] };
+  /** `sentBack` marks an approval whose findings the developer was still asked to fix. */
+  review?: { round: number; verdict: Verdict; findings: Finding[]; sentBack?: boolean };
   reviewRequest?: { round: number; responses: FindingResponse[] };
 }
 
@@ -184,6 +185,8 @@ export interface Settings {
   maxNudges: number;
   maxProposalsPerSession: number;
   maxRounds: number;
+  /** When an approval with findings still goes back to the developer. */
+  fixFindings: "never" | "first_review" | "while_rounds_left";
   mergeMode: "manual" | "auto";
   mergeMethod: "squash" | "merge" | "rebase";
   archiveWorkspaceOnDone: boolean;
@@ -200,6 +203,7 @@ export const DEFAULT_SETTINGS: Settings = {
   maxNudges: 2,
   maxProposalsPerSession: 5,
   maxRounds: 3,
+  fixFindings: "first_review",
   mergeMode: "manual",
   mergeMethod: "merge",
   archiveWorkspaceOnDone: true,
