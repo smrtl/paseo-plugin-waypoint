@@ -79,7 +79,7 @@ export function compare(sort: Sort) {
   };
 }
 
-const activeOf = (filters: Filters) =>
+export const activeOf = (filters: Filters) =>
   (Object.entries(filters.chosen) as [Group, string[]][]).flatMap(([group, values]) =>
     values.map((value) => ({ group, value })),
   );

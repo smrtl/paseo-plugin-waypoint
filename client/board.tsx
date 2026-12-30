@@ -1,7 +1,7 @@
 // Four columns with drag and drop (spec 11.2), and the grouped list used on narrow screens.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView as ColumnScroll, useToast } from "@getpaseo/plugin/client/ui";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, ScrollView, Text, View } from "react-native";
 import type { Status } from "../shared/core/model";
 import { Card } from "./card";
@@ -19,6 +19,8 @@ interface Props {
   act: Act;
   onOpen(id: string): void;
   onNewTodo(): void;
+  /** How much of the board's right side lies under the task panel. */
+  covered?: number;
 }
 
 const COLUMNS: Status[] = ["todo", "in_progress", "in_review", "done"];
@@ -69,11 +71,41 @@ export function Board(props: Props) {
     props.cancelled || filters.chosen.status.includes("cancelled") ? [...COLUMNS, "cancelled"] : COLUMNS;
   // Columns share the width equally, whatever their cards say, and scroll at their narrowest.
   const width = compact ? 260 : Math.max(190, Math.floor((available - GAP * (shown.length - 1)) / shown.length));
+  // The panel lies over the board, which keeps its width and scrolls to show what is underneath.
+  const covered = props.covered ?? 0;
+  const scroller = useRef<ScrollView>(null);
+  const scrolled = useRef(0);
+  const opened = tasks.find((t) => t.id === props.selected);
+  // A sub-task has no card of its own; its parent's stands for it.
+  const card = opened?.parent ? tasks.find((t) => t.key === opened.parent) : opened;
+  const at = useRef(-1);
+  at.current = card ? shown.indexOf(card.status) : -1;
+  const visible = available - covered;
+  useEffect(() => {
+    // Once the room to scroll into has been laid out.
+    const frame = requestAnimationFrame(() => {
+      const x = scrolled.current;
+      if (!covered) {
+        const most = shown.length * (width + GAP) - GAP - available;
+        if (x > Math.max(0, most)) scroller.current?.scrollTo({ x: Math.max(0, most) });
+        return;
+      }
+      if (at.current < 0) return;
+      const left = at.current * (width + GAP);
+      // Far enough to clear the panel, without pushing the column's own left side out of view.
+      const to = Math.min(left, Math.max(x, left + width + GAP - visible));
+      if (to !== x) scroller.current?.scrollTo({ x: to });
+    });
+    return () => cancelAnimationFrame(frame);
+    // Only for a task that was just opened: it must not scroll again as tasks change.
+  }, [props.selected, !!covered, available]);
   const move = (task: Item, to: Status) => act("task.set_status", { key: task.id, status: to });
 
   // Measured as the drag starts, before anything can move the columns.
   const bounds = useRef<[Status, number, number][]>([]);
   const droppedAt = useRef(0);
+  // Nothing can be dropped on a column through the task panel.
+  const edge = useRef(Infinity);
   // A column clips what it scrolls, so the card being dragged is a copy floating over the board.
   const board = useRef<View>(null);
   const offset = useRef(new Animated.ValueXY()).current;
@@ -85,6 +117,7 @@ export function Board(props: Props) {
     offset.setValue({ x: 0, y: 0 });
     card?.measureInWindow((x, y, width) =>
       board.current?.measureInWindow((left, top) => {
+        edge.current = covered ? left + visible : Infinity;
         if (held.current) setGhost({ task, x: x - left, y: y - top, width });
       }),
     );
@@ -99,7 +132,7 @@ export function Board(props: Props) {
     droppedAt.current = Date.now();
     held.current = false;
     setGhost(null);
-    const to = bounds.current.find(([, left, right]) => x >= left && x <= right)?.[0];
+    const to = x < edge.current ? bounds.current.find(([, left, right]) => x >= left && x <= right)?.[0] : undefined;
     if (!to || to === task.status) return;
     const why = task.blocked[to];
     if (why) toast.show(why);
@@ -174,7 +207,7 @@ export function Board(props: Props) {
     // Dragging a card must not select text.
     <View ref={board} collapsable={false} style={[{ flex: 1, minHeight: 0, gap: 8 }, { userSelect: "none" } as object]}>
       {confirm ? (
-        <View style={styles(theme).row}>
+        <View style={[styles(theme).row, { paddingRight: covered }]}>
           <Text style={styles(theme).text}>
             Moving {confirm.task.key} stops its agent.
           </Text>
@@ -191,9 +224,14 @@ export function Board(props: Props) {
         </View>
       ) : null}
       <ScrollView
+        ref={scroller}
         horizontal
         style={{ flex: 1 }}
-        contentContainerStyle={{ flexGrow: 1 }}
+        contentContainerStyle={{ flexGrow: 1, paddingRight: covered ? covered + GAP : 0 }}
+        onScroll={(e) => {
+          scrolled.current = e.nativeEvent.contentOffset.x;
+        }}
+        scrollEventThrottle={16}
         onLayout={(e) => setAvailable(e.nativeEvent.layout.width)}
       >
         {row}

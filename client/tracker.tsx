@@ -11,7 +11,7 @@ import { Board, TaskList } from "./board";
 import { useAct, useTasks, type Act } from "./data";
 import type { Navigation } from "./attention";
 import { Detail } from "./detail";
-import { applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
+import { activeOf, applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
 import { Inbox } from "./inbox";
 import { Button, Dropdown, Field, IconButton, MenuItem, Popover, goldText, priorityColor, styles } from "./ui";
 
@@ -27,8 +27,6 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 /** Below this the four columns are too narrow to read, so the list is shown. */
 const NARROW = 720;
 /** Below this the bar has no room for the words on its controls. */
-const ROOMY = 780;
-const STACKED = 620;
 const DRAWER = { min: 340, start: 440, rest: 320 };
 
 /** Display choices, remembered while the app is open. */
@@ -90,10 +88,6 @@ export function Tracker(props: {
   const shownPage = props.pages.find((p) => p.label === page);
   const margin = narrow ? 12 : 20;
   const drawerWidth = Math.min(drawer, Math.max(DRAWER.min, width - DRAWER.rest));
-  // The bar stays on one line by dropping words from its controls when the drawer takes room.
-  const tight = narrow || (!!open && width - drawerWidth < ROOMY);
-  // Too narrow even so: the controls take a line of their own, above the tabs.
-  const stacked = narrow || (!!open && width - drawerWidth < STACKED);
   const [resizing, setResizing] = useState(false);
 
   const searchBox = searching ? (
@@ -126,7 +120,7 @@ export function Tracker(props: {
   ) : null;
 
   const tabs = (
-    <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: tight ? 14 : 20 }}>
+    <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: narrow ? 14 : 20 }}>
       {TABS.map((t) => {
         const selected = tab === t.id && !shownPage;
         const color = selected ? theme.colors.foreground : theme.colors.foregroundMuted;
@@ -141,7 +135,7 @@ export function Tracker(props: {
             }}
             style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 10, marginBottom: -1, borderBottomWidth: 2, borderColor: selected ? theme.colors.foreground : "transparent" }}
           >
-            {tight && !narrow ? null : <Icon name={t.icon} size={14} color={color} />}
+            <Icon name={t.icon} size={14} color={color} />
             {/* The counts are part of the label's text, so they share its baseline. */}
             <Text style={[text, { color, fontWeight: selected ? "600" : "400" }]}>
               {t.label}
@@ -171,16 +165,16 @@ export function Tracker(props: {
     ) : null;
 
   const actions = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: tight ? 4 : 8, paddingVertical: 4 }}>
-      {projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={tight} act={act} /> : null}
-      <FilterMenu theme={theme} tasks={tasks} filters={filters} compact={tight} onChange={setFilters} />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: narrow ? 4 : 8, paddingVertical: 4 }}>
+      {projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={narrow} act={act} /> : null}
+      <FilterMenu theme={theme} tasks={tasks} filters={filters} compact={narrow} onChange={setFilters} />
       <Dropdown
         theme={theme}
         label="Sort"
         textStyle={{ color: theme.colors.foregroundMuted }}
-        caption={tight ? "" : "Sort"}
+        caption={narrow ? "" : "Sort"}
         value={filters.sort}
-        options={SORTS.map((o) => (tight ? { ...o, icon: o.value === filters.sort ? "ArrowUpDown" : undefined } : o))}
+        options={SORTS.map((o) => (narrow ? { ...o, icon: o.value === filters.sort ? "ArrowUpDown" : undefined } : o))}
         onChange={(sort) => setFilters({ ...filters, sort })}
       />
       <IconButton
@@ -243,13 +237,13 @@ export function Tracker(props: {
           </>
         )}
       </Popover>
-      {projects.length ? <Button theme={theme} selected label={tight ? "New" : "New task"} onPress={() => setCreating("backlog")} /> : null}
+      {projects.length ? <Button theme={theme} selected label={narrow ? "New" : "New task"} onPress={() => setCreating("backlog")} /> : null}
     </View>
   );
 
   const bar = (
-    <View style={{ zIndex: 10, paddingHorizontal: tight ? 12 : margin, borderBottomWidth: 1, borderColor: theme.colors.border }}>
-      {stacked ? (
+    <View style={{ zIndex: 10, paddingHorizontal: margin, borderBottomWidth: 1, borderColor: theme.colors.border }}>
+      {narrow ? (
         <>
           {/* Above the tabs, which the automation panel hangs over. */}
           <View style={{ zIndex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
@@ -260,7 +254,7 @@ export function Tracker(props: {
           {tabs}
         </>
       ) : (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: tight ? 10 : 20 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: narrow ? 10 : 20 }}>
           {projectChoice}
           {tabs}
           <View style={{ flexGrow: 1 }} />
@@ -291,9 +285,14 @@ export function Tracker(props: {
     </>
   );
 
-  const main = (
-    <View style={{ flex: 1, minWidth: 0 }}>
-      {bar}
+  // The task panel floats over what is under the bar. The board keeps its width and scrolls
+  // beneath it; lists and forms make room, having no other way to be read.
+  const floating = !narrow && !!open;
+  const onBoard = !shownPage && tab === "board" && !asList;
+  // Left out when empty, so that it takes no room.
+  const hasAbove = !!(creating || failed || loading || activeOf(filters).length);
+  const content = (
+    <View style={{ flex: 1, minHeight: 0, paddingRight: floating && !onBoard ? drawerWidth : 0 }}>
       {shownPage ? (
         <ScrollView key={shownPage.label} style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 16 }}>
           {shownPage.content(() => setPage(null))}
@@ -301,8 +300,8 @@ export function Tracker(props: {
       ) : tab === "board" && !asList ? (
         // Columns fill the height and scroll on their own.
         <View style={{ flex: 1, minHeight: 0, padding: margin, gap: 12 }}>
-          {above}
-          <Board theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+          {hasAbove ? <View style={{ gap: 12, paddingRight: floating ? drawerWidth - margin : 0 }}>{above}</View> : null}
+          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
         </View>
       ) : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 12 }}>
@@ -338,24 +337,31 @@ export function Tracker(props: {
     <View
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       // Dragging the drawer's edge must not select the text it passes over.
-      style={[{ flex: 1, flexDirection: "row", backgroundColor: theme.colors.surface0 }, resizing ? ({ userSelect: "none" } as object) : null]}
+      style={[{ flex: 1, backgroundColor: theme.colors.surface0 }, resizing ? ({ userSelect: "none" } as object) : null]}
     >
-      {narrow && detail ? null : main}
-      {!detail ? null : narrow ? (
+      {narrow && detail ? (
         detail
       ) : (
-        <View style={{ width: drawerWidth, flexDirection: "row" }}>
-          <Resizer
-            theme={theme}
-            width={drawerWidth}
-            onDragging={setResizing}
-            onResize={(next) => {
-              display.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
-              setDrawer(display.drawer);
-            }}
-          />
-          {detail}
-        </View>
+        <>
+          {bar}
+          <View style={{ flex: 1, minHeight: 0 }}>
+            {content}
+            {detail ? (
+              <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: drawerWidth, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
+                <Resizer
+                  theme={theme}
+                  width={drawerWidth}
+                  onDragging={setResizing}
+                  onResize={(next) => {
+                    display.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
+                    setDrawer(display.drawer);
+                  }}
+                />
+                {detail}
+              </View>
+            ) : null}
+          </View>
+        </>
       )}
     </View>
   );
