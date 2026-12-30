@@ -1,8 +1,17 @@
 {
   "id": "waypoint",
   "name": "Waypoint",
-  "description": "Task management and automated execution for Paseo.",
+  "description": "A task board for Paseo that takes your specced tasks to merged pull requests.",
   "requirements": {
     "paseo": ">=0.23.0"
-  }
+  },
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/00_hero.png",
+    "assets/01_board.png",
+    "assets/02_task.png",
+    "assets/03_backlog.png",
+    "assets/04_inbox.png",
+    "assets/05_prjsettings.png"
+  ]
 }

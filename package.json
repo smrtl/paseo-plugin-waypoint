@@ -1,7 +1,7 @@
 {
   "name": "paseo-plugin-waypoint",
   "version": "0.1.0",
-  "description": "A task board for Paseo that agents and people share, with an engine that takes each task to a merged pull request.",
+  "description": "A task board for Paseo that takes your specced tasks to merged pull requests.",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -35,6 +35,7 @@
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
+    "assets",
     "index.client.tsx",
     "index.server.ts",
     "client",

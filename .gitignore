@@ -6,13 +6,13 @@ node_modules/
 dist/
 *.log
 
-# dev
-*.dev
-*.dev.*
-
 # Design references
 docs/
 
-# Local Paseo instance for development
+# Local Paseo instances for development
 .paseo-dev/
+.paseo-demo/
 
+# dev
+*.dev
+*.dev.*

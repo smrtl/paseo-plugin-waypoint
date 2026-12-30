@@ -1,12 +1,33 @@
-Waypoint is a task board for Paseo that agents and people share, with an engine that takes each task from To Do to a merged pull request.
+**You write the spec. Waypoint ships it.**
+
+Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real board, with a backlog, priorities, dependencies and sub-tasks. When a feature is specced, press **Start**: Paseo agents develop and review it, one pull request per task, and you step in when you are needed.
+
+## A tracker you will want to use
+
+- **Board, backlog and inbox** across all your projects, with priorities, labels, dependencies and sub-tasks.
+- **Shared with your agents.** Ask one to break a feature into tasks with acceptance criteria. Agents can also propose follow-ups, which you accept or dismiss.
+- **Useful without automation.** Projects start paused. Run one step of one task by hand whenever you like.
+
+## What Waypoint does differently
+
+**Code runs the show, not a chatbot.** The orchestrator is a deterministic state machine. It picks the next ready task, starts a developer, starts a separate reviewer, handles the review rounds and gets the pull request merged. Agents do the work and report through validated tools; no model decides what happens next.
+
+**Done means merged.** A task with a pull request is done when the pull request is merged. An agent cannot mark its own work finished.
+
+**A second pair of eyes, every round.** Each review is a fresh agent session that judges the work against your acceptance criteria and returns a structured verdict. After too many rounds, it comes to you.
+
+**The queue dispatches itself.** The next task is chosen by dependencies and priority, within the limits you set on agents and open work.
+
+**Built for things going wrong.** State is recomputed on every pass, so a restart picks up where it left off. Failures are retried on a fixed schedule, idle agents are reminded, a lost session is replaced, and stalled work is escalated.
+
+**One inbox for everything that needs you.** Questions, permission requests, approvals and failures. Answer, and work resumes.
 
 ## How it works
 
-Plan tasks on the board, or ask an agent to plan them. While automation runs, each task gets its own worktree and branch. A developer agent does the work, opens a pull request and reports. A reviewer agent then approves it or sends it back with findings. By default, minor findings from the first review are fixed too, even if the reviewer approved. You merge, or Waypoint does once checks pass.
-
-It asks for you when an agent has a question or wants permission, when a review has gone round too often, when something keeps failing, and when a pull request is ready to merge. Everything waiting on you is in the Inbox.
-
-While automation is paused, nothing starts or merges by itself. You can take one task through step by step with **Run** in its panel, which starts its developer or reviewer.
+1. **Spec.** Write tasks, or have an agent draft them. Move the ready ones to **To Do**.
+2. **Start.** Each task gets its own worktree and branch. A developer agent does the work and opens a pull request.
+3. **Review.** A reviewer agent approves it or sends it back with findings. By default, minor findings from the first review are fixed too.
+4. **Merge.** You merge with one click, or let Waypoint merge approved pull requests once checks pass.
 
 ## Setup
 
@@ -17,7 +38,7 @@ While automation is paused, nothing starts or merges by itself. You can take one
 
 ## What you can set
 
-For each project: how many agents work at once, how many review rounds run before you are asked, when non-blocking findings are fixed (never, in the first review, or while rounds are left), manual or automatic merging and the merge method, the base branch and branch names, and whether finished workspaces are archived. Agent presets (model, mode, thinking level and instructions) are shared by all projects. Automation starts paused.
+For each project: how many agents work at once, how many review rounds run before you are asked, when non-blocking findings are fixed (never, in the first review, or while rounds are left), manual or automatic merging and the merge method, the base branch and branch names, and whether finished workspaces are archived. Agent presets (model, mode, thinking level and instructions) are shared by all projects.
 
 ## Data, permissions and limits
 
