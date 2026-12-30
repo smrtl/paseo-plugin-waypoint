@@ -1,6 +1,6 @@
 // Shared building blocks for the commands: attention, attachment and closing tasks.
 import { fail, type Draft } from "./change";
-import type { Actor, AttentionReason, Attachment, Status, Task } from "./model";
+import type { Actor, AttentionReason, Attachment, Role, Status, Task } from "./model";
 
 export const isStarted = (status: Status) => status === "in_progress" || status === "in_review";
 export const isClosed = (status: Status) => status === "done" || status === "cancelled";
@@ -20,6 +20,30 @@ export function raiseAttention(
   // A permission request pauses a turn that carries on once answered; anything else ends it.
   if (reason !== "permission") stopAwaiting(task);
   draft.log(id, "attention_raised", `${reason}: ${message}`);
+}
+
+/** The role the task's status calls for, if any agent is wanted at all. */
+export function wantedRole(task: Task): Role | null {
+  if (task.status === "in_progress") return "developer";
+  const review = task.execution?.currentReview;
+  return task.status === "in_review" && review && !review.verdict ? "reviewer" : null;
+}
+
+/**
+ * Whether the attached agent is the one the task needs. A reviewer that has given its verdict
+ * is done with it, so a later round gets a fresh one.
+ */
+export function holdsTask(task: Task): boolean {
+  const attachment = task.execution?.attachment;
+  if (!attachment || attachment.role !== wantedRole(task)) return false;
+  return attachment.role !== "reviewer" || !attachment.reportedAt;
+}
+
+/** The agent has made its report and owes nothing more. */
+export function reported(draft: Draft, id: string): void {
+  const attachment = draft.edit(id).execution!.attachment!;
+  attachment.awaiting = false;
+  attachment.reportedAt = draft.ctx.now;
 }
 
 export function clearAttention(draft: Draft, id: string): void {
@@ -53,7 +77,8 @@ export function attach(draft: Draft, id: string, attachment: Attachment): void {
     return held && (held.session === attachment.session || held.workspace === attachment.workspace);
   });
   if (taken) fail("not_allowed", `That session or workspace is attached to ${taken.key}`);
-  endSession(draft, task, "replaced");
+  const handover = execution.attachment && execution.attachment.role !== attachment.role;
+  endSession(draft, task, handover ? "handed over" : "replaced");
   execution.attachment = attachment;
   execution.sessions.push({
     session: attachment.session,
@@ -62,6 +87,7 @@ export function attach(draft: Draft, id: string, attachment: Attachment): void {
     startedAt: draft.ctx.now,
     endedAt: null,
     outcome: null,
+    ...(attachment.adopted ? { adopted: true } : {}),
   });
   draft.log(id, "agent_attached", `${attachment.role} ${attachment.session}`);
 }

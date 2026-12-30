@@ -1,8 +1,9 @@
 // What a task needs from a person, and the ways to answer (spec 11.4). Used by the Inbox and the task panel.
 import type { PluginTheme } from "@getpaseo/plugin";
+import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import type { Attention } from "../shared/core/model";
+import type { TaskSummary } from "../shared/views";
 import type { Act } from "./data";
 import { Button, Field, goldColor, shade, styles } from "./ui";
 
@@ -15,15 +16,20 @@ export function since(iso: string): string {
 /** Reasons that trying again cannot resolve. */
 const NOT_RETRYABLE = ["question", "permission", "max_rounds", "awaiting_merge", "other"];
 
+/** Absent on apps that cannot navigate from a plugin. */
+export type Navigation = PluginScreenProps["navigation"];
+
 export function AttentionBox(props: {
   theme: PluginTheme;
-  taskId: string;
-  attention: Attention;
+  task: Pick<TaskSummary, "key" | "attention" | "session" | "permission" | "lastActivity" | "approval">;
   act: Act;
+  navigation?: Navigation;
   /** Above the message, for a list of several. */
   children?: React.ReactNode;
 }) {
-  const { theme, taskId: key, attention, act } = props;
+  const { theme, act, navigation } = props;
+  const { key, session, permission, lastActivity, approval } = props.task;
+  const attention = props.task.attention!;
   const { text, muted, row } = styles(theme);
   const [reply, setReply] = useState("");
   // Bumped to empty the input after it is used.
@@ -33,7 +39,10 @@ export function AttentionBox(props: {
   };
   const resolve = (action: "retry" | "rework" | "todo" | "cancel") =>
     act("task.attention.resolve", { key, action, comment: reply || undefined });
+  const answerPermission = (allow: boolean) =>
+    act("task.permission", { key, requestId: permission!.id, allow });
   const merging = attention.reason === "awaiting_merge";
+  const asking = attention.reason === "permission";
 
   return (
     <View
@@ -41,18 +50,35 @@ export function AttentionBox(props: {
     >
       {props.children}
       <Text style={text}>{attention.message}</Text>
+      {asking && permission?.detail ? (
+        <Text style={[text, { fontFamily: "monospace", padding: 8, borderRadius: 6, backgroundColor: theme.colors.surface1 }]}>
+          {permission.detail}
+        </Text>
+      ) : null}
+      {asking && permission && !permission.answerable ? (
+        <Text style={muted}>Answer it in the agent's conversation.</Text>
+      ) : null}
+      {merging && approval ? <Text style={muted}>{approval}</Text> : null}
+      {!merging && lastActivity ? (
+        <Text style={muted} numberOfLines={3}>Agent: {lastActivity}</Text>
+      ) : null}
       <Text style={muted}>Waiting {since(attention.since)}</Text>
-      {attention.reason === "permission" ? (
-        <Text style={muted}>Allow or deny it in the agent's conversation.</Text>
-      ) : (
-        <Field key={sent} theme={theme} label="Reply or instructions" onChange={setReply} />
-      )}
+      {asking ? null : <Field key={sent} theme={theme} label="Reply or instructions" onChange={setReply} />}
       <View style={row}>
-        {!merging && attention.reason !== "permission" ? (
+        {asking && permission?.answerable ? (
+          <>
+            <Button theme={theme} selected label="Allow" onPress={() => answerPermission(true)} />
+            <Button theme={theme} label="Deny" onPress={() => answerPermission(false)} />
+          </>
+        ) : null}
+        {!merging && !asking ? (
           <Button theme={theme} selected label="Answer and resume" onPress={() => used(act("task.attention.answer", { key, text: reply }))} />
         ) : null}
         {NOT_RETRYABLE.includes(attention.reason) ? null : <Button theme={theme} label="Retry" onPress={() => resolve("retry")} />}
         {merging ? <Button theme={theme} label="Send back to rework" onPress={() => used(resolve("rework"))} /> : null}
+        {session && navigation ? (
+          <Button theme={theme} label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
+        ) : null}
         <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
         <Button theme={theme} danger label="Cancel task" onPress={() => resolve("cancel")} />
       </View>

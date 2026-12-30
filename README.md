@@ -2,7 +2,7 @@
 
 A [Paseo](https://paseo.sh) plugin for task management and automated execution: a small Linear-like tracker that humans and agents share, plus an engine that runs developer and reviewer agents and takes each task to a merged pull request.
 
-**Status:** early. Waypoint works as a task manager: a board, backlog, proposals and task detail in the app, and the same tasks through the CLI, MCP and agent tools. The engine runs developer agents up to a pull request; you review and merge it yourself. Reviewer agents and automatic merging are not built yet.
+**Status:** early. Waypoint works as a task manager: a board, backlog, proposals and task detail in the app, and the same tasks through the CLI, MCP and agent tools. The engine runs a developer agent up to a pull request, then a reviewer agent that sends it back or approves it; you merge it yourself. Automatic merging is not built yet. Choose a model for both the developer and the reviewer preset before starting.
 
 ## Documentation
 

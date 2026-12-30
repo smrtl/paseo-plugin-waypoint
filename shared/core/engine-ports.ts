@@ -14,6 +14,9 @@ export interface AgentRuntime {
     labels: Record<string, string>;
   }): Promise<void>;
   send(session: string, text: string): Promise<void>;
+  /** What it last said or did, in a line or two. */
+  lastActivity(session: string): Promise<string | null>;
+  answerPermission(session: string, requestId: string, allow: boolean): Promise<void>;
   cancel(session: string): Promise<void>;
 }
 
@@ -50,5 +53,6 @@ export interface Forge {
   /** Why the work in a directory is not all pushed to the branch, or null. */
   unpushed(directory: string, branch: string): Promise<string | null>;
   pullRequest(repo: string, url: string): Promise<PullRequest>;
+  diff(repo: string, url: string): Promise<string>;
   close(repo: string, url: string): Promise<void>;
 }

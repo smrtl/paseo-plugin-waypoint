@@ -22,7 +22,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -66,6 +66,15 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       subtaskCount: { done: children.filter((t) => t.status === "done").length, total: children.length },
       agent: task.execution?.attachment?.role ?? null,
       prUrl: task.execution?.prUrl ?? null,
+      session:
+        task.execution?.attachment && task.execution.attachment.provisioned !== false
+          ? task.execution.attachment.session
+          : null,
+      ...engine.live(task.id),
+      approval:
+        task.attention?.reason === "awaiting_merge"
+          ? ([...service.comments(task.id)].reverse().find((c) => c.review)?.text ?? null)
+          : null,
       next: task.status === "todo" && nextReady(byId)?.id === task.id,
       blocked,
       proposal:
@@ -249,6 +258,10 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         const to = input.action === "todo" ? "todo" : "cancelled";
         return setStatus(s, c, { id, to, surface: caller.surface });
       }),
+    "task.permission": async (input, caller) => {
+      await engine.answerPermission(input.key, input.requestId, input.allow);
+      return detail(input.key);
+    },
     "task.execution.set_pr": async (input, caller) => {
       await engine.setPullRequest(input.key, input.pr, caller.actor);
       return detail(input.key);

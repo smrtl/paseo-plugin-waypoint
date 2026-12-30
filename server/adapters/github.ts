@@ -8,7 +8,7 @@ function run(command: string, args: string[], cwd?: string): Promise<string> {
     execFile(
       command,
       args,
-      { cwd, timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" } },
+      { cwd, timeout: 60_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" } },
       (error, stdout, stderr) => {
         if (error) reject(new Error(stderr.trim() || error.message));
         else resolve(stdout.trim());
@@ -52,7 +52,9 @@ export function githubForge(): Forge {
     async defaultBranch(repo) {
       const head = await git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").catch(() => "");
       if (head) return head.replace(/^origin\//, "");
-      return run("gh", ["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], repo);
+      const named = await run("gh", ["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], repo);
+      if (!named) throw new Error("Cannot tell the default branch. Set the base branch in the project settings");
+      return named;
     },
     async branchExists(repo, branch) {
       if (await succeeds(git(repo, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`))) return true;
@@ -75,6 +77,7 @@ export function githubForge(): Forge {
       const state = found.state === "MERGED" ? "merged" : found.state === "CLOSED" ? "closed" : "open";
       return { url: found.url, state, head: found.headRefName };
     },
+    diff: (repo, url) => run("gh", ["pr", "diff", requireUrl(url)], repo),
     async close(repo, url) {
       await run("gh", ["pr", "close", requireUrl(url)], repo).catch(async (error) => {
         if ((await this.pullRequest(repo, url)).state === "open") throw error;

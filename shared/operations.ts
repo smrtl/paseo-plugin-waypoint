@@ -181,6 +181,11 @@ export const OPERATIONS = {
     action: z.enum(["retry", "rework", "todo", "cancel"]),
     comment: z.string().optional(),
   }),
+  "task.permission": write(APP, "Allow or deny what a task's agent asks permission for", {
+    key,
+    requestId: z.string(),
+    allow: z.boolean(),
+  }),
   "task.execution.set_pr": write(ALL, "Record a task's pull request", {
     key,
     pr: z.string().describe("The pull request's https URL"),

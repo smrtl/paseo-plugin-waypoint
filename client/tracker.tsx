@@ -9,7 +9,8 @@ import { Automation, useEngineStatuses } from "./automation";
 import { Backlog } from "./backlog";
 import { Board, TaskList } from "./board";
 import { useAct, useTasks, type Act } from "./data";
-import { Detail, type Navigation } from "./detail";
+import type { Navigation } from "./attention";
+import { Detail } from "./detail";
 import { applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
 import { Inbox } from "./inbox";
 import { Button, Dropdown, Field, IconButton, MenuItem, Popover, goldText, priorityColor, styles } from "./ui";
@@ -325,7 +326,7 @@ export function Tracker(props: {
           ) : tab === "backlog" ? (
             <Backlog theme={theme} tasks={visible} filters={filters} act={act} onOpen={onOpen} />
           ) : (
-            <Inbox theme={theme} tasks={visible} act={act} onOpen={onOpen} />
+            <Inbox theme={theme} tasks={visible} act={act} navigation={props.navigation} onOpen={onOpen} />
           )}
         </ScrollView>
       )}

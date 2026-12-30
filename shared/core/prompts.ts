@@ -1,11 +1,30 @@
 // The base prompt protects the protocol; the preset adds how to work (spec 3.2).
-import type { Comment, Task } from "./model";
+import { findingLine } from "./agents";
+import type { Comment, Role, Task } from "./model";
 
-const who = (c: Comment) => (c.author.kind === "person" ? "A person" : c.author.kind === "agent" ? "An agent" : "Waypoint");
+const who = (c: Comment) => {
+  if (c.review) return `Review ${c.review.round} (${c.review.verdict.replace("_", " ")})`;
+  if (c.reviewRequest) return `The developer, asking for review ${c.reviewRequest.round}`;
+  return c.author.kind === "person" ? "A person" : c.author.kind === "agent" ? "An agent" : "Waypoint";
+};
+
+function entry(c: Comment): string {
+  const responses = (c.reviewRequest?.responses ?? [])
+    .map((r) => `\n  - ${r.findingId}: ${r.outcome}${r.reason ? `, ${r.reason}` : ""}`)
+    .join("");
+  return `- ${who(c)}: ${c.text.replace(/\n/g, "\n  ")}${responses}`;
+}
 
 function history(comments: Comment[]): string {
   if (!comments.length) return "";
-  return `\n\n## Comments so far\n\n${comments.map((c) => `- ${who(c)}: ${c.text}`).join("\n")}`;
+  return `\n\n## Comments so far\n\n${comments.map(entry).join("\n")}`;
+}
+
+/** What the last review asked for, so the developer can answer each point. */
+function openFindings(comments: Comment[]): string {
+  const review = [...comments].reverse().find((c) => c.review)?.review;
+  if (review?.verdict !== "changes_requested") return "";
+  return `\n\n## Review findings to answer\n\n${review.findings.map(findingLine).join("\n")}\n\nFix each, or say why you disagree. Pass one entry per finding in \`responses\` of \`request_review\`, as addressed or disputed with a reason.`;
 }
 
 const PROTOCOL = `## How to report (Waypoint tools)
@@ -54,14 +73,67 @@ This is a git worktree on branch \`${branch}\`, based on \`${base}\`. Work only 
 ${PROTOCOL}${input.instructions ? `\n\n## Project instructions\n\n${input.instructions}` : ""}`;
 }
 
-export function resumePrompt(task: Task, comments: Comment[]): string {
-  return `Continue task ${task.key}: ${task.title}. It may have changed since you last saw it, so read it again with \`task_get\`.${history(comments.slice(-6))}
+const MAX_DIFF = 60_000;
+
+export function reviewerPrompt(input: {
+  task: Task;
+  subtasks: Task[];
+  comments: Comment[];
+  base: string;
+  branch: string;
+  diff: string;
+  instructions: string;
+}): string {
+  const { task, subtasks, base, branch, diff } = input;
+  const steps = subtasks.length
+    ? `\n\n## Steps (sub-tasks of this one pull request)\n\n${subtasks.map((s) => `- ${s.key} [${s.status}] ${s.title}`).join("\n")}`
+    : "";
+  const cut = diff.length > MAX_DIFF;
+  const fence = "`".repeat(4);
+  return `You are the reviewer for task ${task.key}: ${task.title}
+
+## Description
+
+${task.description || "(none)"}
+
+## Acceptance criteria
+
+${task.acceptance || "(none given; go by the description)"}${steps}${history(input.comments)}
+
+## Pull request
+
+${task.execution?.prUrl ?? "(none)"}, from branch \`${branch}\` into \`${base}\`. This is review ${(task.execution?.reviewRounds ?? 0) + 1}.
+
+${fence}diff
+${cut ? diff.slice(0, MAX_DIFF) : diff}
+${fence}${cut ? `\n\nThe diff is cut off here. See the rest with \`git diff origin/${base}...HEAD\`.` : ""}
+
+## How to review
+
+The workspace has the branch checked out. Read the code around the changes and run the tests. To compare, use \`origin/${base}\`: the local \`${base}\` may be out of date. Do not edit, commit or push: the developer makes the changes.
+
+Judge the work against the description and the acceptance criteria. A finding is \`blocking\` when the task is not done or something is broken without it; anything else is \`non_blocking\`. Where an earlier finding was disputed, weigh the reason and drop it if it holds.
+
+## How to report (Waypoint tools)
+
+- \`submit_review\` with your verdict, \`approved\` or \`changes_requested\`, and your findings, each with its own id (F1, F2), severity, location and text. You cannot approve with a blocking finding. End your turn after it.
+- \`request_input\` when you cannot judge without a person. Say exactly what you need, then end your turn.
+- \`task_propose\` for follow-up work worth doing that should not hold this pull request.
+- Never merge the pull request.${input.instructions ? `\n\n## Project instructions\n\n${input.instructions}` : ""}`;
+}
+
+export function resumePrompt(task: Task, comments: Comment[], role: Role = "developer"): string {
+  const head = `Continue ${role === "reviewer" ? "reviewing" : "task"} ${task.key}: ${task.title}. It may have changed since you last saw it, so read it again with \`task_get\`.${history(comments.slice(-6))}`;
+  if (role === "reviewer") return `${head}\n\nFinish with \`submit_review\`, or \`request_input\` if you need a person.`;
+  return `${head}${openFindings(comments)}
 
 Finish with \`request_review\`, or \`request_input\` if you need a person.`;
 }
 
-export function nudgePrompt(task: Task, again: boolean): string {
+export function nudgePrompt(task: Task, again: boolean, role: Role = "developer"): string {
+  const report = role === "reviewer" ? "submit_review" : "request_review";
+  const when = role === "reviewer" ? "your verdict is ready" : "the work is pushed and the pull request recorded";
   return again
-    ? `Task ${task.key} is still waiting for your report, and you must call a tool now: \`request_review\` if the work is pushed and the pull request recorded, or \`request_input\` with what is blocking you.`
-    : `You stopped without reporting on ${task.key}. If the work is complete and the pull request is ready, call \`request_review\`. If you need a person, call \`request_input\`. Otherwise carry on.`;
+    ? `Task ${task.key} is still waiting for your report, and you must call a tool now: \`${report}\` if ${when}, or \`request_input\` with what is blocking you.`
+    : `You stopped without reporting on ${task.key}. If ${when}, call \`${report}\`. If you need a person, call \`request_input\`. Otherwise carry on.`;
 }

@@ -1,6 +1,6 @@
 // Everything about one task (spec 11.5). A side panel when wide, a full page when narrow.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, Markdown, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -9,13 +9,10 @@ import { PRIORITIES, STATUSES, SUBTASK_STATUSES, type Actor, type Priority } fro
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import type { TaskDetail } from "../shared/views";
-import { AttentionBox } from "./attention";
+import { AttentionBox, type Navigation } from "./attention";
 import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
 import { Button, Check, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles } from "./ui";
-
-/** Absent on apps that cannot navigate from a plugin. */
-export type Navigation = PluginScreenProps["navigation"];
 
 const who = (actor: Actor) => (actor.kind === "person" ? actor.name : actor.kind);
 const when = (iso: string) => new Date(iso).toLocaleString();
@@ -131,10 +128,15 @@ function Body(props: {
           options={PRIORITIES.map((p) => ({ value: p, label: p, icon: "Signal", color: priorityColor(theme, p) }))}
           onChange={(priority) => act("task.update", { key, priority })}
         />
-        {task.phase && !attention ? <Text style={muted}>{task.phase.name.replace(/_/g, " ")}</Text> : null}
+        {task.phase && !attention ? (
+          <Text style={muted}>
+            {task.phase.name.replace(/_/g, " ")}
+            {task.phase.name === "reviewing" ? ` (${task.phase.round}/${task.phase.maxRounds})` : ""}
+          </Text>
+        ) : null}
       </View>
 
-      {attention ? <AttentionBox key={attention.since} theme={theme} taskId={task.id} attention={attention} act={act} /> : null}
+      {attention ? <AttentionBox key={attention.since} theme={theme} task={task} act={act} navigation={navigation} /> : null}
 
       {sub ? null : (
         <Section theme={theme} title="Labels">
@@ -160,7 +162,8 @@ function Body(props: {
       {task.status === "in_review" && !attention && task.execution?.attachment?.role !== "reviewer" ? (
         <Section theme={theme} title="Review">
           <Text style={muted}>
-            Review the pull request yourself. Merge it to finish the task, or say what to change.
+            No reviewer is on this yet; one starts while automation is running. You can also review the pull
+            request yourself: merge it to finish the task, or say what to change.
           </Text>
           <Field key={sent} theme={theme} label="What should change?" multiline onChange={setReply} />
           <View style={row}>
@@ -262,8 +265,8 @@ function Body(props: {
                 {task.execution.branch ? ` · ${task.execution.branch}` : ""}
               </Text>
               <View style={row}>
-                {task.execution.attachment.provisioned !== false && navigation ? (
-                  <Button theme={theme} label="Open agent" onPress={() => navigation.openAgent({ agentId: task.execution!.attachment!.session })} />
+                {task.session && navigation ? (
+                  <Button theme={theme} label="Open agent" onPress={() => navigation.openAgent({ agentId: task.session! })} />
                 ) : null}
                 <Button theme={theme} label="Detach" onPress={() => act("task.detach", { key })} />
               </View>
@@ -310,8 +313,18 @@ function Body(props: {
           ) : null}
           {[...task.comments].reverse().map((c) => (
             <View key={c.id} style={{ gap: 2 }}>
-              <Text style={muted}>{who(c.author)} · {when(c.createdAt)}</Text>
+              <Text style={muted}>
+                {who(c.author)} · {when(c.createdAt)}
+                {c.review ? ` · review ${c.review.round}: ${c.review.verdict.replace("_", " ")}` : ""}
+                {c.reviewRequest ? ` · asked for review ${c.reviewRequest.round}` : ""}
+              </Text>
               <Text style={text}>{c.text}</Text>
+              {c.reviewRequest?.responses.map((r) => (
+                <Text key={r.findingId} style={muted}>
+                  {r.findingId}: {r.outcome}
+                  {r.reason ? `, ${r.reason}` : ""}
+                </Text>
+              ))}
             </View>
           ))}
         </View>

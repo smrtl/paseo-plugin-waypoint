@@ -10,6 +10,7 @@ export class FakeWorld {
   branches = new Set<string>();
   prs = new Map<string, PullRequest>();
   cancelled: string[] = [];
+  answered: { session: string; requestId: string; allow: boolean }[] = [];
   forgeProblem: string | null = null;
   notPushed: string | null = null;
   /** Steps that throw: before doing anything, or after the effect happened. */
@@ -46,6 +47,11 @@ export class FakeWorld {
         agent.inbox.push(text);
         agent.state = "working";
       }),
+    lastActivity: async (session) => (this.agents.has(session) ? "Working on it" : null),
+    answerPermission: async (session, requestId, allow) => {
+      this.answered.push({ session, requestId, allow });
+      this.agents.get(session)!.permission = null;
+    },
     cancel: async (session) => {
       this.cancelled.push(session);
       const agent = this.agents.get(session);
@@ -81,6 +87,7 @@ export class FakeWorld {
       if (!pr) throw new Error(`No pull request ${url}`);
       return pr;
     },
+    diff: async (_, url) => `diff of ${url}`,
     close: async (_, url) => void (this.prs.get(url)!.state = "closed"),
   };
 

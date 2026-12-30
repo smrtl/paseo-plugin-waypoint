@@ -1,14 +1,23 @@
 // The engine's rules (spec 7 and 8): what to do next, and how to record it. Pure.
 import { apply, fail, type Context, type Draft, type Project, type Result, type State } from "./change";
-import { attach, cancelRun, clearAttention, moveTo, raiseAttention } from "./lifecycle";
-import type { PresetSnapshot, Task } from "./model";
+import { attach, cancelRun, clearAttention, holdsTask, moveTo, raiseAttention, wantedRole } from "./lifecycle";
+import type { PresetSnapshot, Role, Task } from "./model";
 import { compareReady, readyTasks } from "./ordering";
+
+export interface PermissionRequest {
+  id: string;
+  title: string;
+  /** What exactly would be allowed, such as the command. */
+  detail: string;
+  /** False for questions, which are answered in the conversation. */
+  answerable: boolean;
+}
 
 export interface Observation {
   /** `working` covers an active turn and background work still running. */
   state: "missing" | "working" | "idle" | "error";
   /** What the agent is asking permission for. */
-  permission: string | null;
+  permission: PermissionRequest | null;
   error: string | null;
   /** Milliseconds. Only known while working. */
   lastActivityAt: number | null;
@@ -27,11 +36,19 @@ export type Action = {
     | "stalled"
     | "permission"
     | "permission_cleared"
+    | "review"
+    | "rework"
+    | "cut_off"
+    | "reconcile"
+    | "await_merge"
     | "start";
   taskId: string;
 };
 
 const started = (t: Task) => !t.parentId && (t.status === "in_progress" || t.status === "in_review");
+
+/** How long an agent may keep working after its report before it is cut off (spec 8.2). */
+export const HANDOVER_MS = 2 * 60_000;
 
 /** Whether the task's agent holds a slot (spec 7.2). */
 export function isActive(task: Task, observed: Observation | undefined): boolean {
@@ -39,7 +56,7 @@ export function isActive(task: Task, observed: Observation | undefined): boolean
   if (!attachment) return false;
   // A finishing turn still counts, even after the task moved on.
   if (observed?.state === "working" && !task.attention) return true;
-  return task.status === "in_progress" && !task.attention && !!(attachment.awaiting || attachment.provisioned === false);
+  return !task.attention && holdsTask(task) && !!(attachment.awaiting || attachment.provisioned === false);
 }
 
 const due = (task: Task, now: number) => {
@@ -63,33 +80,58 @@ export function decide(input: {
   let free = input.free;
   const all = [...tasks.values()];
 
-  for (const task of all.filter(started).sort(compareReady)) {
+  // Reviews come before rework (spec 7.3).
+  const order = (a: Task, b: Task) =>
+    Number(a.status !== "in_review") - Number(b.status !== "in_review") || compareReady(a, b);
+  const fill = (type: Action["type"], task: Task) => {
+    if (!running || free <= 0 || !due(task, now)) return;
+    act(type, task);
+    free -= 1;
+  };
+
+  for (const task of all.filter(started).sort(order)) {
     const attachment = task.execution?.attachment;
+    const wanted = wantedRole(task);
+    if (task.status === "in_review" && !task.execution?.currentReview) {
+      // Put there by hand while paused.
+      if (running && !task.attention) act("reconcile", task);
+      continue;
+    }
     if (!attachment) {
-      // Rework with nobody attached: give it a fresh agent.
-      if (running && task.status === "in_progress" && !task.attention && free > 0 && due(task, now)) {
-        act("resume", task);
-        free -= 1;
+      // Nobody attached: give it a fresh agent.
+      if (wanted && !task.attention) fill(wanted === "reviewer" ? "review" : "resume", task);
+      continue;
+    }
+    const seen = observed.get(task.id);
+    if (task.attention) {
+      if (task.attention.reason === "permission" && seen && !seen.permission) act("permission_cleared", task);
+      continue;
+    }
+    // An adopted agent is someone's own: it is not watched or nudged, only handed over from.
+    const holds = holdsTask(task);
+    if (seen?.permission && !attachment.adopted) {
+      act("permission", task);
+      continue;
+    }
+    if (!wanted) {
+      // Merging by itself arrives with M7; until then a person merges in both modes.
+      if (running && settings.mergeMode === "auto" && seen?.state !== "working") act("await_merge", task);
+      continue;
+    }
+    if (!holds) {
+      if (!seen && attachment.provisioned !== false) continue;
+      if (seen?.state !== "working") fill(wanted === "reviewer" ? "review" : "rework", task);
+      else if (running && due(task, now) && now - Date.parse(attachment.reportedAt ?? attachment.attachedAt) >= HANDOVER_MS) {
+        act("cut_off", task);
       }
       continue;
     }
     if (attachment.adopted) continue;
-    const seen = observed.get(task.id);
     if (attachment.provisioned === false) {
-      if (running && !task.attention && task.status === "in_progress" && due(task, now)) act("provision", task);
+      if (running && due(task, now)) act("provision", task);
       continue;
     }
     if (!seen) continue;
-    if (task.attention) {
-      if (task.attention.reason === "permission" && !seen.permission) act("permission_cleared", task);
-      continue;
-    }
-    if (seen.permission) {
-      act("permission", task);
-      continue;
-    }
-    // Reviewers are M6; until then a person reviews.
-    if (task.status !== "in_progress") continue;
 
     if (seen.state === "missing") act("lost", task);
     else if (seen.state === "working") {
@@ -99,10 +141,7 @@ export function decide(input: {
       else if (running && seen.idleSince !== null && now - seen.idleSince >= settings.idleNudgeAfterMs) {
         act(attachment.nudges < settings.maxNudges ? "nudge" : "no_report", task);
       }
-    } else if (running && free > 0 && due(task, now)) {
-      act("resume", task);
-      free -= 1;
-    }
+    } else fill("resume", task);
   }
 
   if (running) {
@@ -130,13 +169,15 @@ export interface Assignment {
   session: string;
   workspace: string;
   preset: PresetSnapshot;
+  /** A developer unless said otherwise. */
+  role?: Role;
 }
 
-/** Attaches a developer to be created. Recorded first, so a crash cannot create a second one. */
+/** Attaches an agent to be created. Recorded first, so a crash cannot create a second one. */
 function assign(draft: Draft, id: string, input: Assignment): void {
   attach(draft, id, {
     ...input,
-    role: "developer",
+    role: input.role ?? "developer",
     attachedAt: draft.ctx.now,
     adopted: false,
     nudges: 0,
@@ -172,9 +213,48 @@ export function markProvisioned(state: State, ctx: Context, id: string): Result 
     attachment.provisioned = true;
     const task = draft.edit(id);
     // The task may have moved on while the agent was being created.
-    attachment.awaiting = task.status === "in_progress" && !task.attention;
-    draft.edit(id).execution!.engine.nextRetryAt = null;
+    attachment.awaiting = holdsTask(task) && !task.attention;
+    task.execution!.engine.nextRetryAt = null;
     draft.log(id, "agent_started");
+  });
+}
+
+/** Hands the task back to the developer that worked on it before. */
+export function reattachDeveloper(state: State, ctx: Context, id: string, workspace: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = draft.find(id) ?? fail("not_found", `No task ${id}`);
+    const record =
+      [...(task.execution?.sessions ?? [])].reverse().find((r) => r.role === "developer") ??
+      fail("not_allowed", `${task.key} had no developer`);
+    attach(draft, id, {
+      workspace,
+      session: record.session,
+      role: "developer",
+      preset: record.preset,
+      attachedAt: ctx.now,
+      adopted: record.adopted ?? false,
+      nudges: 0,
+      provisioned: true,
+      awaiting: !record.adopted,
+    });
+  });
+}
+
+/** A task in review that nobody asked a review for gets one, or goes back without a PR. */
+export function reconcileReview(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = draft.edit(id);
+    const execution = task.execution;
+    if (task.status !== "in_review" || !execution || execution.currentReview) return;
+    if (!execution.prUrl) return moveTo(draft, id, "in_progress");
+    execution.currentReview = { round: execution.reviewRounds + 1, requestedAt: ctx.now, verdict: null };
+  });
+}
+
+export function recordCutOff(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    draft.edit(id);
+    draft.log(id, "handover_cancelled", "The turn did not end after the report, so it was cancelled");
   });
 }
 
@@ -183,6 +263,7 @@ export function markPrompted(state: State, ctx: Context, id: string, kind: "resu
   return apply(state, ctx, (draft) => {
     const attachment = attachmentOf(draft, id);
     attachment.awaiting = true;
+    delete attachment.reportedAt;
     if (kind === "nudge") attachment.nudges += 1;
     draft.edit(id).execution!.engine.nextRetryAt = null;
     draft.log(id, kind === "nudge" ? "agent_nudged" : "agent_resumed");
@@ -232,7 +313,7 @@ export function escalate(
   state: State,
   ctx: Context,
   id: string,
-  reason: "stalled" | "no_report" | "permission" | "other",
+  reason: "stalled" | "no_report" | "permission" | "awaiting_merge" | "other",
   message: string,
 ): Result {
   return apply(state, ctx, (draft) => {

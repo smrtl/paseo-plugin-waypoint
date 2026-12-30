@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
-import { answer, detach, setStatus } from "../shared/core/manual";
+import { answer, detach, sendBackToRework, setStatus } from "../shared/core/manual";
 import type { Settings, Task } from "../shared/core/model";
 import { Service, type Command } from "../shared/core/service";
 import { createTask } from "../shared/core/tasks";
@@ -42,6 +42,7 @@ beforeEach(() => {
   engine = build();
   projectId = service.createProject(person, { paseoProjectId: "p", name: "P", prefix: "PRJ" }).id;
   service.updatePreset(person, "Developer", { provider: "claude/m", prompt: "Be brief." });
+  service.updatePreset(person, "Reviewer", { provider: "claude/r" });
   engine.start(projectId);
 });
 
@@ -118,14 +119,19 @@ describe("starting work", () => {
     await tick();
     expect([a, b, c].map((id) => task(id).status)).toEqual(["in_progress", "todo", "todo"]);
 
-    await openPr(a);
-    await engine.requestReview(attached(a).session, "Done");
-    await finishTurn(a);
+    /** Reports, is reviewed and approved. The review takes the only slot before anything new. */
+    const review = async (id: string) => {
+      await openPr(id);
+      await engine.requestReview(attached(id).session, "Done");
+      await finishTurn(id);
+      expect(attached(id).role).toBe("reviewer");
+      await engine.submitReview(attached(id).session, "approved", []);
+      await finishTurn(id);
+    };
+    await review(a);
     expect(task(b).status).toBe("in_progress");
 
-    await openPr(b);
-    await engine.requestReview(attached(b).session, "Done");
-    await finishTurn(b);
+    await review(b);
     expect(task(c).status).toBe("todo");
   });
 
@@ -251,7 +257,7 @@ describe("agents that do not report", () => {
   it("raises and clears a permission request without ending the turn", async () => {
     const id = add("a");
     await tick();
-    agentOf(id).permission = "Run rm";
+    agentOf(id).permission = { id: "p1", title: "Run rm", detail: "rm -r build", answerable: true };
     await tick();
     expect(task(id).attention).toMatchObject({ reason: "permission" });
     agentOf(id).permission = null;
@@ -313,5 +319,179 @@ describe("stopping", () => {
     world.prs.get(url)!.state = "closed";
     await tick(MINUTE);
     expect(task(id).attention).toMatchObject({ reason: "pr_closed" });
+  });
+});
+
+describe("review", () => {
+  const blocking = { id: "F1", severity: "blocking" as const, location: "a.ts:1", text: "Missing test" };
+
+  /** Develops, reports and ends the developer's turn. */
+  const toReview = async () => {
+    const id = add("a");
+    await tick();
+    const developer = attached(id).session;
+    const url = await openPr(id);
+    await engine.requestReview(developer, "Done");
+    return { id, developer, url };
+  };
+  const reviewing = async () => {
+    const t = await toReview();
+    await finishTurn(t.id);
+    return { ...t, reviewer: attached(t.id).session };
+  };
+
+  it("sends the work back and approves it on the second round", async () => {
+    const { id, developer, url, reviewer } = await reviewing();
+    expect(attached(id)).toMatchObject({ role: "reviewer", awaiting: true, provisioned: true });
+    expect(world.spaces.size).toBe(1);
+    expect(agentOf(id).workspace).toBe(world.agents.get(developer)!.workspace);
+    expect(agentOf(id).inbox[0]).toContain(`diff of ${url}`);
+    expect(agentOf(id).inbox[0]).toContain("submit_review");
+
+    await engine.submitReview(reviewer, "changes_requested", [blocking]);
+    expect(task(id)).toMatchObject({ status: "in_progress", execution: { reviewRounds: 1 } });
+    await finishTurn(id);
+    expect(attached(id)).toMatchObject({ role: "developer", session: developer, awaiting: true });
+    expect(agentOf(id).inbox[1]).toContain("F1 [blocking] a.ts:1: Missing test");
+
+    await engine.requestReview(developer, "Added it", [{ findingId: "F1", outcome: "disputed", reason: "Covered" }]);
+    await finishTurn(id);
+    const second = attached(id).session;
+    expect(second).not.toBe(reviewer);
+    expect(agentOf(id).inbox[0]).toContain("F1: disputed, Covered");
+
+    await engine.submitReview(second, "approved", []);
+    await finishTurn(id);
+    expect(task(id)).toMatchObject({ status: "in_review", attention: { reason: "awaiting_merge" } });
+    expect(live()).toHaveLength(3);
+    expect(engine.status(projectId).activeAgents).toBe(0);
+
+    run((s, c) => sendBackToRework(s, c, id, "Also rename it"));
+    await tick();
+    expect(attached(id).session).toBe(developer);
+    expect(world.agents.get(developer)!.inbox.at(-1)).toContain("Also rename it");
+  });
+
+  it("asks a person after the last round, and starts over with their guidance", async () => {
+    settings({ maxRounds: 2 });
+    const { id, developer } = await reviewing();
+    await engine.submitReview(attached(id).session, "changes_requested", [blocking]);
+    await finishTurn(id);
+    await engine.requestReview(developer, "Again");
+    await finishTurn(id);
+    await engine.submitReview(attached(id).session, "changes_requested", [blocking]);
+    await finishTurn(id);
+    expect(task(id)).toMatchObject({ status: "in_progress", attention: { reason: "max_rounds" } });
+    expect(attached(id).role).toBe("reviewer");
+    await tick(MINUTE);
+    expect(live()).toHaveLength(3);
+
+    run((s, c) => answer(s, c, id, "Skip the test"));
+    await tick();
+    expect(task(id).execution!.reviewRounds).toBe(0);
+    expect(attached(id).session).toBe(developer);
+    expect(world.agents.get(developer)!.inbox.at(-1)).toContain("Skip the test");
+  });
+
+  it("cuts off a developer that does not end its turn, then starts the review", async () => {
+    const { id, developer } = await toReview();
+    await tick(MINUTE);
+    expect(attached(id).session).toBe(developer);
+    expect(world.cancelled).toEqual([]);
+    expect(engine.status(projectId)).toMatchObject({ activeAgents: 1, queue: ["PRJ-1"] });
+    await tick(MINUTE);
+    expect(world.cancelled).toEqual([developer]);
+    await tick();
+    expect(attached(id).role).toBe("reviewer");
+    expect(service.activity(projectId, id).map((a) => a.kind)).toContain("handover_cancelled");
+  });
+
+  it("does not let a developer approve its own work", async () => {
+    const { id, developer } = await toReview();
+    await expect(engine.submitReview(developer, "approved", [])).rejects.toThrow(/Only the reviewer/);
+    await finishTurn(id);
+    await expect(engine.submitReview(developer, "approved", [])).rejects.toThrow(/not attached/);
+    await expect(engine.submitReview(attached(id).session, "approved", [blocking])).rejects.toThrow(/cannot approve/);
+    await expect(engine.submitReview(attached(id).session, "changes_requested", [])).rejects.toThrow(/what to change/);
+    expect(task(id).execution!.currentReview!.verdict).toBeNull();
+  });
+
+  it("starts no reviewer while paused, and nudges one that stays silent", async () => {
+    const { id } = await toReview();
+    engine.pause(projectId);
+    await finishTurn(id);
+    expect(attached(id).role).toBe("developer");
+    engine.start(projectId);
+    await tick();
+    await finishTurn(id);
+    await tick(MINUTE);
+    expect(agentOf(id).inbox[1]).toContain("submit_review");
+  });
+
+  it("replaces a lost reviewer with another reviewer", async () => {
+    const { id, reviewer } = await reviewing();
+    world.agents.delete(reviewer);
+    await tick();
+    expect(attached(id)).toMatchObject({ role: "reviewer" });
+    expect(attached(id).session).not.toBe(reviewer);
+  });
+
+  for (const when of ["before", "after"] as const) {
+    it(`creates one reviewer when stopped ${when} the start step`, async () => {
+      const { id } = await toReview();
+      world.failures.set("start", when);
+      await finishTurn(id);
+      world.failures.clear();
+      engine = build();
+      await tick(MINUTE);
+      await tick();
+      expect(live()).toHaveLength(2);
+      expect(attached(id)).toMatchObject({ role: "reviewer", provisioned: true });
+    });
+  }
+
+  it("starts a new developer when the earlier one is gone", async () => {
+    const { id, developer, reviewer } = await reviewing();
+    world.agents.delete(developer);
+    await engine.submitReview(reviewer, "changes_requested", [blocking]);
+    await finishTurn(id);
+    expect(attached(id).role).toBe("developer");
+    expect(attached(id).session).not.toBe(developer);
+    expect(agentOf(id).inbox[0]).toContain("F1 [blocking]");
+    expect(world.spaces.size).toBe(1);
+  });
+
+  it("leaves a merge to a person in auto mode too, for now", async () => {
+    settings({ mergeMode: "auto" });
+    const { id, reviewer } = await reviewing();
+    await engine.submitReview(reviewer, "approved", []);
+    await finishTurn(id);
+    expect(task(id).attention).toMatchObject({ reason: "awaiting_merge" });
+  });
+
+  it("reviews a task put in review by hand while paused", async () => {
+    const id = add("a");
+    await tick();
+    await openPr(id);
+    engine.pause(projectId);
+    run((s, c) => setStatus(s, c, { id, to: "in_review", surface: "ui" }));
+    await finishTurn(id);
+    engine.start(projectId);
+    await tick();
+    await tick();
+    expect(attached(id).role).toBe("reviewer");
+  });
+
+  it("answers only the permission request that was shown", async () => {
+    const id = add("a");
+    await tick();
+    agentOf(id).permission = { id: "p2", title: "Bash", detail: "rm -r build", answerable: true };
+    await tick();
+    await expect(engine.answerPermission(id, "p1", true)).rejects.toThrow(/no longer waiting/);
+    expect(world.answered).toEqual([]);
+    expect(engine.live(id).permission).toMatchObject({ detail: "rm -r build" });
+    await engine.answerPermission(id, "p2", false);
+    expect(world.answered).toEqual([{ session: attached(id).session, requestId: "p2", allow: false }]);
+    expect(task(id).attention).toBeNull();
   });
 });

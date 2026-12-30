@@ -181,7 +181,7 @@ describe("writes", () => {
 
     service = open();
     expect(service.listTasks(id).map((t) => t.status)).toEqual(["done", "done"]);
-    expect(service.getTask(task).execution!.sessions.map((s) => s.outcome)).toEqual(["replaced", "done"]);
+    expect(service.getTask(task).execution!.sessions.map((s) => s.outcome)).toEqual(["handed over", "done"]);
     expect(service.comments(task).map((c) => c.type)).toEqual(["comment", "review"]);
     expect(service.activity(id, task).map((a) => a.kind)).toContain("merged");
 

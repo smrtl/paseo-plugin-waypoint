@@ -1,4 +1,5 @@
 // What operations return. Tasks refer to each other by key.
+import type { PermissionRequest } from "./core/engine";
 import type { Phase } from "./core/phase";
 import type { Activity, Attention, Comment, Priority, Role, Status, Task } from "./core/model";
 
@@ -25,6 +26,14 @@ export interface TaskSummary {
   /** The attached agent's role, if any. */
   agent: Role | null;
   prUrl: string | null;
+  /** The attached agent's session, once it exists. */
+  session: string | null;
+  /** What its agent asks to be allowed to do. */
+  permission: PermissionRequest | null;
+  /** What the agent last did, for a task that needs input. */
+  lastActivity: string | null;
+  /** The approving review, while the merge is waiting. */
+  approval: string | null;
   /** The task the engine would pick next. */
   next: boolean;
   /** Why a person in the app cannot move the task to a status. Absent means they can. */

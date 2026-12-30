@@ -2,12 +2,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { ExternalLink } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
-import { AttentionBox } from "./attention";
+import { AttentionBox, type Navigation } from "./attention";
 import type { Act, Item } from "./data";
 import { Proposals } from "./proposals";
 import { Section, styles } from "./ui";
 
-export function Inbox(props: { theme: PluginTheme; tasks: Item[]; act: Act; onOpen(id: string): void }) {
+export function Inbox(props: { theme: PluginTheme; tasks: Item[]; act: Act; navigation?: Navigation; onOpen(id: string): void }) {
   const { theme, act, onOpen } = props;
   const { text, muted } = styles(theme);
   const waiting = props.tasks
@@ -18,7 +18,7 @@ export function Inbox(props: { theme: PluginTheme; tasks: Item[]; act: Act; onOp
     <View style={{ gap: 20 }}>
       <Section theme={theme} title="Needs input">
         {waiting.map((task) => (
-          <AttentionBox key={`${task.id}-${task.attention!.since}`} theme={theme} taskId={task.id} attention={task.attention!} act={act}>
+          <AttentionBox key={`${task.id}-${task.attention!.since}`} theme={theme} task={task} act={act} navigation={props.navigation}>
             <Pressable accessibilityRole="link" onPress={() => onOpen(task.id)}>
               <Text style={[text, { fontWeight: "600" }]}>
                 <Text style={muted}>{task.key} </Text>

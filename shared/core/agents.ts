@@ -1,6 +1,6 @@
 // The reporting tools. They check who is calling as well as the task state (spec 4.9).
 import { apply, fail, type Context, type Draft, type Result, type State } from "./change";
-import { moveTo, raiseAttention, returnToDeveloper } from "./lifecycle";
+import { moveTo, raiseAttention, reported, returnToDeveloper } from "./lifecycle";
 import type { Finding, FindingResponse, Role, Task, Verdict } from "./model";
 
 function reporting(draft: Draft, id: string, role: Role | null): Task {
@@ -17,6 +17,8 @@ function reporting(draft: Draft, id: string, role: Role | null): Task {
   execution.engine.retries = {};
   return draft.find(id)!;
 }
+
+export const findingLine = (f: Finding) => `- ${f.id} [${f.severity}] ${f.location}: ${f.text}`;
 
 export function requestReview(
   state: State,
@@ -36,6 +38,7 @@ export function requestReview(
       text: input.summary,
       reviewRequest: { round, responses: input.responses ?? [] },
     });
+    reported(draft, task.id);
     moveTo(draft, task.id, "in_review");
   });
 }
@@ -55,12 +58,19 @@ export function submitReview(
     if (input.verdict === "approved" && blocking.length) {
       fail("invalid", "A review with blocking findings cannot approve");
     }
-    const text = input.findings.map((f) => `- [${f.severity}] ${f.location}: ${f.text}`).join("\n");
+    if (input.verdict === "changes_requested" && !input.findings.length) {
+      fail("invalid", "Say what to change, as findings");
+    }
+    if (new Set(input.findings.map((f) => f.id)).size !== input.findings.length) {
+      fail("invalid", "Give each finding its own id");
+    }
+    const text = input.findings.map(findingLine).join("\n");
     draft.comment(task.id, {
       type: "review",
       text: text || "No findings",
       review: { round: review.round, verdict: input.verdict, findings: input.findings },
     });
+    reported(draft, task.id);
     if (input.verdict === "changes_requested") {
       returnToDeveloper(draft, task.id, `Open findings:\n${text}`);
       return;

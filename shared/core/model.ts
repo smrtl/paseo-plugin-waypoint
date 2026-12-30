@@ -71,6 +71,8 @@ export interface Attachment {
   provisioned?: boolean;
   /** The agent was given work and still owes a report. */
   awaiting?: boolean;
+  /** When it handed the task on. The next agent waits for its turn to end. */
+  reportedAt?: string;
 }
 
 export interface SessionRecord {
@@ -80,6 +82,7 @@ export interface SessionRecord {
   startedAt: string;
   endedAt: string | null;
   outcome: string | null;
+  adopted?: boolean;
 }
 
 export type Verdict = "approved" | "changes_requested";

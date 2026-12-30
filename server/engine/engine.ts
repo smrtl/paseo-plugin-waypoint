@@ -7,6 +7,9 @@ import {
   markPrompted,
   markProvisioned,
   permissionAnswered,
+  reattachDeveloper,
+  reconcileReview,
+  recordCutOff,
   recordFailure,
   setPullRequest,
   startTask,
@@ -14,13 +17,15 @@ import {
   type Action,
   type Assignment,
   type Observation,
+  type PermissionRequest,
 } from "../../shared/core/engine";
 import type { AgentRuntime, Forge, PullRequest, Workspaces } from "../../shared/core/engine-ports";
-import { requestInput, requestReview } from "../../shared/core/agents";
-import type { Actor, Attachment, FindingResponse, Role, Task } from "../../shared/core/model";
+import { requestInput, requestReview, submitReview } from "../../shared/core/agents";
+import { holdsTask, wantedRole } from "../../shared/core/lifecycle";
+import type { Actor, Attachment, Finding, FindingResponse, Role, Task, Verdict } from "../../shared/core/model";
 import { compareReady, readyTasks } from "../../shared/core/ordering";
 import type { PendingEffect, ProjectRecord } from "../../shared/core/ports";
-import { developerPrompt, nudgePrompt, resumePrompt } from "../../shared/core/prompts";
+import { developerPrompt, nudgePrompt, resumePrompt, reviewerPrompt } from "../../shared/core/prompts";
 import { pullRequestEvent } from "../../shared/core/pull-requests";
 import type { Command, Service } from "../../shared/core/service";
 import type { EngineStatus } from "../../shared/views";
@@ -48,6 +53,8 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 export class Engine {
   private observed = new Map<string, Observation>();
+  /** Of the agents on tasks that need input. */
+  private readonly lastSaid = new Map<string, string>();
   private readonly idleSince = new Map<string, number>();
   /** By project, then by `source:taskId`. */
   private readonly errors = new Map<string, Map<string, string>>();
@@ -107,7 +114,7 @@ export class Engine {
       this.clearErrors(project.id, "action");
       const actions = decide({ project, tasks, observed: this.observed, now: this.deps.now(), free });
       for (const action of actions) {
-        if (action.type === "start" || action.type === "resume") hostActive += 1;
+        if (["start", "resume", "review", "rework"].includes(action.type)) hostActive += 1;
         // The state may have changed while an earlier action was awaiting.
         const fresh = service.listProjects().find((p) => p.id === project.id);
         if (!fresh) break;
@@ -128,7 +135,8 @@ export class Engine {
     for (const project of service.listProjects()) {
       for (const task of service.listTasks(project.id)) {
         const attachment = task.execution?.attachment;
-        if (!attachment || attachment.provisioned === false) continue;
+        // One still being created is left alone, unless the task has moved past it.
+        if (!attachment || (attachment.provisioned === false && holdsTask(task))) continue;
         try {
           const seen = await runtime.observe(attachment.session);
           this.clearErrors(project.id, "observe", task.id);
@@ -138,6 +146,14 @@ export class Engine {
             this.idleSince.set(attachment.session, idleSince);
           } else this.idleSince.delete(attachment.session);
           next.set(task.id, { ...seen, idleSince });
+          if (task.attention) {
+            const said = await runtime.lastActivity(attachment.session).catch(() => null);
+            if (said && said !== this.lastSaid.get(task.id)) changed.push([project.id, task.id]);
+            if (said) this.lastSaid.set(task.id, said);
+          } else this.lastSaid.delete(task.id);
+          if (seen.permission?.id !== this.observed.get(task.id)?.permission?.id) {
+            changed.push([project.id, task.id]);
+          }
           if ((seen.state === "working") !== (this.observed.get(task.id)?.state === "working")) {
             changed.push([project.id, task.id]);
           }
@@ -171,16 +187,31 @@ export class Engine {
         return this.provision(project, id);
       }
       case "resume": {
-        if (!attachment) {
-          const assignment = await this.assignment(project, task);
-          this.run(project.id, (s, c) => assignAgent(s, c, id, assignment));
-          return this.provision(project, id);
-        }
+        if (!attachment) return this.hire(project, task, "developer");
         await this.requireForge(project);
-        return this.prompt(project, id, "resume", resumePrompt(task, service.comments(id)));
+        const text = resumePrompt(task, service.comments(id), attachment.role);
+        return this.prompt(project, id, "resume", text);
       }
+      case "review":
+        return this.hire(project, task, "reviewer");
+      case "rework":
+        return this.rework(project, task);
+      case "cut_off":
+        if (!attachment) return;
+        try {
+          await runtime.cancel(attachment.session);
+        } catch (error) {
+          return this.fail(project.id, id, "agent", message(error));
+        }
+        return this.run(project.id, (s, c) => recordCutOff(s, c, id));
+      case "reconcile":
+        return this.run(project.id, (s, c) => reconcileReview(s, c, id));
+      case "await_merge":
+        return this.run(project.id, (s, c) =>
+          escalate(s, c, id, "awaiting_merge", "Approved. Automatic merging is not built yet: merge the PR."),
+        );
       case "nudge":
-        return this.prompt(project, id, "nudge", nudgePrompt(task, (attachment?.nudges ?? 0) > 0));
+        return this.prompt(project, id, "nudge", nudgePrompt(task, (attachment?.nudges ?? 0) > 0, attachment?.role));
       case "provision":
         return this.provision(project, id);
       case "no_report":
@@ -198,7 +229,7 @@ export class Engine {
         return this.replace(project, task);
       case "permission":
         return this.run(project.id, (s, c) =>
-          escalate(s, c, id, "permission", `The agent asks for permission: ${seen?.permission}`),
+          escalate(s, c, id, "permission", `The agent asks for permission: ${seen?.permission?.title}`),
         );
       case "permission_cleared":
         return this.run(project.id, (s, c) => permissionAnswered(s, c, id));
@@ -228,10 +259,32 @@ export class Engine {
     this.fail(project.id, task.id, "lost", kept ? "The agent session is gone" : "The workspace is gone");
     const now = this.deps.service.getTask(task.id);
     if (now.attention || project.automation !== "running") return;
-    const assignment = await this.assignment(project, now);
-    if (kept) assignment.workspace = old.workspace;
+    return this.hire(project, now, old.role);
+  }
+
+  /** A new agent for a role, in the task's workspace if it still has one. */
+  private async hire(project: ProjectRecord, task: Task, role: Role): Promise<void> {
+    const old = task.execution?.attachment;
+    const assignment = await this.assignment(project, task, role);
+    if (old && (await this.deps.workspaces.get(old.workspace))) assignment.workspace = old.workspace;
     this.run(project.id, (s, c) => assignAgent(s, c, task.id, assignment));
     return this.provision(project, task.id);
+  }
+
+  /** Back to the developer: the same agent if it is still there, otherwise a new one. */
+  private async rework(project: ProjectRecord, task: Task): Promise<void> {
+    const { runtime, workspaces, service } = this.deps;
+    const workspace = task.execution!.attachment!.workspace;
+    const previous = [...task.execution!.sessions].reverse().find((r) => r.role === "developer");
+    const reusable =
+      !!previous &&
+      !!(await workspaces.get(workspace)) &&
+      (await runtime.observe(previous.session)).state !== "missing";
+    if (!reusable) return this.hire(project, task, "developer");
+    await this.requireForge(project);
+    this.run(project.id, (s, c) => reattachDeveloper(s, c, task.id, workspace));
+    const now = service.getTask(task.id);
+    return this.prompt(project, task.id, "resume", resumePrompt(now, service.comments(task.id)));
   }
 
   private async requireForge(project: ProjectRecord): Promise<void> {
@@ -246,14 +299,18 @@ export class Engine {
     if (checked.problem) throw new Error(checked.problem);
   }
 
-  /** What a new developer gets. Fails before anything is changed if it could not work. */
-  private async assignment(project: ProjectRecord, task: Task): Promise<Assignment> {
-    const name = task.developerPreset ?? project.defaultDeveloperPreset;
+  /** What a new agent gets. Fails before anything is changed if it could not work. */
+  private async assignment(project: ProjectRecord, task: Task, role: Role = "developer"): Promise<Assignment> {
+    const name =
+      role === "reviewer"
+        ? (task.reviewerPreset ?? project.defaultReviewerPreset)
+        : (task.developerPreset ?? project.defaultDeveloperPreset);
     const preset = this.deps.service.listPresets().find((p) => p.name === name);
     if (!preset) throw new Error(`There is no preset ${name}`);
     if (!preset.provider) throw new Error(`Choose a model for the preset ${name}`);
     await this.requireForge(project);
     return {
+      role,
       session: this.deps.newSessionId(),
       workspace: this.deps.newWorkspaceId(),
       preset: {
@@ -294,20 +351,26 @@ export class Engine {
         });
       }
       const tasks = service.listTasks(project.id);
+      const url = task.execution!.prUrl;
+      const brief = {
+        task,
+        subtasks: tasks.filter((t) => t.parentId === id && t.status !== "cancelled"),
+        comments: service.comments(id),
+        base,
+        branch,
+        instructions: preset.prompt,
+      };
+      const prompt =
+        attachment.role === "reviewer"
+          ? reviewerPrompt({ ...brief, diff: url ? await forge.diff(repo, url) : "" })
+          : developerPrompt(brief);
       await runtime.start({
         session: attachment.session,
         workspace: attachment.workspace,
-        title: `${task.key} developer`,
+        title: `${task.key} ${attachment.role}`,
         preset,
         labels: { "waypoint.task": task.key, "waypoint.role": attachment.role },
-        prompt: developerPrompt({
-          task,
-          subtasks: tasks.filter((t) => t.parentId === id && t.status !== "cancelled"),
-          comments: service.comments(id),
-          base,
-          branch,
-          instructions: preset.prompt,
-        }),
+        prompt,
       });
     } catch (error) {
       if (this.holds(id, attachment)) this.fail(project.id, id, "agent", message(error));
@@ -319,8 +382,10 @@ export class Engine {
       return;
     }
     this.run(project.id, (s, c) => markProvisioned(s, c, id));
+    // Cancel one the task moved past, but not one that has already reported.
     const now = service.getTask(id);
-    if (now.status !== "in_progress" || now.attention) await runtime.cancel(attachment.session);
+    const moved = wantedRole(now) !== attachment.role && !now.execution!.attachment!.reportedAt;
+    if (now.attention || moved) await runtime.cancel(attachment.session);
   }
 
   private holds(id: string, attachment: Attachment): boolean {
@@ -419,6 +484,14 @@ export class Engine {
     return `${task.key} is in review. End your turn now.`;
   }
 
+  async submitReview(session: string, verdict: Verdict, findings: Finding[]): Promise<string> {
+    const { projectId, task } = this.taskOf(session);
+    this.deps.service.execute(projectId, { kind: "agent", session }, (s, c) =>
+      submitReview(s, c, { id: task.id, verdict, findings }),
+    );
+    return `The review of ${task.key} is recorded. End your turn now.`;
+  }
+
   requestInput(session: string, text: string): string {
     const { projectId, task } = this.taskOf(session);
     this.deps.service.execute(projectId, { kind: "agent", session }, (s, c) =>
@@ -453,6 +526,27 @@ export class Engine {
   }
 
   // Control
+
+  /** Allows or denies the request a person was shown, and no other. */
+  async answerPermission(ref: string, requestId: string, allow: boolean): Promise<void> {
+    const { service, runtime } = this.deps;
+    const { projectId, id } = service.resolve(ref);
+    const session = service.getTask(id).execution?.attachment?.session;
+    const asked = session ? (await runtime.observe(session)).permission : null;
+    if (!session || asked?.id !== requestId) throw new Error("That permission request is no longer waiting");
+    await runtime.answerPermission(session, requestId, allow);
+    const seen = this.observed.get(id);
+    if (seen) seen.permission = null;
+    this.run(projectId, (s, c) => permissionAnswered(s, c, id));
+  }
+
+  /** What the surfaces show of a task's agent beyond its stored state. */
+  live(taskId: string): { permission: PermissionRequest | null; lastActivity: string | null } {
+    return {
+      permission: this.observed.get(taskId)?.permission ?? null,
+      lastActivity: this.lastSaid.get(taskId) ?? null,
+    };
+  }
 
   start(projectId: string): void {
     this.deps.service.setAutomation({ kind: "person", name: "you" }, projectId, "running");
@@ -501,8 +595,9 @@ export class Engine {
 
   private waitsToResume(task: Task): boolean {
     const attachment = task.execution?.attachment;
-    if (task.parentId || task.status !== "in_progress" || task.attention) return false;
-    return !attachment || (!attachment.adopted && !attachment.awaiting && attachment.provisioned !== false);
+    if (task.parentId || !wantedRole(task) || task.attention) return false;
+    if (!attachment || !holdsTask(task)) return true;
+    return !attachment.adopted && !attachment.awaiting && attachment.provisioned !== false;
   }
 
   private setError(projectId: string, source: ErrorSource, taskId: string, text: string): void {

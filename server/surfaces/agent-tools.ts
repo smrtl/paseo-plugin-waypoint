@@ -7,7 +7,7 @@ import type { Dispatch } from "./handlers";
 
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const REPORTS = ["request_review", "request_input"];
+const REPORTS = ["request_review", "submit_review", "request_input"];
 
 const mcpOperations = () =>
   (Object.entries(OPERATIONS) as [string, Operation][]).filter(([, op]) => op.surfaces.includes("mcp"));
@@ -16,7 +16,7 @@ const mcpOperations = () =>
 export const toolNames = () => [...mcpOperations().map(([name]) => toolName(name)), ...REPORTS];
 
 /** Reports from the agent attached to a task. Only native tools know who is calling. */
-export function reportingTools(engine: Pick<Engine, "requestReview" | "requestInput">) {
+export function reportingTools(engine: Pick<Engine, "requestReview" | "submitReview" | "requestInput">) {
   const answer = async (run: () => string | Promise<string>) => {
     try {
       return { text: await run() };
@@ -44,6 +44,25 @@ export function reportingTools(engine: Pick<Engine, "requestReview" | "requestIn
       }),
       execute: (input, context) =>
         answer(() => engine.requestReview(context.agent.id, input.summary, input.responses)),
+    }),
+    defineAgentTool({
+      name: "submit_review",
+      description: "Give your verdict on the pull request you were asked to review",
+      input: z.strictObject({
+        verdict: z.enum(["approved", "changes_requested"]),
+        findings: z
+          .array(
+            z.strictObject({
+              id: z.string().describe("Short and unique, such as F1"),
+              severity: z.enum(["blocking", "non_blocking"]),
+              location: z.string().describe("File and line, or the part concerned"),
+              text: z.string().describe("What is wrong and what would fix it"),
+            }),
+          )
+          .describe("Empty when there is nothing to say"),
+      }),
+      execute: (input, context) =>
+        answer(() => engine.submitReview(context.agent.id, input.verdict, input.findings)),
     }),
     defineAgentTool({
       name: "request_input",

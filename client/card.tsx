@@ -54,8 +54,6 @@ export function Card(props: {
   const { theme, task } = props;
   const { text, muted } = styles(theme);
   const approved = task.phase?.name === "approved";
-  // Until there are reviewer agents, a task in review waits for the person.
-  const waitsForYou = task.status === "in_review" && task.phase?.name === "queued";
   const alert = approved ? theme.colors.statusSuccess : goldColor(theme);
   const alertText = approved ? theme.colors.statusSuccess : goldText(theme);
   // What waits on a person gets more color than any status.
@@ -73,11 +71,7 @@ export function Card(props: {
       : task.next
         ? { text: "Next", color: theme.colors.accent }
         : task.phase
-          ? {
-              text: waitsForYou
-                ? "Waiting for your review"
-                : `${task.phase.name.replace(/_/g, " ")} (${task.phase.round}/${task.phase.maxRounds})`,
-            }
+          ? { text: `${task.phase.name.replace(/_/g, " ")} (${task.phase.round}/${task.phase.maxRounds})` }
           : null;
 
   // Every card has the same three rows at the same height, whatever it has to say.

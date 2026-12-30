@@ -4,6 +4,16 @@ import type { AgentRuntime, Workspaces } from "../../shared/core/engine-ports";
 
 type Paseo = PluginHandlerContext["paseo"];
 
+const shorten = (text: string, length: number) =>
+  text.length > length ? `${text.slice(0, length - 1)}…` : text;
+
+/** The command or arguments being asked about, as far as the request says. */
+function describe(request: { description?: string; input?: unknown }): string {
+  const input = request.input as Record<string, unknown> | undefined;
+  const command = typeof input?.command === "string" ? input.command : input && JSON.stringify(input);
+  return shorten(command || request.description || "", 2000);
+}
+
 export function paseoRuntime(paseo: Paseo, tools: string[]): AgentRuntime {
   const find = async (session: string) => {
     const agent = (await paseo.agents.ref(session).refresh())?.agent;
@@ -25,7 +35,14 @@ export function paseoRuntime(paseo: Paseo, tools: string[]): AgentRuntime {
       }
       return {
         state: working ? "working" : agent.status === "error" ? "error" : "idle",
-        permission: asked ? (asked.title ?? asked.name) : null,
+        permission: asked
+          ? {
+              id: asked.id,
+              title: asked.title ?? asked.name,
+              detail: describe(asked),
+              answerable: asked.kind !== "question",
+            }
+          : null,
         error: agent.lastError ?? null,
         lastActivityAt,
       };
@@ -52,6 +69,23 @@ export function paseoRuntime(paseo: Paseo, tools: string[]): AgentRuntime {
 
     async send(session, text) {
       await paseo.agents.ref(session).send(text, { activeTurnBehavior: "queue" });
+    },
+
+    async lastActivity(session) {
+      const tail = await paseo.agents.ref(session).timeline.refetch({ direction: "tail", limit: 20 });
+      const latest = [...tail.entries].reverse().map((entry) => entry.item);
+      // What it said tells more than the last tool it used, which is often the report itself.
+      for (const item of latest) if (item.type === "assistant_message") return shorten(item.text, 300);
+      const used = latest.find((item) => item.type === "tool_call");
+      return used?.type === "tool_call" ? `Ran ${used.name}` : null;
+    },
+
+    async answerPermission(session, requestId, allow) {
+      await paseo.agents.ref(session).respondToPermission({
+        requestId,
+        response: allow ? { behavior: "allow" } : { behavior: "deny", message: "Denied in Waypoint" },
+        wait: true,
+      });
     },
 
     async cancel(session) {
