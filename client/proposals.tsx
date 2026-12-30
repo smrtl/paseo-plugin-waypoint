@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { PRIORITIES, type Priority } from "../shared/core/model";
 import type { Act, Item } from "./data";
-import { Button, Check, Field, styles } from "./ui";
+import { Button, Check, Dropdown, Field, styles } from "./ui";
 
 export function Proposals(props: { theme: PluginTheme; tasks: Item[]; act: Act; onOpen(id: string): void }) {
   const { theme, act } = props;
@@ -96,9 +96,14 @@ function Proposal(props: {
           <Field theme={theme} label="Title" initial={title} onChange={setTitle} />
           <Field theme={theme} label="Acceptance criteria" initial={acceptance} onChange={setAcceptance} multiline />
           <View style={row}>
-            {PRIORITIES.map((p) => (
-              <Button key={p} theme={theme} label={p} selected={p === priority} onPress={() => setPriority(p)} />
-            ))}
+            <Text style={muted}>Priority</Text>
+            <Dropdown<Priority>
+              theme={theme}
+              label="Priority"
+              value={priority}
+              options={PRIORITIES.map((p) => ({ value: p, label: p }))}
+              onChange={setPriority}
+            />
           </View>
           <View style={row}>
             <Button theme={theme} selected label="Accept to backlog" onPress={() => accept("backlog")} />

@@ -1,15 +1,22 @@
-// The quick filter and sort bar (spec 11.6).
+// Search, filters and sort (spec 11.6).
 import type { PluginTheme } from "@getpaseo/plugin";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Text, View } from "react-native";
-import { PRIORITIES, STATUSES } from "../shared/core/model";
+import { Pressable, Text, View } from "react-native";
+import { PRIORITIES, STATUSES, type Task } from "../shared/core/model";
 import { compareReady } from "../shared/core/ordering";
-import type { Task } from "../shared/core/model";
 import type { Item } from "./data";
-import { Button, Field, STATUS, styles } from "./ui";
+import { MenuItem, Popover, STATUS, styles } from "./ui";
 
 type Group = "priority" | "status" | "label" | "preset" | "only";
-export type Sort = "rank" | "priority" | "created" | "updated";
+export type Sort = "priority" | "rank" | "created" | "updated";
+
+export const SORTS: { value: Sort; label: string }[] = [
+  { value: "priority", label: "Priority" },
+  { value: "rank", label: "Manual order" },
+  { value: "created", label: "Newest" },
+  { value: "updated", label: "Recently updated" },
+];
 
 export interface Filters {
   search: string;
@@ -19,7 +26,7 @@ export interface Filters {
 
 const NONE: Filters = {
   search: "",
-  sort: "rank",
+  sort: "priority",
   chosen: { priority: [], status: [], label: [], preset: [], only: [] },
 };
 
@@ -62,6 +69,7 @@ export function applyFilters(tasks: Item[], { search, chosen }: Filters): Item[]
   );
 }
 
+/** Priority order keeps the manual order within each priority. */
 export function compare(sort: Sort) {
   return (a: Item, b: Item): number => {
     if (sort === "priority") return compareReady(a as unknown as Task, b as unknown as Task);
@@ -71,81 +79,97 @@ export function compare(sort: Sort) {
   };
 }
 
-export function FilterBar(props: {
+const activeOf = (filters: Filters) =>
+  (Object.entries(filters.chosen) as [Group, string[]][]).flatMap(([group, values]) =>
+    values.map((value) => ({ group, value })),
+  );
+
+const labelOf = (group: Group, value: string) =>
+  group === "status" ? STATUS[value as keyof typeof STATUS].label : value;
+
+function toggle(filters: Filters, group: Group, value: string): Filters {
+  const current = filters.chosen[group];
+  const next = current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
+  return { ...filters, chosen: { ...filters.chosen, [group]: next } };
+}
+
+export function FilterMenu(props: {
   theme: PluginTheme;
   tasks: Item[];
   filters: Filters;
+  compact: boolean;
   onChange(filters: Filters): void;
 }) {
+  const { theme, filters, onChange, compact } = props;
+  const { muted, text } = styles(theme);
+  const active = activeOf(filters).length;
+  const unique = (values: string[]) => [...new Set(values)].sort();
+  const groups: [Group, string, string[]][] = [
+    ["only", "Show only", Object.keys(ONLY)],
+    ["priority", "Priority", [...PRIORITIES]],
+    ["status", "Status", [...STATUSES]],
+    ["label", "Label", unique(props.tasks.flatMap((t) => t.labels))],
+    ["preset", "Preset", unique(props.tasks.flatMap(presetsOf))],
+  ];
+  const color = active ? theme.colors.accent : theme.colors.foregroundMuted;
+  return (
+    <Popover
+      theme={theme}
+      label="Filter"
+      triggerStyle={{ padding: 6 }}
+      trigger={
+        compact ? (
+          <Icon name="ListFilter" size={16} color={color} />
+        ) : (
+          <Text style={[text, { color }]}>{active ? `Filter (${active})` : "Filter"}</Text>
+        )
+      }
+    >
+      {() =>
+        groups.map(([group, title, values]) =>
+          values.length ? (
+            <View key={group}>
+              <Text style={[muted, { paddingHorizontal: 8, paddingTop: 8 }]}>{title}</Text>
+              {values.map((value) => (
+                <MenuItem
+                  key={value}
+                  theme={theme}
+                  label={labelOf(group, value)}
+                  checked={filters.chosen[group].includes(value)}
+                  onPress={() => onChange(toggle(filters, group, value))}
+                />
+              ))}
+            </View>
+          ) : null,
+        )
+      }
+    </Popover>
+  );
+}
+
+/** What is filtered out, each removable. Takes no room when nothing is. */
+export function FilterChips(props: { theme: PluginTheme; filters: Filters; onChange(filters: Filters): void }) {
   const { theme, filters, onChange } = props;
   const { muted, row } = styles(theme);
-  const [open, setOpen] = useState(false);
-  const [resets, setResets] = useState(0);
-  const active = Object.values(filters.chosen).flat().length;
-  const unique = (values: string[]) => [...new Set(values)].sort();
-  const groups: [Group, string, string[], (value: string) => string][] = [
-    ["only", "Show only", Object.keys(ONLY), (v) => v],
-    ["priority", "Priority", [...PRIORITIES], (v) => v],
-    ["status", "Status", [...STATUSES], (v) => STATUS[v as keyof typeof STATUS].label],
-    ["label", "Label", unique(props.tasks.flatMap((t) => t.labels)), (v) => v],
-    ["preset", "Preset", unique(props.tasks.flatMap(presetsOf)), (v) => v],
-  ];
-  const toggle = (group: Group, value: string) => {
-    const current = filters.chosen[group];
-    const next = current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
-    onChange({ ...filters, chosen: { ...filters.chosen, [group]: next } });
-  };
-
+  const active = activeOf(filters);
+  if (!active.length) return null;
   return (
-    <View style={{ gap: 8 }}>
-      <View style={row}>
-        <View style={{ flexGrow: 1, minWidth: 140 }}>
-          <Field
-            key={resets}
-            theme={theme}
-            label="Search"
-            initial={filters.search}
-            onChange={(search) => onChange({ ...filters, search })}
-          />
-        </View>
-        <Button theme={theme} label={active ? `Filter (${active})` : "Filter"} onPress={() => setOpen(!open)} />
-        <Button
-          theme={theme}
-          label={`Sort: ${filters.sort}`}
-          onPress={() => {
-            const order: Sort[] = ["rank", "priority", "created", "updated"];
-            onChange({ ...filters, sort: order[(order.indexOf(filters.sort) + 1) % order.length] });
-          }}
-        />
-        {active || filters.search ? (
-          <Button
-            theme={theme}
-            label="Clear"
-            onPress={() => {
-              onChange({ ...NONE, sort: filters.sort });
-              setResets((n) => n + 1);
-            }}
-          />
-        ) : null}
-      </View>
-      {open
-        ? groups.map(([group, title, values, label]) =>
-            values.length ? (
-              <View key={group} style={row}>
-                <Text style={[muted, { width: 70 }]}>{title}</Text>
-                {values.map((value) => (
-                  <Button
-                    key={value}
-                    theme={theme}
-                    label={label(value)}
-                    selected={filters.chosen[group].includes(value)}
-                    onPress={() => toggle(group, value)}
-                  />
-                ))}
-              </View>
-            ) : null,
-          )
-        : null}
+    <View style={row}>
+      {active.map(({ group, value }) => (
+        <Pressable
+          key={`${group}-${value}`}
+          accessibilityRole="button"
+          accessibilityLabel={`Remove filter ${labelOf(group, value)}`}
+          onPress={() => onChange(toggle(filters, group, value))}
+          style={{ flexDirection: "row", gap: 4, alignItems: "center", borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, backgroundColor: theme.colors.surface2 }}
+        >
+          <Text style={muted}>{labelOf(group, value)}</Text>
+          <Icon name="X" size={12} color={theme.colors.foregroundMuted} />
+        </Pressable>
+      ))}
+      <Pressable accessibilityRole="button" onPress={() => onChange({ ...filters, chosen: NONE.chosen })}>
+        <Text style={muted}>Clear all</Text>
+      </Pressable>
     </View>
   );
 }

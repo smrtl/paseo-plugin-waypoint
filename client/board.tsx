@@ -7,13 +7,14 @@ import type { Status } from "../shared/core/model";
 import { Card } from "./card";
 import type { Act, Item } from "./data";
 import { compare, type Filters } from "./filters";
-import { Button, STATUS, statusColor, styles } from "./ui";
+import { Button, shade, STATUS, statusColor, styles } from "./ui";
 
 interface Props {
   theme: PluginTheme;
   tasks: Item[];
   filters: Filters;
   compact: boolean;
+  cancelled: boolean;
   selected: string | null;
   act: Act;
   onOpen(id: string): void;
@@ -21,12 +22,12 @@ interface Props {
 }
 
 const COLUMNS: Status[] = ["todo", "in_progress", "in_review", "done"];
+const GAP = 12;
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
 /** Tasks needing input first, longest waiting on top; the rest in the chosen order. */
 function arrange(tasks: Item[], status: Status, filters: Filters): Item[] {
-  // By default To Do reads in the order the engine would pick (spec 6).
-  const order = compare(status === "todo" && filters.sort === "rank" ? "priority" : filters.sort);
+  const order = compare(filters.sort);
   return tasks
     .filter((t) => t.status === status)
     .sort((a, b) => {
@@ -37,10 +38,13 @@ function arrange(tasks: Item[], status: Status, filters: Filters): Item[] {
 
 function ColumnTitle({ theme, status, count }: { theme: PluginTheme; status: Status; count: number }) {
   const { text, muted } = styles(theme);
+  const color = statusColor(theme, status);
   return (
-    <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-      <Icon name={STATUS[status].icon} size={16} color={statusColor(theme, status)} />
-      <Text style={[text, { fontWeight: "600" }]}>{STATUS[status].label}</Text>
+    <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+      <View style={{ flexDirection: "row", gap: 6, alignItems: "center", paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12, borderWidth: 1, ...shade(theme, color, "strong") }}>
+        <Icon name={STATUS[status].icon} size={14} color={color} />
+        <Text style={[text, { fontWeight: "600" }]}>{STATUS[status].label}</Text>
+      </View>
       <Text style={muted}>{count}</Text>
     </View>
   );
@@ -52,9 +56,13 @@ export function Board(props: Props) {
   const toast = useToast();
   const columns = useRef(new Map<Status, View>());
   const [dragging, setDragging] = useState<Status | null>(null);
+  const [available, setAvailable] = useState(0);
   const [allDone, setAllDone] = useState(false);
   const [confirm, setConfirm] = useState<{ task: Item; to: Status } | null>(null);
-  const shown: Status[] = filters.chosen.status.includes("cancelled") ? [...COLUMNS, "cancelled"] : COLUMNS;
+  const shown: Status[] =
+    props.cancelled || filters.chosen.status.includes("cancelled") ? [...COLUMNS, "cancelled"] : COLUMNS;
+  // Columns share the width equally, whatever their cards say, and scroll at their narrowest.
+  const width = compact ? 260 : Math.max(190, Math.floor((available - GAP * (shown.length - 1)) / shown.length));
   const move = (task: Item, to: Status) => act("task.set_status", { key: task.id, status: to });
 
   // Measured as the drag starts, before anything can move the columns.
@@ -100,7 +108,14 @@ export function Board(props: Props) {
           else columns.current.delete(status);
         }}
         collapsable={false}
-        style={{ flex: compact ? undefined : 1, width: compact ? 260 : undefined, gap: 8, zIndex: dragging === status ? 10 : 0 }}
+        style={{
+          width,
+          gap: 8,
+          padding: 8,
+          borderRadius: 10,
+          backgroundColor: shade(theme, statusColor(theme, status), "faint").backgroundColor,
+          zIndex: dragging === status ? 10 : 0,
+        }}
       >
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
           <ColumnTitle theme={theme} status={status} count={total} />
@@ -134,9 +149,10 @@ export function Board(props: Props) {
     );
   };
 
-  const row = <View style={{ flexDirection: "row", gap: 12, alignItems: "flex-start" }}>{shown.map(column)}</View>;
+  const row = <View style={{ flexDirection: "row", gap: GAP, alignItems: "flex-start" }}>{shown.map(column)}</View>;
   return (
-    <View style={{ gap: 8 }}>
+    // Dragging a card must not select text.
+    <View style={[{ gap: 8 }, { userSelect: "none" } as object]}>
       {confirm ? (
         <View style={styles(theme).row}>
           <Text style={styles(theme).text}>
@@ -154,7 +170,13 @@ export function Board(props: Props) {
           <Button theme={theme} label="Keep" onPress={() => setConfirm(null)} />
         </View>
       ) : null}
-      {compact ? <ScrollView horizontal>{row}</ScrollView> : row}
+      <ScrollView
+        horizontal
+        onLayout={(e) => setAvailable(e.nativeEvent.layout.width)}
+        style={{ overflow: dragging ? "visible" : undefined }}
+      >
+        {row}
+      </ScrollView>
     </View>
   );
 }
@@ -206,35 +228,26 @@ function Draggable(props: {
 /** Every task grouped by status, including done and cancelled. */
 export function TaskList(props: Props) {
   const { theme, tasks, filters } = props;
-  const [showCancelled, setShowCancelled] = useState(false);
   const order: Status[] = ["in_review", "in_progress", "todo", "backlog", "done", "cancelled"];
   return (
     <View style={{ gap: 16 }}>
       {order.map((status) => {
         const group = arrange(tasks, status, filters);
         if (!group.length) return null;
-        const hidden = status === "cancelled" && !showCancelled && !filters.chosen.status.length;
+        if (status === "cancelled" && !props.cancelled && !filters.chosen.status.includes("cancelled")) return null;
         return (
           <View key={status} style={{ gap: 8 }}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={status !== "cancelled"}
-              onPress={() => setShowCancelled((v) => !v)}
-            >
-              <ColumnTitle theme={theme} status={status} count={group.length} />
-            </Pressable>
-            {hidden
-              ? null
-              : group.map((task) => (
-                  <Card
-                    key={task.id}
-                    theme={theme}
-                    task={task}
-                    compact={props.compact}
-                    selected={props.selected === task.id}
-                    onPress={() => props.onOpen(task.id)}
-                  />
-                ))}
+            <ColumnTitle theme={theme} status={status} count={group.length} />
+            {group.map((task) => (
+              <Card
+                key={task.id}
+                theme={theme}
+                task={task}
+                compact={props.compact}
+                selected={props.selected === task.id}
+                onPress={() => props.onOpen(task.id)}
+              />
+            ))}
           </View>
         );
       })}

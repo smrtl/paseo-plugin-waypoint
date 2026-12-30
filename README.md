@@ -39,11 +39,11 @@ This creates a separate Paseo instance in `.paseo-dev/` (gitignored), starts it 
 
 Client-side errors appear in the app (browser developer tools for the web app), not in the plugin logs. To start over, run `npm run dev:stop` and delete `.paseo-dev/`.
 
-Once it runs, open **Waypoint** in the sidebar and add projects under **Projects**. The board shows the tasks of all of them; a **Waypoint** tab in a workspace (from the tab bar's **+**) shows that project only. Then ask an agent in that project to plan work in Waypoint; the first time, its provider may ask you to allow the tool.
+Once it runs, open **Waypoint** in the sidebar and add projects (under ⋯ > **Manage projects** once there is one). The board shows the tasks of all of them; a **Waypoint** tab in a workspace (from the tab bar's **+**) shows that project only. Then ask an agent in that project to plan work in Waypoint; the first time, its provider may ask you to allow the tool.
 
 ### Running agents
 
-In a project's settings, choose a model for the **Developer** preset and save. Put a small task in **To Do**, then press **Start** above the board. Each task gets its own worktree, branch and agent; the agent opens a pull request and reports, and merging it on GitHub marks the task done. **Pause** stops new work, **Stop now** also cancels running turns. In the provider's default mode an agent asks before editing files or running commands, and the task shows **needs input** until you answer in its conversation.
+In a project's settings, choose a model for the **Developer** preset and save. Put a small task in **To Do**, then open **Paused** in the top bar and press **Start**. Each task gets its own worktree, branch and agent; the agent opens a pull request and reports, and merging it on GitHub marks the task done. **Pause** stops new work, **Stop now** also cancels running turns. In the provider's default mode an agent asks before editing files or running commands, and the task shows **needs input** until you answer in its conversation.
 
 ### CLI and MCP
 

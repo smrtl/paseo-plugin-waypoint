@@ -1,20 +1,48 @@
 // The task manager for one or several projects, used by the screen and the workspace tab.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { ScrollView } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
-import { Text, View } from "react-native";
+import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
+import { useRef, useState } from "react";
+import { PanResponder, Pressable, Text, View } from "react-native";
 import { PRIORITIES, type Priority } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
+import { Automation } from "./automation";
 import { Backlog } from "./backlog";
 import { Board, TaskList } from "./board";
 import { useAct, useTasks, type Act } from "./data";
 import { Detail, type Navigation } from "./detail";
-import { EnginePanel } from "./engine";
-import { applyFilters, FilterBar, useFilters } from "./filters";
+import { applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
 import { Proposals } from "./proposals";
-import { Button, Field, styles } from "./ui";
+import { Button, Dropdown, Field, IconButton, MenuItem, Popover, priorityColor, styles } from "./ui";
 
-type Tab = "board" | "backlog" | "proposals" | "extra";
+type Tab = "board" | "backlog" | "proposals";
+type View_ = "auto" | "columns" | "list";
+
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: "board", label: "Board", icon: "SquareKanban" },
+  { id: "backlog", label: "Backlog", icon: "Inbox" },
+  { id: "proposals", label: "Proposals", icon: "Lightbulb" },
+];
+
+/** Below this the four columns are too narrow to read, so the list is shown. */
+const NARROW = 720;
+/** Below this the bar has no room for the words on its controls. */
+const ROOMY = 780;
+const STACKED = 620;
+const DRAWER = { min: 340, start: 440, rest: 320 };
+
+/** Display choices, remembered while the app is open. */
+const display: { view: View_; cancelled: boolean; drawer: number } = {
+  view: "auto",
+  cancelled: false,
+  drawer: DRAWER.start,
+};
+
+/** A page opened from the menu, in place of the tasks. */
+export interface Page {
+  label: string;
+  icon: string;
+  content: React.ReactNode;
+}
 
 export function Tracker(props: {
   theme: PluginTheme;
@@ -22,106 +50,255 @@ export function Tracker(props: {
   scope: string;
   projects: ProjectRecord[];
   navigation?: Navigation;
-  /** A last tab owned by the caller: project management, or settings. */
-  extra: { label: string; content: React.ReactNode };
+  pages: Page[];
 }) {
-  const { theme, compact, projects } = props;
-  const { muted, error, row } = styles(theme);
+  const { theme, projects } = props;
+  const { muted, error, text } = styles(theme);
   const act = useAct();
   const [tab, setTab] = useState<Tab>("board");
+  const [page, setPage] = useState<string | null>(null);
   const [filters, setFilters] = useFilters(props.scope);
-  const [list, setList] = useState<boolean | null>(null);
-  const [filterProject, setFilterProject] = useState<string | null>(null);
+  const [view, setView] = useState(display.view);
+  const [cancelled, setCancelled] = useState(display.cancelled);
+  const [searching, setSearching] = useState(!!filters.search);
+  const [filterProject, setFilterProject] = useState("all");
   const [open, setOpen] = useState<{ id: string; edit: boolean } | null>(null);
   const [creating, setCreating] = useState<"backlog" | "todo" | null>(null);
+  const [width, setWidth] = useState(0);
+  const [drawer, setDrawer] = useState(display.drawer);
 
+  const narrow = props.compact || (width > 0 && width < NARROW);
   const scoped = projects.some((p) => p.id === filterProject)
     ? projects.filter((p) => p.id === filterProject)
     : projects;
   const { tasks, loading, error: failed } = useTasks(scoped);
   const visible = applyFilters(tasks, filters);
   const proposals = tasks.filter((t) => t.status === "proposed").length;
-  const asList = list ?? compact;
+  const asList = view === "list" || (view === "auto" && narrow);
   const onOpen = (id: string) => setOpen({ id, edit: false });
-
-  const labels: Record<Tab, string> = {
-    board: "Board",
-    backlog: "Backlog",
-    proposals: proposals ? `Proposals (${proposals})` : "Proposals",
-    extra: props.extra.label,
+  const chooseView = (next: View_) => {
+    display.view = next;
+    setView(next);
   };
-  const page = { padding: compact ? 16 : 24, gap: 16 };
+  const search = (value: string) => setFilters({ ...filters, search: value });
+  const shownPage = props.pages.find((p) => p.label === page);
+  const margin = narrow ? 12 : 20;
+  const drawerWidth = Math.min(drawer, Math.max(DRAWER.min, width - DRAWER.rest));
+  // The bar stays on one line by dropping words from its controls when the drawer takes room.
+  const tight = narrow || (!!open && width - drawerWidth < ROOMY);
+  // Too narrow even so: the controls take a line of their own, above the tabs.
+  const stacked = narrow || (!!open && width - drawerWidth < STACKED);
+  const [resizing, setResizing] = useState(false);
 
-  const main = (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={page}>
-      <View style={row}>
-        {(Object.keys(labels) as Tab[]).map((t) => (
-          <Button key={t} theme={theme} label={labels[t]} selected={tab === t} onPress={() => setTab(t)} />
-        ))}
-        <View style={{ flexGrow: 1 }} />
-        {projects.length ? <Button theme={theme} label="New task" onPress={() => setCreating("backlog")} /> : null}
-      </View>
-      {tab === "extra" ? (
-        props.extra.content
-      ) : (
-        <>
-          {projects.length > 1 ? (
-            <View style={row}>
-              <Button theme={theme} label="All projects" selected={scoped === projects} onPress={() => setFilterProject(null)} />
-              {projects.map((p) => (
-                <Button key={p.id} theme={theme} label={`${p.prefix} · ${p.name}`} selected={filterProject === p.id} onPress={() => setFilterProject(p.id)} />
-              ))}
-            </View>
-          ) : null}
-          {scoped.map((p) => (
-            <EnginePanel key={p.id} theme={theme} project={p} act={act} />
-          ))}
-          {creating ? (
-            <NewTask
+  const searchBox = searching ? (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexGrow: 1, maxWidth: narrow ? undefined : 260, paddingHorizontal: 8, borderRadius: 6, backgroundColor: theme.colors.surface1 }}>
+      <TextInput
+        accessibilityLabel="Search"
+        autoFocus
+        placeholder="Search"
+        placeholderTextColor={theme.colors.foregroundMuted}
+        defaultValue={filters.search}
+        onChangeText={search}
+        style={[text, { flex: 1, paddingVertical: 4 }]}
+      />
+      <IconButton
+        theme={theme}
+        icon="X"
+        label="Close search"
+        onPress={() => {
+          setSearching(false);
+          search("");
+        }}
+      />
+    </View>
+  ) : null;
+
+  const tabs = (
+    <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: tight ? 14 : 20 }}>
+      {TABS.map((t) => {
+        const selected = tab === t.id && !shownPage;
+        const color = selected ? theme.colors.foreground : theme.colors.foregroundMuted;
+        return (
+          <Pressable
+            key={t.id}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            onPress={() => {
+              setTab(t.id);
+              setPage(null);
+            }}
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 10, marginBottom: -1, borderBottomWidth: 2, borderColor: selected ? theme.colors.foreground : "transparent" }}
+          >
+            {tight && !narrow ? null : <Icon name={t.icon} size={14} color={color} />}
+            <Text style={[text, { color, fontWeight: selected ? "600" : "400" }]}>{t.label}</Text>
+            {t.id === "proposals" && proposals ? <Text style={muted}>{proposals}</Text> : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const projectChoice =
+    projects.length > 1 ? (
+      <Dropdown
+        theme={theme}
+        label="Project"
+        value={scoped === projects ? "all" : filterProject}
+        options={[
+          { value: "all", label: "All projects" },
+          ...projects.map((p) => ({ value: p.id, label: p.name })),
+        ]}
+        onChange={setFilterProject}
+      />
+    ) : null;
+
+  const actions = (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: tight ? 4 : 8, paddingVertical: 4 }}>
+      {projects.length ? <Automation theme={theme} projects={scoped} compact={tight} act={act} /> : null}
+      <FilterMenu theme={theme} tasks={tasks} filters={filters} compact={tight} onChange={setFilters} />
+      <Dropdown
+        theme={theme}
+        label="Sort"
+        textStyle={{ color: theme.colors.foregroundMuted }}
+        caption={tight ? "" : "Sort"}
+        value={filters.sort}
+        options={SORTS.map((o) => (tight ? { ...o, icon: o.value === filters.sort ? "ArrowUpDown" : undefined } : o))}
+        onChange={(sort) => setFilters({ ...filters, sort })}
+      />
+      <IconButton
+        theme={theme}
+        icon="Search"
+        label="Search"
+        active={searching}
+        onPress={() => {
+          if (searching) search("");
+          setSearching(!searching);
+        }}
+      />
+      <Popover theme={theme} label="More" triggerStyle={{ padding: 6 }} trigger={<Icon name="Ellipsis" size={16} color={theme.colors.foregroundMuted} />}>
+        {(close) => (
+          <>
+            {(
+              [
+                ["auto", "Automatic layout", "MonitorSmartphone"],
+                ["columns", "Columns", "SquareKanban"],
+                ["list", "List", "List"],
+              ] as const
+            ).map(([value, label, icon]) => (
+              <MenuItem
+                key={value}
+                theme={theme}
+                label={label}
+                icon={icon}
+                checked={view === value}
+                onPress={() => {
+                  chooseView(value);
+                  close();
+                }}
+              />
+            ))}
+            <MenuItem
               theme={theme}
-              act={act}
-              projects={scoped}
-              status={creating}
-              onDone={(id) => {
-                setCreating(null);
-                if (id) setOpen({ id, edit: true });
+              label="Show cancelled"
+              icon="CircleX"
+              checked={cancelled}
+              onPress={() => {
+                display.cancelled = !cancelled;
+                setCancelled(!cancelled);
+                close();
               }}
             />
-          ) : null}
-          <FilterBar theme={theme} tasks={tasks} filters={filters} onChange={setFilters} />
-          {failed ? <Text style={error}>{failed.message}</Text> : null}
-          {loading ? <Text style={muted}>Loading…</Text> : null}
-          {tab === "board" ? (
-            <>
-              <View style={row}>
-                <Button theme={theme} label="Columns" selected={!asList} onPress={() => setList(false)} />
-                <Button theme={theme} label="List" selected={asList} onPress={() => setList(true)} />
-              </View>
-              {asList ? (
-                <TaskList theme={theme} tasks={visible} filters={filters} compact={compact} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
-              ) : (
-                <Board theme={theme} tasks={visible} filters={filters} compact={compact} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
-              )}
-            </>
-          ) : tab === "backlog" ? (
-            <Backlog theme={theme} tasks={visible} filters={filters} act={act} onOpen={onOpen} />
-          ) : (
-            <Proposals theme={theme} tasks={visible} act={act} onOpen={onOpen} />
-          )}
+            <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 4 }} />
+            {props.pages.map((p) => (
+              <MenuItem
+                key={p.label}
+                theme={theme}
+                label={p.label}
+                icon={p.icon}
+                onPress={() => {
+                  setPage(p.label);
+                  close();
+                }}
+              />
+            ))}
+          </>
+        )}
+      </Popover>
+      {projects.length ? <Button theme={theme} selected label={tight ? "New" : "New task"} onPress={() => setCreating("backlog")} /> : null}
+    </View>
+  );
+
+  const bar = (
+    <View style={{ paddingHorizontal: tight ? 12 : margin, borderBottomWidth: 1, borderColor: theme.colors.border }}>
+      {stacked ? (
+        <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+            {projectChoice ?? <View />}
+            {actions}
+          </View>
+          {searchBox}
+          {tabs}
         </>
+      ) : (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: tight ? 10 : 20 }}>
+          {projectChoice}
+          {tabs}
+          <View style={{ flexGrow: 1 }} />
+          {searchBox}
+          {actions}
+        </View>
       )}
-    </ScrollView>
+    </View>
+  );
+
+  const main = (
+    <View style={{ flex: 1, minWidth: 0 }}>
+      {bar}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 12 }}>
+        {shownPage ? (
+          <>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <IconButton theme={theme} icon="ArrowLeft" label="Back to tasks" onPress={() => setPage(null)} />
+              <Text style={styles(theme).heading}>{shownPage.label}</Text>
+            </View>
+            {shownPage.content}
+          </>
+        ) : (
+          <>
+            {creating ? (
+              <NewTask
+                theme={theme}
+                act={act}
+                projects={scoped}
+                status={creating}
+                onDone={(id) => {
+                  setCreating(null);
+                  if (id) setOpen({ id, edit: true });
+                }}
+              />
+            ) : null}
+            <FilterChips theme={theme} filters={filters} onChange={setFilters} />
+            {failed ? <Text style={error}>{failed.message}</Text> : null}
+            {loading ? <Text style={muted}>Loading…</Text> : null}
+            {tab === "board" ? (
+              asList ? (
+                <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+              ) : (
+                <Board theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+              )
+            ) : tab === "backlog" ? (
+              <Backlog theme={theme} tasks={visible} filters={filters} act={act} onOpen={onOpen} />
+            ) : (
+              <Proposals theme={theme} tasks={visible} act={act} onOpen={onOpen} />
+            )}
+          </>
+        )}
+      </ScrollView>
+    </View>
   );
 
   const detail = open && (
-    <ScrollView
-      style={
-        compact
-          ? { flex: 1 }
-          : { flexGrow: 0, flexBasis: 420, borderLeftWidth: 1, borderColor: theme.colors.border }
-      }
-      contentContainerStyle={page}
-    >
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin }}>
       <Detail
         key={open.id}
         theme={theme}
@@ -137,9 +314,71 @@ export function Tracker(props: {
   );
 
   return (
-    <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
-      {compact && detail ? null : main}
-      {detail}
+    <View
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      // Dragging the drawer's edge must not select the text it passes over.
+      style={[{ flex: 1, flexDirection: "row", backgroundColor: theme.colors.surface0 }, resizing ? ({ userSelect: "none" } as object) : null]}
+    >
+      {narrow && detail ? null : main}
+      {!detail ? null : narrow ? (
+        detail
+      ) : (
+        <View style={{ width: drawerWidth, flexDirection: "row" }}>
+          <Resizer
+            theme={theme}
+            width={drawerWidth}
+            onDragging={setResizing}
+            onResize={(next) => {
+              display.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
+              setDrawer(display.drawer);
+            }}
+          />
+          {detail}
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** The drawer's left edge, which drags to change its width. */
+function Resizer(props: {
+  theme: PluginTheme;
+  width: number;
+  onDragging(dragging: boolean): void;
+  onResize(width: number): void;
+}) {
+  const latest = useRef(props);
+  latest.current = props;
+  const from = useRef(0);
+  const [active, setActive] = useState(false);
+  const responder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        from.current = latest.current.width;
+        setActive(true);
+        latest.current.onDragging(true);
+      },
+      onPanResponderMove: (_, g) => latest.current.onResize(from.current - g.dx),
+      onPanResponderRelease: () => {
+        setActive(false);
+        latest.current.onDragging(false);
+      },
+      onPanResponderTerminate: () => {
+        setActive(false);
+        latest.current.onDragging(false);
+      },
+      onPanResponderTerminationRequest: () => false,
+    }),
+  ).current;
+  return (
+    <View
+      {...responder.panHandlers}
+      accessibilityLabel="Drag to resize the task panel"
+      // `cursor` exists on web only; native ignores it.
+      style={[{ width: 8, alignItems: "center" }, { cursor: "col-resize" } as object]}
+    >
+      <View style={{ width: active ? 3 : 1, flex: 1, backgroundColor: active ? props.theme.colors.accent : props.theme.colors.border }} />
     </View>
   );
 }
@@ -165,28 +404,18 @@ function NewTask(props: {
   const ready = !!title.trim() && !!project;
 
   return (
-    <View style={{ gap: 8, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border }}>
+    <View style={{ gap: 8, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
       <Field theme={theme} label="What needs doing?" onChange={setTitle} onSubmit={() => ready && create(false)} />
-      {projects.length > 1 ? (
-        <View style={row}>
-          {projects.map((p) => (
-            <Button key={p.id} theme={theme} label={p.name} selected={project === p.id} onPress={() => setProject(p.id)} />
-          ))}
-        </View>
-      ) : null}
-      <View style={row}>
-        {PRIORITIES.map((p) => (
-          <Button key={p} theme={theme} label={p} selected={p === priority} onPress={() => setPriority(p)} />
-        ))}
-      </View>
-      <View style={row}>
-        <Button theme={theme} label="Backlog" selected={status === "backlog"} onPress={() => setStatus("backlog")} />
-        <Button theme={theme} label="To Do" selected={status === "todo"} onPress={() => setStatus("todo")} />
-      </View>
-      <View style={row}>
-        <Button theme={theme} selected label="Create" disabled={!ready} onPress={() => create(false)} />
-        <Button theme={theme} label="Create and edit" disabled={!ready} onPress={() => create(true)} />
+      <View style={[row, { gap: 16 }]}>
+        {projects.length > 1 ? (
+          <Dropdown theme={theme} label="Choose a project" value={project} options={projects.map((p) => ({ value: p.id, label: p.name }))} onChange={setProject} />
+        ) : null}
+        <Dropdown<Priority> theme={theme} label="Priority" value={priority} options={PRIORITIES.map((p) => ({ value: p, label: p, icon: "Signal", color: priorityColor(theme, p) }))} onChange={setPriority} />
+        <Dropdown<"backlog" | "todo"> theme={theme} label="Status" value={status} options={[{ value: "backlog", label: "Backlog" }, { value: "todo", label: "To Do" }]} onChange={setStatus} />
+        <View style={{ flexGrow: 1 }} />
         <Button theme={theme} label="Cancel" onPress={() => props.onDone(null)} />
+        <Button theme={theme} label="Create and edit" disabled={!ready} onPress={() => create(true)} />
+        <Button theme={theme} selected label="Create" disabled={!ready} onPress={() => create(false)} />
       </View>
     </View>
   );

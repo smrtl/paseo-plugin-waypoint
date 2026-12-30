@@ -20,8 +20,8 @@ export function Backlog(props: {
   const tasks = props.tasks.filter((t) => t.status === "backlog").sort(compare(filters.sort));
   const projects = [...new Map(tasks.map((t) => [t.project.id, t.project])).values()];
   const chosen = tasks.filter((t) => selected.includes(t.id));
-  // Dragging only means something while the list is in rank order.
-  const canDrag = filters.sort === "rank";
+  // Dragging sets the manual order, which priority order keeps within each priority.
+  const canDrag = filters.sort === "rank" || filters.sort === "priority";
 
   async function promote() {
     for (const task of chosen) await act("task.set_status", { key: task.id, status: "todo" });
@@ -30,10 +30,17 @@ export function Backlog(props: {
 
   /** Gives the task a rank between its new neighbours. */
   function reorder(list: Item[], from: number, to: number) {
+    if (filters.sort === "priority") {
+      // Stay among tasks of the same priority; priority itself is changed on the task.
+      const same = list.flatMap((t, i) => (t.priority === list[from].priority ? [i] : []));
+      to = Math.max(same[0], Math.min(to, same[same.length - 1]));
+    }
     if (from === to) return;
     const rest = list.filter((_, i) => i !== from);
-    const before = rest[to - 1]?.rank;
-    const after = rest[to]?.rank;
+    const near = (t: Item | undefined) =>
+      t && (filters.sort !== "priority" || t.priority === list[from].priority) ? t.rank : undefined;
+    const before = near(rest[to - 1]);
+    const after = near(rest[to]);
     const rank =
       before === undefined ? after! - 1 : after === undefined ? before + 1 : (before + after) / 2;
     void act("task.update", { key: list[from].id, rank });

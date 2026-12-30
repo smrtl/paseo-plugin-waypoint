@@ -4,7 +4,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, Pressable, Text, View } from "react-native";
 import type { Item } from "./data";
-import { priorityColor, STATUS, statusColor, styles, tint } from "./ui";
+import { priorityColor, shade, STATUS, statusColor, styles } from "./ui";
 
 function since(iso: string): string {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -62,7 +62,9 @@ export function Card(props: {
   // Until there are reviewer agents, a task in review waits for the person.
   const waitsForYou = task.status === "in_review" && task.phase?.name === "queued";
   const alert = approved ? theme.colors.statusSuccess : theme.colors.statusWarning;
-  const wash = tint(task.attention ? alert : statusColor(theme, task.status), task.attention ? "33" : "14");
+  const look = shade(theme, task.attention ? alert : statusColor(theme, task.status), task.attention ? "strong" : "card");
+  // Muted theme text is too faint on a tinted card.
+  const meta = [muted, { color: theme.colors.foreground, opacity: 0.78 }];
   return (
     <Pressable
       accessibilityRole="button"
@@ -74,11 +76,11 @@ export function Card(props: {
         borderRadius: 8,
         backgroundColor: theme.colors.surface1,
         borderWidth: 1,
-        borderColor: props.selected ? theme.colors.accent : theme.colors.surface1,
+        borderColor: props.selected ? theme.colors.foreground : look.borderColor,
       }}
     >
       <View
-        style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: 8, backgroundColor: wash }}
+        style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: 8, backgroundColor: look.backgroundColor }}
       />
       {task.attention ? <Glow color={alert} still={props.compact} /> : null}
       <View style={{ flexDirection: "row", gap: 6 }}>
@@ -94,26 +96,30 @@ export function Card(props: {
         </View>
       ) : null}
       <View style={row}>
-        <Text style={muted}>{task.key}</Text>
-        <Text style={[muted, { color: priorityColor(theme, task.priority) }]}>{task.priority}</Text>
+        <Text style={meta}>{task.key}</Text>
+        <Text
+          style={[meta, { opacity: 1, paddingHorizontal: 6, borderRadius: 4, ...shade(theme, priorityColor(theme, task.priority), "strong") }]}
+        >
+          {task.priority}
+        </Text>
         {task.next ? <Text style={[muted, { color: theme.colors.accent }]}>Next</Text> : null}
         {task.phase && !task.attention ? (
-          <Text style={muted}>
+          <Text style={meta}>
             {waitsForYou ? "waiting for your review" : task.phase.name.replace(/_/g, " ")}
             {waitsForYou ? "" : ` (${task.phase.round}/${task.phase.maxRounds})`}
           </Text>
         ) : null}
         {task.subtaskCount.total ? (
-          <Text style={muted}>
+          <Text style={meta}>
             ☑ {task.subtaskCount.done}/{task.subtaskCount.total}
           </Text>
         ) : null}
-        {task.parent ? <Text style={muted}>part of {task.parent}</Text> : null}
-        {task.waitingOn.length ? <Text style={muted}>waits on {task.waitingOn.join(", ")}</Text> : null}
-        {task.agent ? <Text style={muted}>◐ {task.agent}</Text> : null}
+        {task.parent ? <Text style={meta}>part of {task.parent}</Text> : null}
+        {task.waitingOn.length ? <Text style={meta}>waits on {task.waitingOn.join(", ")}</Text> : null}
+        {task.agent ? <Text style={meta}>◐ {task.agent}</Text> : null}
         {task.prUrl ? <Icon name="GitPullRequest" size={14} color={theme.colors.foregroundMuted} /> : null}
         {task.labels.map((label) => (
-          <Text key={label} style={[muted, { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 4, paddingHorizontal: 4 }]}>
+          <Text key={label} style={[meta, { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 4, paddingHorizontal: 4 }]}>
             {label}
           </Text>
         ))}

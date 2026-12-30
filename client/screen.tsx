@@ -50,7 +50,7 @@ export function WaypointScreen({ theme, layout, navigation }: PluginScreenProps)
       scope="all"
       navigation={navigation}
       projects={all}
-      extra={{ label: "Projects", content: manage }}
+      pages={[{ label: "Manage projects", icon: "Settings", content: manage }]}
     />
   );
 }

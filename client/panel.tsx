@@ -26,10 +26,13 @@ export function WaypointPanel({ theme, layout, workspaceId, navigation }: Plugin
         scope={project.id}
         navigation={navigation}
         projects={[project]}
-        extra={{
-          label: "Settings",
-          content: <ProjectSettings key={visit} theme={theme} project={project} onClose={() => setVisit((n) => n + 1)} />,
-        }}
+        pages={[
+          {
+            label: "Project settings",
+            icon: "Settings",
+            content: <ProjectSettings key={visit} theme={theme} project={project} onClose={() => setVisit((n) => n + 1)} />,
+          },
+        ]}
       />
     );
   }
