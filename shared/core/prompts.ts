@@ -75,21 +75,30 @@ ${PROTOCOL}${input.instructions ? `\n\n## Project instructions\n\n${input.instru
 
 const MAX_DIFF = 60_000;
 
+function diffBlock(diff: string | null, base: string): string {
+  const command = `\`git diff origin/${base}...HEAD\``;
+  if (diff === null) return `The diff is too large to include here. Read it with ${command}.`;
+  const cut = diff.length > MAX_DIFF;
+  const fence = "`".repeat(4);
+  return `${fence}diff
+${cut ? diff.slice(0, MAX_DIFF) : diff}
+${fence}${cut ? `\n\nThe diff is cut off here. See the rest with ${command}.` : ""}`;
+}
+
 export function reviewerPrompt(input: {
   task: Task;
   subtasks: Task[];
   comments: Comment[];
   base: string;
   branch: string;
-  diff: string;
+  /** Null when it is too large to get. */
+  diff: string | null;
   instructions: string;
 }): string {
   const { task, subtasks, base, branch, diff } = input;
   const steps = subtasks.length
     ? `\n\n## Steps (sub-tasks of this one pull request)\n\n${subtasks.map((s) => `- ${s.key} [${s.status}] ${s.title}`).join("\n")}`
     : "";
-  const cut = diff.length > MAX_DIFF;
-  const fence = "`".repeat(4);
   return `You are the reviewer for task ${task.key}: ${task.title}
 
 ## Description
@@ -104,9 +113,7 @@ ${task.acceptance || "(none given; go by the description)"}${steps}${history(inp
 
 ${task.execution?.prUrl ?? "(none)"}, from branch \`${branch}\` into \`${base}\`. This is review ${(task.execution?.reviewRounds ?? 0) + 1}.
 
-${fence}diff
-${cut ? diff.slice(0, MAX_DIFF) : diff}
-${fence}${cut ? `\n\nThe diff is cut off here. See the rest with \`git diff origin/${base}...HEAD\`.` : ""}
+${diffBlock(diff, base)}
 
 ## How to review
 

@@ -64,6 +64,7 @@ export interface Forge {
   /** Deletes the branch here and on the remote, unless it has moved past that commit. */
   deleteBranch(repo: string, branch: string, sha: string): Promise<void>;
   pullRequest(repo: string, url: string): Promise<PullRequest>;
-  diff(repo: string, url: string): Promise<string>;
+  /** Null when it is too large to get. */
+  diff(repo: string, url: string): Promise<string | null>;
   close(repo: string, url: string): Promise<void>;
 }

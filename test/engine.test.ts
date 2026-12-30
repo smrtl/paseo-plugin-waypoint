@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readiness } from "../server/adapters/github";
+import { diffTooLarge, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { answer, detach, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
@@ -773,6 +773,53 @@ describe("merging", () => {
     await tick();
     expect(task(id).execution).toMatchObject({ prUrl: null, reviewRounds: 0 });
     expect(world.spaces.get(attached(id).workspace)).toMatchObject({ existing: false });
+  });
+});
+
+describe("a pull request too large for a diff", () => {
+  const toReviewer = async () => {
+    const id = add("a");
+    await tick();
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    return id;
+  };
+
+  it("tells a size refusal from other failures", () => {
+    const refusals = [
+      "could not find pull request diff: HTTP 406: Not Acceptable (https://api.github.com/repos/o/r/pulls/1)",
+      "PullRequest.diff too_large",
+      "Sorry, the diff exceeded the maximum number of files (300).",
+      "stdout maxBuffer length exceeded",
+    ];
+    for (const text of refusals) expect(diffTooLarge(text), text).toBe(true);
+    for (const text of ["error connecting to api.github.com", "HTTP 401: Bad credentials", "HTTP 502: Bad Gateway"]) {
+      expect(diffTooLarge(text), text).toBe(false);
+    }
+  });
+
+  it("still starts the reviewer, telling it how to read the diff", async () => {
+    world.ports.forge.diff = async () => null;
+    const id = await toReviewer();
+    expect(attached(id)).toMatchObject({ role: "reviewer", provisioned: true });
+    const prompt = agentOf(id).inbox[0];
+    expect(prompt).toContain("too large to include");
+    expect(prompt).toContain("git diff origin/main...HEAD");
+    expect(prompt).not.toContain("````diff");
+  });
+
+  it("retries a diff that fails for another reason", async () => {
+    world.ports.forge.diff = async () => {
+      throw new Error("error connecting to api.github.com");
+    };
+    const id = await toReviewer();
+    expect(task(id).execution!.engine.retries.agent).toBe(1);
+    expect(task(id).attention).toBeNull();
+    world.ports.forge.diff = async () => "the diff";
+    await tick(MINUTE);
+    await tick();
+    expect(agentOf(id).inbox[0]).toContain("the diff");
   });
 });
 
