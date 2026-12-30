@@ -2,7 +2,24 @@
 
 A [Paseo](https://paseo.sh) plugin for task management and automated execution: a small Linear-like tracker that humans and agents share, plus an engine that runs developer and reviewer agents and takes each task to a merged pull request.
 
-**Status:** early. Waypoint works as a task manager: a board, backlog, proposals and task detail in the app, and the same tasks through the CLI, MCP and agent tools. The engine runs a developer agent up to a pull request, then a reviewer agent that sends it back or approves it; you merge it (on GitHub or with **Merge now**), or Waypoint does in `auto` mode once checks pass. Choose a model for both the developer and the reviewer preset before starting.
+**Status:** 0.1, used so far by its author. See [what it does and what it needs](OVERVIEW.md).
+
+## Install
+
+Needs Paseo 0.23.0 or later (checked on 0.23.0 and 0.23.1) with plugins enabled, and `git` and a signed in `gh` on the daemon machine.
+
+```bash
+paseo plugin install github:<owner>/paseo-plugin-waypoint
+```
+
+Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Agent presets**, choose a model for both the **Developer** and the **Reviewer** preset. Put a small task in **To Do**, open **Paused** in the top bar and press **Start**.
+
+## Using it
+
+- **Board, Backlog and Inbox** show the tasks of all projects; a **Waypoint** tab in a workspace (from the tab bar's **+**) shows that project only. Ask an agent in the project to plan work in Waypoint; the first time, its provider may ask you to allow the tool.
+- **Running agents.** Each task gets its own worktree and branch. A developer agent opens a pull request, then a reviewer approves it or sends it back. **Pause** stops new work, **Stop now** also cancels running turns.
+- **Merging.** By default you merge, on GitHub or with **Merge now**. In the project settings, `auto` mode merges once the review is approved and checks pass.
+- **Inbox.** Questions, permission requests, approvals and failures that need you.
 
 ## Documentation
 
@@ -11,7 +28,7 @@ A [Paseo](https://paseo.sh) plugin for task management and automated execution: 
 
 ## Development
 
-Requires Node 22.16 or later (24 recommended) and, for the engine, the `gh` CLI signed in to GitHub. Waypoint supports Paseo 0.23.0 and later; the repository pins 0.23.0 as a development dependency, so no global install is needed. The setup script needs a POSIX shell (macOS or Linux).
+Requires Node 22.16 or later (24 recommended). The repository pins Paseo 0.23.0, the oldest version supported, as a development dependency, so no global install is needed. The setup script needs a POSIX shell (macOS or Linux).
 
 ```bash
 npm install
@@ -19,7 +36,7 @@ npm run typecheck
 npm test
 ```
 
-The domain rules in `shared/core/` do not import Paseo, so they are tested without it. The engine is tested the same way, with fake ports.
+The domain rules in `shared/core/` do not import Paseo, so they are tested without it. The engine is tested the same way, with fake ports, and against random events, restarts and failures (`test/random.test.ts`; set `WAYPOINT_SEEDS` to run more than the default 60).
 
 ### Trying the plugin in Paseo
 
@@ -39,15 +56,9 @@ This creates a separate Paseo instance in `.paseo-dev/` (gitignored), starts it 
 
 Client-side errors appear in the app (browser developer tools for the web app), not in the plugin logs. To start over, run `npm run dev:stop` and delete `.paseo-dev/`.
 
-Once it runs, open **Waypoint** in the sidebar and add projects (under ⋯ > **Manage projects** once there is one). The board shows the tasks of all of them; a **Waypoint** tab in a workspace (from the tab bar's **+**) shows that project only. Then ask an agent in that project to plan work in Waypoint; the first time, its provider may ask you to allow the tool.
-
-### Running agents
-
-Under ⋯ > **Agent presets**, choose a model for the **Developer** preset and save. Put a small task in **To Do**, then open **Paused** in the top bar and press **Start**. Each task gets its own worktree, branch and agent; the agent opens a pull request and reports, and merging it on GitHub marks the task done. **Pause** stops new work, **Stop now** also cancels running turns. In the provider's default mode an agent asks before editing files or running commands, and the task shows **needs input** until you answer in its conversation.
-
 ### CLI and MCP
 
-The plugin writes a `waypoint` command into its data directory, and puts it on the `PATH` of Paseo agents. In the development instance:
+The plugin writes a `waypoint` command into its data directory, and puts it on the `PATH` of Paseo agents. For example, in the development instance:
 
 ```bash
 .paseo-dev/plugin-data/waypoint/bin/waypoint help

@@ -1,6 +1,7 @@
 {
   "name": "paseo-plugin-waypoint",
-  "version": "0.0.0",
+  "version": "0.1.0",
+  "description": "A task board for Paseo that agents and people share, with an engine that takes each task to a merged pull request.",
   "private": true,
   "type": "module",
   "engines": {
@@ -29,5 +30,15 @@
     "dev:status": "paseo daemon status --home \"$PWD/.paseo-dev\" && paseo plugin ls --home \"$PWD/.paseo-dev\"",
     "dev:reload": "npm run typecheck && paseo plugin reload waypoint --home \"$PWD/.paseo-dev\"",
     "dev:logs": "paseo plugin logs waypoint --home \"$PWD/.paseo-dev\""
-  }
+  },
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.client.tsx",
+    "index.server.ts",
+    "client",
+    "server",
+    "shared",
+    "tsconfig.json"
+  ]
 }
