@@ -1162,3 +1162,20 @@ describe("a task no agent can be hired for", () => {
     expect([bad, later].map((id) => task(id).status)).toEqual(["in_progress", "todo"]);
   });
 });
+
+describe("the agent limit", () => {
+  it("counts a replacement for a lost agent in the same pass", async () => {
+    settings({ maxAgents: 2 });
+    const a = add("A");
+    await tick();
+    const b = add("B");
+    service.createPreset(person, { name: "none", provider: "" });
+    run((s, c) => updateTask(s, c, b, { developerPreset: "none" }));
+    add("C");
+    add("D");
+    world.agents.delete(attached(a).session);
+    await tick();
+    await tick();
+    expect([...world.agents.values()].filter((agent) => agent.state === "working")).toHaveLength(2);
+  });
+});

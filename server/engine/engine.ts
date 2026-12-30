@@ -337,6 +337,8 @@ export class Engine {
     if (old && (await this.deps.workspaces.get(old.workspace))) assignment.workspace = old.workspace;
     if (!this.stillWants(project.id, task, role)) return;
     this.run(project.id, (s, c) => assignAgent(s, c, task.id, assignment));
+    // What was seen was the agent before this one; a lost one must not leave this one uncounted.
+    this.observed.delete(task.id);
     return this.provision(project, task.id);
   }
 
@@ -353,6 +355,7 @@ export class Engine {
     await this.requireForge(project);
     if (!this.stillWants(project.id, task, "developer")) return;
     this.run(project.id, (s, c) => reattachDeveloper(s, c, task.id, workspace));
+    this.observed.delete(task.id);
     const now = service.getTask(task.id);
     return this.prompt(project, task.id, "resume", resumePrompt(now, service.comments(task.id)));
   }
