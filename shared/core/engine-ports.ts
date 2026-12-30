@@ -46,6 +46,8 @@ export interface PullRequest {
   failing: string[];
   /** The forge does not allow the merge yet, for instance because of branch protection. */
   blocked: boolean;
+  /** The base branch has moved on, and the repository requires the branch to be up to date. */
+  behind: boolean;
 }
 
 export interface Forge {

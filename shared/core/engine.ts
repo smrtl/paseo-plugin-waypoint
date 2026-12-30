@@ -388,7 +388,7 @@ export function escalate(
   state: State,
   ctx: Context,
   id: string,
-  reason: "stalled" | "no_report" | "permission" | "awaiting_merge" | "other",
+  reason: "stalled" | "no_report" | "permission" | "awaiting_merge" | "merge_failed" | "other",
   message: string,
 ): Result {
   return apply(state, ctx, (draft) => {

@@ -267,13 +267,14 @@ async function simulate(seed: number) {
         const open = [...world.prs.values()].filter((pr) => pr.state === "open");
         if (!open.length) return;
         const pr = rng.pick(open);
-        const what = rng.pick(["conflict", "failed", "pending", "blocked", "ready", "pushed", "merged", "closed"]);
+        const what = rng.pick(["conflict", "failed", "pending", "blocked", "behind", "ready", "pushed", "merged", "closed"]);
         note(`${pr.url} ${what}`);
         if (what === "conflict") pr.conflict = true;
         if (what === "failed") pr.checks = "failed";
         if (what === "pending") pr.checks = "pending";
         if (what === "blocked") pr.blocked = true;
-        if (what === "ready") Object.assign(pr, { conflict: false, checks: "passed", blocked: false });
+        if (what === "behind") Object.assign(pr, { behind: true, blocked: true });
+        if (what === "ready") Object.assign(pr, { conflict: false, checks: "passed", blocked: false, behind: false });
         if (what === "pushed") pr.sha = `c${++commits}`;
         if (what === "merged" && rng.chance(0.5)) pr.state = "merged";
         if (what === "closed" && rng.chance(0.3)) pr.state = "closed";
@@ -350,7 +351,7 @@ async function simulate(seed: number) {
   engine!.start(projectId);
   const open = () => tasks().filter((t) => t.status !== "done" && t.status !== "cancelled");
   for (let round = 0; round < 150 && open().length && !violations.length; round++) {
-    for (const pr of world.prs.values()) Object.assign(pr, { conflict: false, checks: "passed", blocked: false });
+    for (const pr of world.prs.values()) Object.assign(pr, { conflict: false, checks: "passed", blocked: false, behind: false });
     for (const task of open()) {
       const id = task.id;
       if (task.status === "backlog") run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));

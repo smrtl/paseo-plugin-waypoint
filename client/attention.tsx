@@ -127,7 +127,11 @@ export function AttentionBox(props: {
       {merging && merge ? (
         <Text style={muted}>
           {merge.conflict ? "Merge conflict" : `Checks ${merge.checks}`}
-          {merge.blocked ? ". The forge does not allow the merge yet." : ""}
+          {merge.behind
+            ? ". The branch is behind the base branch."
+            : merge.blocked
+              ? ". The forge does not allow the merge yet."
+              : ""}
         </Text>
       ) : null}
       {merging && merge?.newCommits ? (

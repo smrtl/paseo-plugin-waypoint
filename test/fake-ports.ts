@@ -127,4 +127,5 @@ export const openPullRequest = (url: string, head: string): PullRequest => ({
   checks: "passed",
   failing: [],
   blocked: false,
+  behind: false,
 });

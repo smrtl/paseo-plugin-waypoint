@@ -693,6 +693,70 @@ describe("merging", () => {
     await expect(engine.mergeNow(id)).rejects.toThrow(/not an approved review/);
   });
 
+  describe("a branch that is behind, where the repository requires it up to date", () => {
+    const behind = async (mergeMode: "auto" | "manual" = "auto") => {
+      const approved = await approve(mergeMode);
+      Object.assign(approved.pr, { behind: true, blocked: true });
+      await finishTurn(approved.id);
+      return approved;
+    };
+    const raised = (id: string) =>
+      service
+        .activity(projectId, id)
+        .filter((e) => e.kind === "attention_raised" && e.detail.startsWith("merge_failed")).length;
+
+    it("asks a person once, and merges nothing", async () => {
+      const { id } = await behind();
+      for (let i = 0; i < 3; i++) await tick(MINUTE);
+      expect(task(id)).toMatchObject({ status: "in_review", attention: { reason: "merge_failed" } });
+      expect(task(id).attention!.message).toContain("behind the base branch");
+      expect(raised(id)).toBe(1);
+      expect(world.merged).toEqual([]);
+    });
+
+    it("asks again after Retry while it is still behind", async () => {
+      const { id } = await behind();
+      run((s, c) => retryAttention(s, c, id));
+      await tick(1000);
+      expect(task(id).attention).toMatchObject({ reason: "merge_failed" });
+      expect(raised(id)).toBe(2);
+    });
+
+    it("asks for a review of an update made just before Retry", async () => {
+      const { id, url, pr } = await behind();
+      // Not seen by the watcher yet.
+      world.prs.set(url, { ...pr, sha: "c2", behind: false, blocked: false });
+      run((s, c) => retryAttention(s, c, id));
+      await tick(1000);
+      await tick(1000);
+      expect(raised(id)).toBe(1);
+      expect(task(id)).toMatchObject({ status: "in_review", attention: null, execution: { currentReview: { verdict: null } } });
+      expect(world.merged).toEqual([]);
+    });
+
+    it("finishes the task if a person merges it on GitHub", async () => {
+      const { id, pr } = await behind();
+      pr.state = "merged";
+      await tick(MINUTE);
+      expect(task(id)).toMatchObject({ status: "done", attention: null });
+    });
+
+    it("waits for the person to merge in manual mode, saying it is behind", async () => {
+      const { id } = await behind("manual");
+      await tick(MINUTE);
+      expect(task(id).attention).toMatchObject({ reason: "awaiting_merge" });
+      expect(engine.live(task(id)).merge).toMatchObject({ behind: true });
+    });
+
+    it("only waits for a merge that is blocked for another reason", async () => {
+      const { id, pr } = await approve();
+      pr.blocked = true;
+      await finishTurn(id);
+      await tick(MINUTE);
+      expect(task(id).attention).toBeNull();
+    });
+  });
+
   it("retries a refused merge, then asks a person, and tries again after Retry", async () => {
     const { id } = await approve();
     world.failures.set("merge", "before");
@@ -829,6 +893,8 @@ describe("what GitHub says about a pull request", () => {
   it.each([
     ["clean", ready, [], { conflict: false, checks: "passed", blocked: false }],
     ["conflicting", { mergeable: "CONFLICTING" as const, mergeStateStatus: "DIRTY" }, [], { conflict: true, blocked: false }],
+    ["behind", { ...ready, mergeStateStatus: "BEHIND" }, [], { behind: true, blocked: true }],
+    ["behind and conflicting", { mergeable: "CONFLICTING" as const, mergeStateStatus: "BEHIND" }, [], { behind: false, conflict: true }],
     ["not worked out yet", { mergeable: "UNKNOWN" as const, mergeStateStatus: "UNKNOWN" }, [], { blocked: true }],
     ["protected", { ...ready, mergeStateStatus: "BLOCKED" }, [], { blocked: true, checks: "passed" }],
     ["running", ready, [{ name: "t", status: "IN_PROGRESS" }], { checks: "pending" }],

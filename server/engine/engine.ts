@@ -598,7 +598,13 @@ export class Engine {
           this.run(project.id, (s, c) => reviewAgain(s, c, task.id));
           continue;
         }
-        if (pr.conflict || pr.checks !== "passed" || pr.blocked) continue;
+        if (pr.conflict || pr.checks !== "passed") continue;
+        // Only a person can bring the branch up to date, so waiting would be for ever.
+        if (pr.behind) {
+          if (!task.attention) await this.askToUpdate(project, task);
+          continue;
+        }
+        if (pr.blocked) continue;
         try {
           await this.merge(project, task, false);
         } catch (error) {
@@ -606,6 +612,32 @@ export class Engine {
         }
       }
     }
+  }
+
+  private async askToUpdate(project: ProjectRecord, task: Task): Promise<void> {
+    const { service, forge } = this.deps;
+    const url = task.execution!.prUrl!;
+    try {
+      // Looked at afresh: the branch may have been updated just before Retry was pressed.
+      const pr = await forge.pullRequest(await this.repositoryOf(project), url);
+      this.see(project.id, task.id, pr, url, "approved");
+      const head = task.execution!.currentReview!.head;
+      if (pr.state !== "open" || !pr.behind || (head && pr.sha !== head)) return;
+    } catch (error) {
+      return this.setError(project.id, "pr", task.id, message(error));
+    }
+    const now = service.getTask(task.id);
+    const current = this.projectNow(project.id);
+    if (!this.approved(now) || now.attention || !current || !this.merges(current)) return;
+    this.run(project.id, (s, c) =>
+      escalate(
+        s,
+        c,
+        task.id,
+        "merge_failed",
+        "The branch is behind the base branch, and the repository requires it to be up to date. Update the branch on GitHub, then press Retry. Waypoint reviews the new commits before it merges.",
+      ),
+    );
   }
 
   /** Whether the engine merges by itself, or an approval waits for a person. */
@@ -767,6 +799,7 @@ export class Engine {
             checks: pr.checks,
             conflict: pr.conflict,
             blocked: pr.blocked,
+            behind: pr.behind,
             newCommits: !!head && pr.sha !== head,
             sent: this.sent.has(task.execution!.prUrl!),
           }

@@ -52,7 +52,7 @@ const FAILED = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED",
 export function readiness(
   pr: Pick<PrView, "mergeable" | "mergeStateStatus">,
   checks: Check[] | null,
-): Pick<PullRequest, "conflict" | "checks" | "failing" | "blocked"> {
+): Pick<PullRequest, "conflict" | "checks" | "failing" | "blocked" | "behind"> {
   const conflict = pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY";
   const failing = (checks ?? [])
     .filter((c) => FAILED.includes(c.conclusion || c.state || ""))
@@ -64,6 +64,7 @@ export function readiness(
     conflict,
     failing,
     checks: failing.length ? "failed" : running ? "pending" : "passed",
+    behind: !conflict && pr.mergeStateStatus === "BEHIND",
     // UNKNOWN is GitHub still working it out.
     blocked: !conflict && (pr.mergeable === "UNKNOWN" || ["BLOCKED", "BEHIND", "DRAFT", "UNKNOWN"].includes(pr.mergeStateStatus)),
   };

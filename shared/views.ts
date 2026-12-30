@@ -8,6 +8,7 @@ export interface MergeState {
   checks: "passed" | "pending" | "failed";
   conflict: boolean;
   blocked: boolean;
+  behind: boolean;
   /** Pushed after the approval. */
   newCommits: boolean;
   /** The merge was sent and the forge does not show it yet. */
