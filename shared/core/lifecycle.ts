@@ -61,7 +61,9 @@ export function cancelRun(draft: Draft, task: Task): void {
   const attachment = task.execution?.attachment;
   if (!attachment) return;
   draft.effect({ type: "cancel_run", taskId: task.id, session: attachment.session });
-  stopAwaiting(draft.edit(task.id));
+  const edited = draft.edit(task.id);
+  stopAwaiting(edited);
+  delete edited.execution!.attachment!.byHand;
 }
 
 function stopAwaiting(task: Task): void {

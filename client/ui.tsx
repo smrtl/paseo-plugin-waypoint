@@ -376,6 +376,7 @@ export function TextButton(props: {
   muted?: boolean;
   /** Leaves the label to screen readers, where room is short. */
   iconOnly?: boolean;
+  disabled?: boolean;
 }) {
   const { theme } = props;
   const { text, muted } = styles(theme);
@@ -383,9 +384,11 @@ export function TextButton(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
+      accessibilityState={{ disabled: !!props.disabled }}
+      disabled={props.disabled}
       onPress={props.onPress}
       hitSlop={6}
-      style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, opacity: props.disabled ? 0.5 : 1 }}
     >
       <Icon name={props.icon} size={14} color={theme.colors.foregroundMuted} />
       {props.iconOnly ? null : <Text style={props.muted ? muted : text}>{props.label}</Text>}

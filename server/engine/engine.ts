@@ -3,7 +3,9 @@ import {
   assignAgent,
   decide,
   escalate,
+  handRun,
   isActive,
+  markByHand,
   markPrompted,
   markProvisioned,
   permissionAnswered,
@@ -11,6 +13,7 @@ import {
   reconcileReview,
   recordCutOff,
   recordFailure,
+  resumeMerge,
   setPullRequest,
   startTask,
   stopRun,
@@ -22,7 +25,9 @@ import {
 import type { AgentRuntime, Forge, PullRequest, Workspaces } from "../../shared/core/engine-ports";
 import { requestInput, requestReview, submitReview } from "../../shared/core/agents";
 import { holdsTask, wantedRole } from "../../shared/core/lifecycle";
+import { setStatus } from "../../shared/core/manual";
 import type { Actor, Attachment, Finding, FindingResponse, Role, Task, Verdict } from "../../shared/core/model";
+import { waitingOn } from "../../shared/core/dependencies";
 import { compareReady, readyTasks } from "../../shared/core/ordering";
 import type { PendingEffect, ProjectRecord } from "../../shared/core/ports";
 import { developerPrompt, nudgePrompt, resumePrompt, reviewerPrompt } from "../../shared/core/prompts";
@@ -67,6 +72,8 @@ export class Engine {
   /** So that a failure repeated every pass is logged once. */
   private readonly logged = new Map<string, string>();
   private readonly forgeChecked = new Map<string, { at: number; problem: string | null }>();
+  /** Tasks being started by hand right now. */
+  private readonly starting = new Set<string>();
   private lastTick: number | null = null;
   private current: Promise<void> | null = null;
   private again = false;
@@ -232,6 +239,8 @@ export class Engine {
         );
       case "permission_cleared":
         return this.run(project.id, (s, c) => permissionAnswered(s, c, id));
+      case "resume_merge":
+        return this.run(project.id, (s, c) => resumeMerge(s, c, id));
     }
   }
 
@@ -257,8 +266,9 @@ export class Engine {
     const kept = await this.deps.workspaces.get(old.workspace);
     this.fail(project.id, task.id, "lost", kept ? "The agent session is gone" : "The workspace is gone");
     const now = this.deps.service.getTask(task.id);
-    if (now.attention || project.automation !== "running") return;
-    return this.hire(project, now, old.role);
+    if (now.attention || (project.automation !== "running" && !old.byHand)) return;
+    await this.hire(project, now, old.role);
+    if (old.byHand) this.run(project.id, (s, c) => markByHand(s, c, task.id, true));
   }
 
   /** A new agent for a role, in the task's workspace if it still has one. */
@@ -501,11 +511,11 @@ export class Engine {
     return task.status === "in_review" && task.execution?.currentReview?.verdict === "approved";
   }
 
-  /** Merges what was approved, in auto mode. It involves no agent, so pausing does not stop it. */
+  /** Merges what was approved, in auto mode. Merging is automation, so pausing stops it. */
   private async mergeApproved(): Promise<void> {
     const { service, now } = this.deps;
     for (const project of service.listProjects()) {
-      if (project.settings.mergeMode !== "auto") continue;
+      if (!this.merges(project)) continue;
       for (const task of service.listTasks(project.id)) {
         const execution = task.execution;
         if (!this.approved(task) || this.reviewing(task)) continue;
@@ -529,6 +539,11 @@ export class Engine {
     }
   }
 
+  /** Whether the engine merges by itself, or an approval waits for a person. */
+  private merges(project: ProjectRecord): boolean {
+    return project.settings.mergeMode === "auto" && project.automation === "running";
+  }
+
   /** Checks the pull request afresh, then merges exactly the commit that was checked. */
   private async merge(project: ProjectRecord, task: Task): Promise<void> {
     const { service, forge } = this.deps;
@@ -542,7 +557,7 @@ export class Engine {
     if (pr.conflict) throw new Error("The pull request has a merge conflict");
     if (pr.checks !== "passed") throw new Error(`The checks are ${pr.checks}`);
     const head = fresh.execution!.currentReview!.head;
-    if (project.settings.mergeMode === "auto" && head && pr.sha !== head) return;
+    if (this.merges(project) && head && pr.sha !== head) return;
     this.run(project.id, (s, c) => startMerge(s, c, task.id, pr.sha));
     await forge.merge(repo, url, project.settings.mergeMethod, pr.sha);
     this.sent.set(url, this.deps.now());
@@ -681,7 +696,64 @@ export class Engine {
     };
   }
 
+  /** Starts the agent one task is waiting for, while automation is paused. No limit applies. */
+  async runNow(ref: string): Promise<void> {
+    const { projectId, id } = this.deps.service.resolve(ref);
+    if (this.starting.has(id)) return;
+    this.starting.add(id);
+    try {
+      // So that what is known about its agent is current.
+      await this.tick();
+      await this.startByHand(projectId, id);
+    } finally {
+      this.starting.delete(id);
+    }
+    await this.tick();
+  }
+
+  private async startByHand(projectId: string, id: string): Promise<void> {
+    const { service } = this.deps;
+    const project = service.getProject(projectId);
+    let task = service.getTask(id);
+    const tasks = new Map(service.listTasks(projectId).map((t) => [t.id, t]));
+    const unmet = waitingOn(task, (other) => tasks.get(other)).map((t) => t.key);
+    const working = this.observed.get(id)?.state === "working";
+    const run = handRun({ project, task, waitingOn: unmet, working });
+    if (!run) throw new Error(`There is nothing to start on ${task.key}`);
+    if (run.blocked) throw new Error(run.blocked);
+    if (task.status === "todo") {
+      // Fails before the task is moved if no agent could work on it.
+      await this.assignment(project, task);
+      this.deps.service.execute(projectId, { kind: "person", name: "you" }, (s, c) =>
+        setStatus(s, c, { id, to: "in_progress", surface: "ui" }),
+      );
+    }
+    if (service.getTask(id).status === "in_review") this.run(projectId, (s, c) => reconcileReview(s, c, id));
+    task = service.getTask(id);
+    // Ask the rules what a running engine would do for this task alone. An agent that stopped
+    // without reporting is resumed at once rather than reminded later.
+    const attachment = task.execution?.attachment;
+    const asked =
+      attachment?.awaiting && attachment.provisioned !== false
+        ? { ...task, execution: { ...task.execution!, attachment: { ...attachment, awaiting: false } } }
+        : task;
+    const [action] = decide({
+      project: { ...project, automation: "running" },
+      tasks: new Map([[id, asked]]),
+      observed: this.observed,
+      now: this.deps.now(),
+      free: 1,
+    }).filter((a) => ["resume", "review", "rework", "provision", "lost"].includes(a.type));
+    if (!action) throw new Error(`The agent of ${task.key} cannot be started yet. Try again in a moment`);
+    await this.perform(project, action);
+    this.run(projectId, (s, c) => markByHand(s, c, id, true));
+  }
+
   start(projectId: string): void {
+    // From here on every run is the engine's.
+    for (const task of this.deps.service.listTasks(projectId)) {
+      if (task.execution?.attachment?.byHand) this.run(projectId, (s, c) => markByHand(s, c, task.id, false));
+    }
     this.deps.service.setAutomation({ kind: "person", name: "you" }, projectId, "running");
   }
 

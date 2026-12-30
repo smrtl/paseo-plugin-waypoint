@@ -594,10 +594,23 @@ describe("merging", () => {
     expect(world.deleted).toEqual(["prj-1-a"]);
   });
 
-  it("merges while paused, since no agent is involved", async () => {
+  it("merges nothing while paused, and merges what waited once resumed", async () => {
     const { id } = await approve();
     engine.pause(projectId);
     await finishTurn(id);
+    expect(world.merged).toEqual([]);
+    expect(task(id)).toMatchObject({ status: "in_review", attention: { reason: "awaiting_merge" } });
+    engine.start(projectId);
+    await tick();
+    expect(world.merged).toHaveLength(1);
+    expect(task(id).attention).toBeNull();
+  });
+
+  it("merges when a person asks while paused", async () => {
+    const { id } = await approve();
+    engine.pause(projectId);
+    await finishTurn(id);
+    await engine.mergeNow(id);
     expect(world.merged).toHaveLength(1);
   });
 
@@ -777,5 +790,90 @@ describe("what GitHub says about a pull request", () => {
     ["unreadable and unstable", { ...ready, mergeStateStatus: "UNSTABLE" }, null, { checks: "pending" }],
   ])("reads a %s one", (_, pr, checks, expected) => {
     expect(readiness(pr, checks)).toMatchObject(expected);
+  });
+});
+
+describe("running a task by hand", () => {
+  beforeEach(() => engine.pause(projectId));
+
+  it("takes a todo task to review and stops there, then reviews it and stops again", async () => {
+    settings({ mergeMode: "auto" });
+    const id = add("A");
+    await engine.runNow(id);
+    expect(task(id)).toMatchObject({ status: "in_progress" });
+    expect(attached(id)).toMatchObject({ role: "developer", provisioned: true, byHand: true });
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done.");
+    await finishTurn(id);
+    await tick(MINUTE);
+    expect(attached(id).role).toBe("developer");
+    expect(world.agents.size).toBe(1);
+
+    await engine.runNow(id);
+    expect(attached(id)).toMatchObject({ role: "reviewer", byHand: true });
+    await engine.submitReview(attached(id).session, "approved", []);
+    await finishTurn(id);
+    await tick(MINUTE);
+    expect(world.merged).toEqual([]);
+    expect(task(id).attention?.reason).toBe("awaiting_merge");
+  });
+
+  it("goes back to the same developer for rework", async () => {
+    const id = add("A");
+    await engine.runNow(id);
+    const developer = attached(id).session;
+    await openPr(id);
+    await engine.requestReview(developer, "Done.");
+    await finishTurn(id);
+    await engine.runNow(id);
+    const reviewer = attached(id).session;
+    await engine.submitReview(reviewer, "changes_requested", [{ id: "F1", severity: "blocking", location: "a.ts:1", text: "Fix" }]);
+    await finishTurn(id);
+    await tick(MINUTE);
+    expect(attached(id).session).toBe(reviewer);
+    await engine.runNow(id);
+    expect(attached(id).session).toBe(developer);
+  });
+
+  it("reminds an agent it started, unlike one that was only left running", async () => {
+    const id = add("A");
+    await engine.runNow(id);
+    await finishTurn(id);
+    await tick(10 * MINUTE);
+    expect(agentOf(id).inbox).toHaveLength(2);
+  });
+
+  it("keeps trying to create the agent", async () => {
+    const id = add("A");
+    world.failures.set("start", "before");
+    await engine.runNow(id);
+    world.failures.clear();
+    await tick(MINUTE);
+    await tick();
+    expect(attached(id)).toMatchObject({ provisioned: true });
+  });
+
+  it("leaves a stopped run stopped", async () => {
+    const id = add("A");
+    await engine.runNow(id);
+    await tick();
+    engine.stop(projectId);
+    await finishTurn(id);
+    await tick(10 * MINUTE);
+    expect(agentOf(id).inbox).toHaveLength(1);
+    await engine.runNow(id);
+    expect(agentOf(id).inbox).toHaveLength(2);
+  });
+
+  it("is refused while running, on a working agent, and leaves a task no agent can take", async () => {
+    const id = add("A");
+    service.updatePreset(person, "Developer", { provider: "" });
+    await expect(engine.runNow(id)).rejects.toThrow(/model/);
+    expect(task(id).status).toBe("todo");
+    service.updatePreset(person, "Developer", { provider: "claude/m" });
+    await engine.runNow(id);
+    await expect(engine.runNow(id)).rejects.toThrow(/nothing to start/);
+    engine.start(projectId);
+    await expect(engine.runNow(add("B"))).rejects.toThrow(/nothing to start/);
   });
 });

@@ -41,6 +41,7 @@ export type Action = {
     | "cut_off"
     | "reconcile"
     | "await_merge"
+    | "resume_merge"
     | "start";
   taskId: string;
 };
@@ -83,8 +84,9 @@ export function decide(input: {
   // Reviews come before rework (spec 7.3).
   const order = (a: Task, b: Task) =>
     Number(a.status !== "in_review") - Number(b.status !== "in_review") || compareReady(a, b);
-  const fill = (type: Action["type"], task: Task) => {
-    if (!running || free <= 0 || !due(task, now)) return;
+  const auto = settings.mergeMode === "auto";
+  const fill = (type: Action["type"], task: Task, allowed = running) => {
+    if (!allowed || free <= 0 || !due(task, now)) return;
     act(type, task);
     free -= 1;
   };
@@ -101,12 +103,15 @@ export function decide(input: {
       if (task.attention) continue;
       // Nobody attached: give it a fresh agent. An approval needs none, only a person to merge.
       if (wanted) fill(wanted === "reviewer" ? "review" : "resume", task);
-      else if (task.status === "in_review" && settings.mergeMode === "manual") act("await_merge", task);
+      else if (task.status === "in_review" && !(auto && running)) act("await_merge", task);
       continue;
     }
     const seen = observed.get(task.id);
     if (task.attention) {
-      if (task.attention.reason === "permission" && seen && !seen.permission) act("permission_cleared", task);
+      const { reason } = task.attention;
+      if (reason === "permission" && seen && !seen.permission) act("permission_cleared", task);
+      // Only asked for because automation was paused.
+      if (reason === "awaiting_merge" && auto && running) act("resume_merge", task);
       continue;
     }
     // An adopted agent is someone's own: it is not watched or nudged, only handed over from.
@@ -116,21 +121,23 @@ export function decide(input: {
       continue;
     }
     if (!wanted) {
-      // In manual mode every approval waits on a person, also one given while the mode was auto.
-      if (settings.mergeMode === "manual" && seen?.state !== "working") act("await_merge", task);
+      // In manual mode, or while paused, an approval waits on a person.
+      if (!(auto && running) && seen?.state !== "working") act("await_merge", task);
       continue;
     }
     if (!holds) {
       if (!seen && attachment.provisioned !== false) continue;
       if (seen?.state !== "working") fill(wanted === "reviewer" ? "review" : "rework", task);
-      else if (running && due(task, now) && now - Date.parse(attachment.reportedAt ?? attachment.attachedAt) >= HANDOVER_MS) {
+      else if ((running || attachment.byHand) && due(task, now) && now - Date.parse(attachment.reportedAt ?? attachment.attachedAt) >= HANDOVER_MS) {
         act("cut_off", task);
       }
       continue;
     }
     if (attachment.adopted) continue;
+    // Pausing starts nothing new, but a run a person asked for is seen through to its report.
+    const supervised = running || (!!attachment.byHand && !attachment.reportedAt);
     if (attachment.provisioned === false) {
-      if (running && due(task, now)) act("provision", task);
+      if (supervised && due(task, now)) act("provision", task);
       continue;
     }
     if (!seen) continue;
@@ -140,10 +147,10 @@ export function decide(input: {
       if (seen.lastActivityAt !== null && now - seen.lastActivityAt >= settings.stalledAfterMs) act("stalled", task);
     } else if (attachment.awaiting) {
       if (seen.state === "error") act("crashed", task);
-      else if (running && seen.idleSince !== null && now - seen.idleSince >= settings.idleNudgeAfterMs) {
+      else if (supervised && seen.idleSince !== null && now - seen.idleSince >= settings.idleNudgeAfterMs) {
         act(attachment.nudges < settings.maxNudges ? "nudge" : "no_report", task);
       }
-    } else fill("resume", task);
+    } else fill("resume", task, supervised);
   }
 
   if (running) {
@@ -156,6 +163,36 @@ export function decide(input: {
     }
   }
   return actions;
+}
+
+/** What a person can start by hand on a task while automation is paused. */
+export interface HandRun {
+  role: Role;
+  /** Why it cannot be started yet. */
+  blocked: string | null;
+}
+
+export function handRun(input: {
+  project: Pick<Project, "automation">;
+  task: Task;
+  /** Keys of unmet dependencies. */
+  waitingOn: string[];
+  /** Its agent is in a turn now. */
+  working: boolean;
+}): HandRun | null {
+  const { task, project, waitingOn, working } = input;
+  if (project.automation === "running" || task.parentId || task.attention || working) return null;
+  const attachment = task.execution?.attachment;
+  if (task.status === "todo") {
+    return { role: "developer", blocked: waitingOn.length ? `Waits on ${waitingOn.join(", ")}` : null };
+  }
+  // Already started by hand, and not done yet.
+  if (attachment?.byHand && !attachment.reportedAt && holdsTask(task)) return null;
+  if (task.status === "in_progress") {
+    return attachment?.adopted && attachment.role === "developer" ? null : { role: "developer", blocked: null };
+  }
+  if (task.status !== "in_review" || task.execution?.currentReview?.verdict) return null;
+  return { role: "reviewer", blocked: task.execution?.prUrl ? null : "There is no pull request to review" };
 }
 
 export function branchName(pattern: string, task: Task): string {
@@ -257,6 +294,22 @@ export function recordCutOff(state: State, ctx: Context, id: string): Result {
   return apply(state, ctx, (draft) => {
     draft.edit(id);
     draft.log(id, "handover_cancelled", "The turn did not end after the report, so it was cancelled");
+  });
+}
+
+export function markByHand(state: State, ctx: Context, id: string, byHand: boolean): Result {
+  return apply(state, ctx, (draft) => {
+    const attachment = draft.edit(id).execution?.attachment;
+    if (!attachment) return;
+    if (byHand) attachment.byHand = true;
+    else delete attachment.byHand;
+  });
+}
+
+/** An approval that waited because automation was paused is merged by the engine again. */
+export function resumeMerge(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    if (draft.find(id)?.attention?.reason === "awaiting_merge") clearAttention(draft, id);
   });
 }
 

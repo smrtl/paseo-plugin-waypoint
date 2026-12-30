@@ -100,6 +100,13 @@ function Body(props: {
   const used = async (result: Promise<unknown>) => {
     if (await result) setSent((n) => n + 1);
   };
+  // Creating the workspace and the agent takes a while.
+  const [starting, setStarting] = useState(false);
+  const start = async () => {
+    setStarting(true);
+    await act("task.run", { key });
+    setStarting(false);
+  };
 
   const statuses = (sub ? SUBTASK_STATUSES : STATUSES).filter((s) => s !== "proposed");
   const attention = task.attention;
@@ -180,8 +187,8 @@ function Body(props: {
       {task.status === "in_review" && !attention && task.execution?.attachment?.role !== "reviewer" ? (
         <Section theme={theme} title="Review">
           <Text style={muted}>
-            No reviewer is on this yet; one starts while automation is running. You can also review the pull
-            request yourself: merge it to finish the task, or say what to change.
+            No reviewer is on this yet. One starts while automation is running, or with Run under Agent. You can also
+            review the pull request yourself: merge it to finish the task, or say what to change.
           </Text>
           <Field key={sent} theme={theme} label="What should change?" multiline onChange={setReply} />
           <View style={row}>
@@ -310,6 +317,9 @@ function Body(props: {
                   onChange={(name) => act("task.update", { key, [field]: name || null })}
                 />
                 <View style={{ flexGrow: 1 }} />
+                {task.run?.role === role ? (
+                  <TextButton theme={theme} icon="Play" label={starting ? "Starting…" : "Run"} disabled={starting || !!task.run.blocked} onPress={start} />
+                ) : null}
                 {current?.adopted ? <Text style={muted}>adopted</Text> : null}
                 {latest && navigation ? (
                   <TextButton theme={theme} muted iconOnly={!roomy} icon="SquareArrowOutUpRight" label="Open" onPress={() => navigation.openAgent({ agentId: latest.session })} />
@@ -323,6 +333,7 @@ function Body(props: {
               </View>
             );
           })}
+          {task.run?.blocked ? <Text style={muted}>{task.run.blocked}</Text> : null}
           </View>
         </Section>
       )}

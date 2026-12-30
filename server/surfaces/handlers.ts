@@ -1,5 +1,6 @@
 import { DomainError, fail } from "../../shared/core/change";
 import { blocks, waitingOn } from "../../shared/core/dependencies";
+import { handRun } from "../../shared/core/engine";
 import { answer, detach, flag, forceDone, moveBlocker, retry, sendBackToRework, setStatus } from "../../shared/core/manual";
 import { STATUSES, type Actor, type Settings, type Task } from "../../shared/core/model";
 import { nextReady } from "../../shared/core/ordering";
@@ -22,7 +23,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "runNow">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -71,6 +72,12 @@ export function createDispatcher(service: Service, engine: EngineControl) {
           ? task.execution.attachment.session
           : null,
       ...engine.live(task.id),
+      run: handRun({
+        project,
+        task,
+        waitingOn: waitingOn(task, (id) => byId.get(id)).map((t) => t.key),
+        working: engine.activeRole(task.id) !== null,
+      }),
       approval:
         task.attention?.reason === "awaiting_merge"
           ? ([...service.comments(task.id)].reverse().find((c) => c.review)?.text ?? null)
@@ -267,6 +274,10 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       }),
     "task.permission": async (input, caller) => {
       await engine.answerPermission(input.key, input.requestId, input.allow);
+      return detail(input.key);
+    },
+    "task.run": async (input) => {
+      await engine.runNow(input.key);
       return detail(input.key);
     },
     "task.merge": async (input, caller) => {

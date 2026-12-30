@@ -83,6 +83,7 @@ async function simulate(seed: number) {
   world.ports.forge.merge = async (repo, url, method, sha) => {
     // Only a person may merge commits that no reviewer approved.
     if (!byHand && !reviewed.has(`${url} ${sha}`)) violations.push(`merged ${sha} of ${url} unreviewed`);
+    if (!byHand && service.getProject(projectId).automation !== "running") violations.push(`merged ${url} while paused`);
     return merge(repo, url, method, sha);
   };
 
@@ -225,6 +226,9 @@ async function simulate(seed: number) {
           "detach",
           "force done",
           "merge now",
+          "run",
+          "run",
+          "run",
           "allow",
         ]);
         await attempt(`person: ${action} ${task.key} (${task.status})`, async () => {
@@ -243,6 +247,7 @@ async function simulate(seed: number) {
           if (action === "force done" && rng.chance(0.2)) {
             run((s, c) => forceDone(s, c, { id, surface: "ui", closePr: rng.chance(0.5) }));
           }
+          if (action === "run") await engine.runNow(id);
           if (action === "merge now") {
             byHand = true;
             await engine.mergeNow(id).finally(() => (byHand = false));
