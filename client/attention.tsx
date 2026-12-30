@@ -45,6 +45,15 @@ export function AttentionBox(props: {
   // A little more air than the default, for text that is read through.
   const spaced = (style: typeof text | typeof muted) => [style, { lineHeight: Math.round((style.fontSize ?? 14) * 1.45) }];
   const merging = attention.reason === "awaiting_merge";
+  // Sending takes a moment, and the forge another before it shows the merge.
+  const [sending, setSending] = useState(false);
+  const underway = sending || !!merge?.sent;
+  const mergeNow = async () => {
+    setSending(true);
+    await act("task.merge", { key });
+    setSending(false);
+  };
+  const rework = () => used(resolve("rework"));
   const asking = attention.reason === "permission";
 
   return (
@@ -72,7 +81,14 @@ export function AttentionBox(props: {
         <Text style={[text, { fontWeight: "600" }]}>New commits since approval. They have not been reviewed.</Text>
       ) : null}
       <Text style={muted}>Waiting {since(attention.since)}</Text>
-      {asking ? null : <Field key={sent} theme={theme} label="Reply or instructions" onChange={setReply} />}
+      {asking ? null : <Field
+          key={sent}
+          theme={theme}
+          label="Reply or instructions"
+          onChange={setReply}
+          // Enter does what the text is for while a merge waits: it sends the work back.
+          onSubmit={merging && !underway ? rework : undefined}
+        />}
       <View style={row}>
         {asking && permission?.answerable ? (
           <>
@@ -84,8 +100,8 @@ export function AttentionBox(props: {
           <Button theme={theme} selected label="Answer and resume" onPress={() => used(act("task.attention.answer", { key, text: reply }))} />
         ) : null}
         {NOT_RETRYABLE.includes(attention.reason) ? null : <Button theme={theme} label="Retry" onPress={() => resolve("retry")} />}
-        {merging ? <Button theme={theme} selected label="Merge now" onPress={() => act("task.merge", { key })} /> : null}
-        {merging ? <Button theme={theme} label="Send back to rework" onPress={() => used(resolve("rework"))} /> : null}
+        {merging ? <Button theme={theme} selected label="Merge now" busy={underway} onPress={mergeNow} /> : null}
+        {merging ? <Button theme={theme} label="Send back to rework" disabled={underway} onPress={rework} /> : null}
         {session && navigation ? (
           <Button theme={theme} label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
         ) : null}

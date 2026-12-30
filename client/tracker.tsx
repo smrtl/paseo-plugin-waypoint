@@ -1,7 +1,7 @@
 // The task manager for one or several projects, used by the screen and the workspace tab.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PanResponder, Pressable, Text, View } from "react-native";
 import { PRIORITIES, type Priority } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
@@ -14,6 +14,7 @@ import { Detail } from "./detail";
 import { activeOf, applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
 import { Inbox } from "./inbox";
 import { Button, Dropdown, Field, IconButton, MenuItem, Popover, goldText, priorityColor, styles } from "./ui";
+import { onEscape } from "./web";
 
 type Tab = "board" | "backlog" | "inbox";
 type View_ = "auto" | "columns" | "list";
@@ -89,6 +90,9 @@ export function Tracker(props: {
   const margin = narrow ? 12 : 20;
   const drawerWidth = Math.min(drawer, Math.max(DRAWER.min, width - DRAWER.rest));
   const [resizing, setResizing] = useState(false);
+  const root = useRef<View>(null);
+  const opened = !!open;
+  useEffect(() => (opened ? onEscape(() => root.current, () => setOpen(null)) : undefined), [opened]);
 
   const searchBox = searching ? (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexGrow: 1, maxWidth: narrow ? undefined : 260, paddingLeft: 8, paddingRight: 1, borderRadius: 6, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
@@ -335,6 +339,8 @@ export function Tracker(props: {
 
   return (
     <View
+      ref={root}
+      collapsable={false}
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       // Dragging the drawer's edge must not select the text it passes over.
       style={[{ flex: 1, backgroundColor: theme.colors.surface0 }, resizing ? ({ userSelect: "none" } as object) : null]}

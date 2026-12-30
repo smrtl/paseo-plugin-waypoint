@@ -20,3 +20,37 @@ export function colorOfText(view: unknown, text: string): string | null {
   const found = [...(root?.querySelectorAll?.("*") ?? [])].find((e) => !e.children.length && e.textContent === text);
   return found && style ? style(found).color : null;
 }
+
+/**
+ * Calls `close` on Escape while the view is on screen, unless something nearer has the use of the
+ * key: an open dialog or menu closes first, and a text box being typed in is left first. Returns a
+ * function that stops listening. Does nothing on native.
+ */
+export function onEscape(view: () => unknown, close: () => void): () => void {
+  if (Platform.OS !== "web") return () => {};
+  type Element = { getClientRects(): { length: number }; contains(other: unknown): boolean; matches(selector: string): boolean; blur(): void };
+  type Key = { key: string; repeat: boolean; isComposing: boolean };
+  const page = (globalThis as unknown as {
+    document: {
+      activeElement: Element | null;
+      querySelector(selector: string): unknown;
+      addEventListener(type: "keydown", listener: (event: Key) => void, capture: boolean): void;
+      removeEventListener(type: "keydown", listener: (event: Key) => void, capture: boolean): void;
+    };
+  }).document;
+  const listener = (event: Key) => {
+    if (event.key !== "Escape" || event.repeat || event.isComposing) return;
+    const root = view() as Element | null;
+    if (!root?.getClientRects().length || page.querySelector('[aria-modal="true"]')) return;
+    const focused = page.activeElement;
+    if (focused?.matches('input, textarea, [contenteditable="true"]')) {
+      // Typing elsewhere in Paseo is none of our business. After the box's own handling.
+      if (root.contains(focused)) setTimeout(() => focused.blur());
+      return;
+    }
+    close();
+  };
+  // Ahead of text boxes, which keep their key presses to themselves.
+  page.addEventListener("keydown", listener, true);
+  return () => page.removeEventListener("keydown", listener, true);
+}

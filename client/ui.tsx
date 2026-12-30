@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
-import { Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import type { Priority, Status } from "../shared/core/model";
 
 export const STATUS: Record<Status, { label: string; icon: string }> = {
@@ -75,12 +75,16 @@ export function Button(props: {
   selected?: boolean;
   danger?: boolean;
   disabled?: boolean;
+  /** A spinner takes the label's place, at the same width, and presses are ignored. */
+  busy?: boolean;
 }) {
-  const { theme, selected, danger, disabled } = props;
+  const { theme, selected, danger, busy } = props;
+  const disabled = props.disabled || busy;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ selected, disabled }}
+      accessibilityState={{ selected, disabled, busy }}
+      accessibilityLabel={busy ? `${props.label}, in progress` : undefined}
       disabled={disabled}
       onPress={props.onPress}
       style={{
@@ -90,7 +94,7 @@ export function Button(props: {
         borderWidth: 1,
         borderColor: danger ? theme.colors.statusDanger : theme.colors.border,
         backgroundColor: selected ? theme.colors.accent : theme.colors.surface1,
-        opacity: disabled ? 0.5 : 1,
+        opacity: props.disabled ? 0.5 : 1,
       }}
     >
       <Text
@@ -100,10 +104,16 @@ export function Button(props: {
             : danger
               ? theme.colors.statusDanger
               : theme.colors.foreground,
+          opacity: busy ? 0 : 1,
         }}
       >
         {props.label}
       </Text>
+      {busy ? (
+        <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, alignItems: "center", justifyContent: "center" }}>
+          <ActivityIndicator size="small" color={selected ? theme.colors.accentForeground : theme.colors.foreground} />
+        </View>
+      ) : null}
     </Pressable>
   );
 }

@@ -32,6 +32,8 @@ import type { EngineStatus, MergeState } from "../../shared/views";
 
 export const MAX_AGENTS_PER_HOST = 4;
 const PR_POLL_MS = 30_000;
+/** How long a merge that was sent is waited for, looking at every pass, before it can be sent again. */
+const MERGE_SENT_MS = 5 * 60_000;
 const CHECK_FORGE_MS = 60_000;
 const ARCHIVE_RETRIES = [60_000, 300_000, 900_000];
 const ENGINE: Actor = { kind: "engine" };
@@ -57,6 +59,8 @@ export class Engine {
   /** By project, then by `source:taskId`. */
   private readonly errors = new Map<string, Map<string, string>>();
   private readonly prStates = new Map<string, PullRequest["state"]>();
+  /** Pull requests whose merge the forge accepted but does not show yet, by when it was sent. */
+  private readonly sent = new Map<string, number>();
   /** The last look at each pull request, and at which verdict it was taken. */
   private readonly prs = new Map<string, { pr: PullRequest | null; at: number; verdict: string }>();
   private readonly archiveTries = new Map<number, { count: number; after: number }>();
@@ -446,7 +450,12 @@ export class Engine {
         // Looked at again at once when a verdict arrives.
         const verdict = task.execution!.currentReview?.verdict ?? "none";
         const last = this.prs.get(url);
-        if (last && last.verdict === verdict && now() - last.at < PR_POLL_MS) continue;
+        const sentAt = this.sent.get(url);
+        if (sentAt !== undefined && now() - sentAt >= MERGE_SENT_MS) {
+          this.sent.delete(url);
+          service.notify(project.id, [task.id]);
+        }
+        if (last && last.verdict === verdict && !this.sent.has(url) && now() - last.at < PR_POLL_MS) continue;
         try {
           const pr = await forge.pullRequest(await this.repositoryOf(project), url);
           this.clearErrors(project.id, "pr", task.id);
@@ -463,6 +472,7 @@ export class Engine {
   private see(projectId: string, taskId: string, pr: PullRequest, url: string, verdict: string): void {
     const before = this.prs.get(url)?.pr;
     this.prs.set(url, { pr, at: this.deps.now(), verdict });
+    if (pr.state !== "open") this.sent.delete(url);
     if (JSON.stringify(before) !== JSON.stringify(pr)) this.deps.service.notify(projectId, [taskId]);
     if (pr.state === "open") {
       // Only an approved task is moved by these; the rule is in the event itself.
@@ -503,7 +513,7 @@ export class Engine {
         const retryAt = execution!.engine.nextRetryAt;
         if (retryAt && Date.parse(retryAt) > now()) continue;
         const pr = this.prs.get(execution!.prUrl!)?.pr;
-        if (!pr || pr.state !== "open") continue;
+        if (!pr || pr.state !== "open" || this.sent.has(execution!.prUrl!)) continue;
         const head = execution!.currentReview!.head;
         if (head && pr.sha !== head) {
           this.run(project.id, (s, c) => reviewAgain(s, c, task.id));
@@ -535,6 +545,8 @@ export class Engine {
     if (project.settings.mergeMode === "auto" && head && pr.sha !== head) return;
     this.run(project.id, (s, c) => startMerge(s, c, task.id, pr.sha));
     await forge.merge(repo, url, project.settings.mergeMethod, pr.sha);
+    this.sent.set(url, this.deps.now());
+    service.notify(project.id, [task.id]);
     this.see(project.id, task.id, await forge.pullRequest(repo, url), url, "approved");
   }
 
@@ -544,6 +556,7 @@ export class Engine {
     const { projectId, id } = service.resolve(ref);
     const task = service.getTask(id);
     if (!this.approved(task)) throw new Error(`${task.key} is not an approved review`);
+    if (this.sent.has(task.execution!.prUrl!)) throw new Error("The merge has been sent already");
     // Asked directly: what the last pass saw may be about the agent before this one.
     const session = task.execution!.attachment?.session;
     if (session && (await this.deps.runtime.observe(session)).state === "working") {
@@ -656,7 +669,13 @@ export class Engine {
     const head = task.execution?.currentReview?.head;
     return {
       merge: pr
-        ? { checks: pr.checks, conflict: pr.conflict, blocked: pr.blocked, newCommits: !!head && pr.sha !== head }
+        ? {
+            checks: pr.checks,
+            conflict: pr.conflict,
+            blocked: pr.blocked,
+            newCommits: !!head && pr.sha !== head,
+            sent: this.sent.has(task.execution!.prUrl!),
+          }
         : null,
       permission: this.observed.get(taskId)?.permission ?? null,
     };

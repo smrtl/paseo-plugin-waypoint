@@ -489,6 +489,30 @@ describe("review", () => {
   });
 });
 
+describe("a merge the forge shows late", () => {
+  it("is marked as sent, not sent twice, and watched until it shows", async () => {
+    const id = add("a");
+    await tick();
+    const developer = attached(id).session;
+    const url = await openPr(id);
+    await engine.requestReview(developer, "Done");
+    await finishTurn(id);
+    await engine.submitReview(attached(id).session, "approved", []);
+    await finishTurn(id);
+    let merges = 0;
+    world.ports.forge.merge = async () => void merges++;
+    engine = build();
+    await tick(MINUTE);
+    await engine.mergeNow(id);
+    expect(engine.live(id).merge).toMatchObject({ sent: true });
+    await expect(engine.mergeNow(id)).rejects.toThrow(/already/);
+    world.prs.get(url)!.state = "merged";
+    await tick(5000);
+    expect(task(id).status).toBe("done");
+    expect(merges).toBe(1);
+  });
+});
+
 describe("merging", () => {
   const METHOD = "merge";
 

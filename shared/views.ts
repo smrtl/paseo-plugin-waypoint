@@ -10,6 +10,8 @@ export interface MergeState {
   blocked: boolean;
   /** Pushed after the approval. */
   newCommits: boolean;
+  /** The merge was sent and the forge does not show it yet. */
+  sent: boolean;
 }
 
 export interface TaskSummary {
