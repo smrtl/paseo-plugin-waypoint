@@ -234,6 +234,12 @@ function Body(props: {
         </Section>
       )}
 
+      {sub || !task.prUrl ? null : (
+        <Section theme={theme} title="Pull request">
+          <PullRequestLink theme={theme} url={task.prUrl} />
+        </Section>
+      )}
+
       {sub ? null : (
         <Section theme={theme} title="Agent">
           <View style={[row, { gap: 16 }]}>
@@ -274,7 +280,6 @@ function Body(props: {
           ) : (
             <Text style={muted}>No agent attached{task.execution?.branch ? ` · ${task.execution.branch}` : ""}</Text>
           )}
-          {task.prUrl ? <ExternalLink href={task.prUrl}>Pull request</ExternalLink> : null}
         </Section>
       )}
 
@@ -337,6 +342,28 @@ function Body(props: {
           ))}
         </View>
       )}
+    </View>
+  );
+}
+
+/** The whole address. When it does not fit, the middle gives way, so the number stays readable. */
+function PullRequestLink({ theme, url }: { theme: PluginTheme; url: string }) {
+  const { text } = styles(theme);
+  const cut = url.lastIndexOf("/pull/");
+  const at = cut > 0 ? cut : url.length;
+  const color = [text, { color: theme.colors.accent }];
+  // The link sizes itself to its content, so it has to be told how much room there is.
+  const [width, setWidth] = useState(0);
+  return (
+    <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      <ExternalLink href={url} accessibilityLabel={url}>
+        <View style={{ flexDirection: "row", maxWidth: width || "100%" }}>
+          <Text numberOfLines={1} style={[color, { flexShrink: 1 }]}>
+            {url.slice(0, at)}
+          </Text>
+          <Text style={[color, { flexShrink: 0 }]}>{url.slice(at)}</Text>
+        </View>
+      </ExternalLink>
     </View>
   );
 }
