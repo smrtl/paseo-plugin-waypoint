@@ -110,6 +110,8 @@ export interface CurrentReview {
   head?: string;
   /** Waypoint is merging it, so the branch is deleted once merged. */
   merging?: boolean;
+  /** The commit that merge was for. */
+  mergeSha?: string;
 }
 
 export interface Execution {

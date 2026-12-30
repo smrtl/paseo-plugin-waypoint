@@ -1,6 +1,6 @@
 // The engine's rules (spec 7 and 8): what to do next, and how to record it. Pure.
 import { apply, fail, type Context, type Draft, type Project, type Result, type State } from "./change";
-import { attach, cancelRun, clearAttention, holdsTask, moveTo, raiseAttention, wantedRole } from "./lifecycle";
+import { attach, cancelRun, clearAttention, holdsTask, isMergeFlag, moveTo, raiseAttention, wantedRole } from "./lifecycle";
 import type { PresetSnapshot, Role, Task } from "./model";
 import { compareReady, readyTasks } from "./ordering";
 
@@ -41,7 +41,7 @@ export type Action = {
     | "cut_off"
     | "reconcile"
     | "await_merge"
-    | "resume_merge"
+    | "drop_merge_flag"
     | "start";
   taskId: string;
 };
@@ -94,6 +94,18 @@ export function decide(input: {
   for (const task of all.filter(started).sort(order)) {
     const attachment = task.execution?.attachment;
     const wanted = wantedRole(task);
+    const approved = task.status === "in_review" && task.execution?.currentReview?.verdict === "approved";
+    // A flag about merging means nothing without an approval, and would block the task for good.
+    if (isMergeFlag(task) && !approved) {
+      act("drop_merge_flag", task);
+      continue;
+    }
+    // Answered in the conversation. Also in a review nobody was asked for yet.
+    const seen = observed.get(task.id);
+    if (task.attention?.reason === "permission" && seen && !seen.permission) {
+      act("permission_cleared", task);
+      continue;
+    }
     if (task.status === "in_review" && !task.execution?.currentReview) {
       // Put there by hand while paused.
       if (running && !task.attention) act("reconcile", task);
@@ -106,12 +118,9 @@ export function decide(input: {
       else if (task.status === "in_review" && !(auto && running)) act("await_merge", task);
       continue;
     }
-    const seen = observed.get(task.id);
     if (task.attention) {
-      const { reason } = task.attention;
-      if (reason === "permission" && seen && !seen.permission) act("permission_cleared", task);
       // Only asked for because automation was paused.
-      if (reason === "awaiting_merge" && auto && running) act("resume_merge", task);
+      if (task.attention.reason === "awaiting_merge" && auto && running) act("drop_merge_flag", task);
       continue;
     }
     // An adopted agent is someone's own: it is not watched or nudged, only handed over from.
@@ -306,10 +315,11 @@ export function markByHand(state: State, ctx: Context, id: string, byHand: boole
   });
 }
 
-/** An approval that waited because automation was paused is merged by the engine again. */
-export function resumeMerge(state: State, ctx: Context, id: string): Result {
+/** For an approval the engine merges itself again, or a flag left without one. */
+export function dropMergeFlag(state: State, ctx: Context, id: string): Result {
   return apply(state, ctx, (draft) => {
-    if (draft.find(id)?.attention?.reason === "awaiting_merge") clearAttention(draft, id);
+    const task = draft.find(id);
+    if (task && isMergeFlag(task)) clearAttention(draft, id);
   });
 }
 

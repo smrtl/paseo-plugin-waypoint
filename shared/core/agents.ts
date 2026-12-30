@@ -1,9 +1,9 @@
 // The reporting tools. They check who is calling as well as the task state (spec 4.9).
 import { apply, fail, type Context, type Draft, type Result, type State } from "./change";
-import { moveTo, raiseAttention, reported, returnToDeveloper } from "./lifecycle";
+import { clearAttention, isMergeFlag, moveTo, raiseAttention, reported, returnToDeveloper } from "./lifecycle";
 import type { Finding, FindingResponse, Role, Task, Verdict } from "./model";
 
-function reporting(draft: Draft, id: string, role: Role | null): Task {
+function reporting(draft: Draft, id: string, role: Role | null, despiteAttention = false): Task {
   const actor = draft.ctx.actor;
   const task = draft.find(id) ?? fail("not_found", `No task ${id}`);
   const attachment = task.execution?.attachment;
@@ -11,7 +11,7 @@ function reporting(draft: Draft, id: string, role: Role | null): Task {
     fail("not_allowed", `This session is not attached to ${task.key}`);
   }
   if (role && attachment.role !== role) fail("not_allowed", `Only the ${role} can do this`);
-  if (task.attention) fail("not_allowed", `${task.key} is waiting for input`);
+  if (task.attention && !despiteAttention) fail("not_allowed", `${task.key} is waiting for input`);
   const execution = draft.edit(id).execution!;
   execution.attachment!.nudges = 0;
   execution.engine.retries = {};
@@ -49,9 +49,16 @@ export function submitReview(
   input: { id: string; verdict: Verdict; findings: Finding[]; head?: string },
 ): Result {
   return apply(state, ctx, (draft) => {
-    const task = reporting(draft, input.id, "reviewer");
+    // A reviewer may withdraw its approval until the merge, such as after talking with a person.
+    const before = draft.find(input.id);
+    const withdrawing =
+      input.verdict === "changes_requested" &&
+      before?.status === "in_review" &&
+      before.execution?.currentReview?.verdict === "approved" &&
+      (!before.attention || isMergeFlag(before));
+    const task = reporting(draft, input.id, "reviewer", withdrawing);
     const review = task.execution!.currentReview;
-    if (task.status !== "in_review" || !review || review.verdict) {
+    if (task.status !== "in_review" || !review || (review.verdict && !withdrawing)) {
       fail("not_allowed", `${task.key} is not waiting for a review`);
     }
     const blocking = input.findings.filter((f) => f.severity === "blocking");
@@ -80,6 +87,7 @@ export function submitReview(
     });
     reported(draft, task.id);
     if (input.verdict === "changes_requested") {
+      if (withdrawing) clearAttention(draft, task.id);
       returnToDeveloper(draft, task.id, `Open findings:\n${text}`);
       return;
     }

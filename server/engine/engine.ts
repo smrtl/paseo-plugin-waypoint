@@ -2,6 +2,7 @@
 import {
   assignAgent,
   decide,
+  dropMergeFlag,
   escalate,
   handRun,
   isActive,
@@ -13,7 +14,6 @@ import {
   reconcileReview,
   recordCutOff,
   recordFailure,
-  resumeMerge,
   setPullRequest,
   startTask,
   stopRun,
@@ -239,8 +239,8 @@ export class Engine {
         );
       case "permission_cleared":
         return this.run(project.id, (s, c) => permissionAnswered(s, c, id));
-      case "resume_merge":
-        return this.run(project.id, (s, c) => resumeMerge(s, c, id));
+      case "drop_merge_flag":
+        return this.run(project.id, (s, c) => dropMergeFlag(s, c, id));
     }
   }
 
@@ -559,8 +559,14 @@ export class Engine {
     const head = fresh.execution!.currentReview!.head;
     if (this.merges(project) && head && pr.sha !== head) return;
     this.run(project.id, (s, c) => startMerge(s, c, task.id, pr.sha));
-    await forge.merge(repo, url, project.settings.mergeMethod, pr.sha);
+    // Noted before the call, so the approval cannot be withdrawn while the forge is merging.
     this.sent.set(url, this.deps.now());
+    try {
+      await forge.merge(repo, url, project.settings.mergeMethod, pr.sha);
+    } catch (error) {
+      this.sent.delete(url);
+      throw error;
+    }
     service.notify(project.id, [task.id]);
     this.see(project.id, task.id, await forge.pullRequest(repo, url), url, "approved");
   }
@@ -613,6 +619,9 @@ export class Engine {
     const { projectId, task } = this.taskOf(session);
     // Known already unless a person put the task in review.
     const url = task.execution!.prUrl;
+    if (verdict === "changes_requested" && url && this.sent.has(url)) {
+      throw new Error("The merge has been sent, so the approval can no longer be withdrawn");
+    }
     const head =
       task.execution!.currentReview?.head ??
       (url

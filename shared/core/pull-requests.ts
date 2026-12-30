@@ -24,8 +24,9 @@ export function pullRequestEvent(
       const { branch, currentReview } = execution;
       moveTo(draft, id, "done");
       // After the workspace is archived, so the branch is no longer checked out.
-      if (currentReview?.merging && currentReview.head && branch) {
-        draft.effect({ type: "delete_branch", taskId: id, branch, head: currentReview.head });
+      const head = currentReview?.mergeSha ?? currentReview?.head;
+      if (currentReview?.merging && head && branch) {
+        draft.effect({ type: "delete_branch", taskId: id, branch, head });
       }
       return;
     }
@@ -63,8 +64,9 @@ export function startMerge(state: State, ctx: Context, id: string, sha: string):
       fail("not_allowed", `${task.key} is not an approved review`);
     }
     review.merging = true;
-    // What gets merged, which is what the branch can be deleted at.
-    review.head = sha;
+    // What gets merged, which is what the branch can be deleted at. Kept apart from the approved
+    // commit: a merge that fails must not leave later commits looking reviewed.
+    review.mergeSha = sha;
     draft.log(id, "merge_started");
   });
 }

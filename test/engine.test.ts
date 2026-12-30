@@ -877,3 +877,97 @@ describe("running a task by hand", () => {
     await expect(engine.runNow(add("B"))).rejects.toThrow(/nothing to start/);
   });
 });
+
+describe("taking back an approval", () => {
+  const change = { id: "F1", severity: "blocking" as const, location: "a.ts:1", text: "Rename it" };
+  const approved = async () => {
+    const id = add("A");
+    await tick();
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done.");
+    await finishTurn(id);
+    const reviewer = attached(id).session;
+    await engine.submitReview(reviewer, "approved", []);
+    await finishTurn(id);
+    return { id, reviewer };
+  };
+  const move = (id: string, to: "in_progress" | "in_review") =>
+    run((s, c) => setStatus(s, c, { id, to, surface: "mcp" }));
+
+  it("drops the flag with the review when the task is moved out of review and back", async () => {
+    const { id } = await approved();
+    engine.pause(projectId);
+    move(id, "in_progress");
+    expect(task(id)).toMatchObject({ attention: null, execution: { currentReview: null } });
+    move(id, "in_review");
+    engine.start(projectId);
+    await tick();
+    await tick();
+    expect(attached(id).role).toBe("reviewer");
+    expect(task(id).execution!.currentReview).toMatchObject({ verdict: null });
+  });
+
+  it("repairs a task left with the flag and no review", async () => {
+    const { id } = await approved();
+    const stuck = task(id);
+    storage.transaction(() =>
+      storage.saveTask(projectId, { ...stuck, execution: { ...stuck.execution!, currentReview: null } }),
+    );
+    await tick();
+    expect(task(id).attention).toBeNull();
+    await tick();
+    expect(attached(id).role).toBe("reviewer");
+  });
+
+  it("lets the reviewer ask for changes after all, and hands back to the developer", async () => {
+    const { id, reviewer } = await approved();
+    await engine.submitReview(reviewer, "changes_requested", [change]);
+    expect(task(id)).toMatchObject({ status: "in_progress", attention: null, execution: { reviewRounds: 1 } });
+    await finishTurn(id);
+    expect(attached(id).role).toBe("developer");
+    expect(agentOf(id).inbox.at(-1)).toContain("Rename it");
+  });
+
+  it("does not let it once the merge was sent", async () => {
+    const { id, reviewer } = await approved();
+    world.ports.forge.merge = async () => {};
+    await engine.mergeNow(id);
+    await expect(engine.submitReview(reviewer, "changes_requested", [change])).rejects.toThrow(/merge has been sent/);
+  });
+});
+
+describe("flags left by a manual move or a failed merge", () => {
+  it("clears a permission flag once answered, in a review nobody asked for", async () => {
+    const id = add("A");
+    await tick();
+    await openPr(id);
+    agentOf(id).permission = { id: "p1", title: "Bash", detail: "x", answerable: true };
+    await tick();
+    engine.pause(projectId);
+    run((s, c) => setStatus(s, c, { id, to: "in_review", surface: "ui" }));
+    agentOf(id).permission = null;
+    await tick();
+    expect(task(id).attention).toBeNull();
+  });
+
+  it("does not take commits of a failed Merge now for reviewed ones", async () => {
+    settings({ mergeMode: "auto" });
+    const id = add("A");
+    await tick();
+    const url = await openPr(id);
+    await engine.requestReview(attached(id).session, "Done.");
+    await finishTurn(id);
+    await engine.submitReview(attached(id).session, "approved", []);
+    engine.pause(projectId);
+    await finishTurn(id);
+    world.prs.get(url)!.sha = "c2";
+    world.failures.set("merge", "before");
+    await expect(engine.mergeNow(id)).rejects.toThrow();
+    world.failures.clear();
+    engine.start(projectId);
+    await tick(MINUTE);
+    await tick(MINUTE);
+    expect(world.merged).toEqual([]);
+    expect(task(id).execution!.currentReview).toMatchObject({ verdict: null });
+  });
+});

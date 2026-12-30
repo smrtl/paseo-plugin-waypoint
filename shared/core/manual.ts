@@ -5,6 +5,7 @@ import {
   clearAttachment,
   clearAttention,
   isClosed,
+  isMergeFlag,
   isStarted,
   moveTo,
   raiseAttention,
@@ -67,7 +68,11 @@ export function setStatus(
     }
     const leavingReview = task.status === "in_review" && to === "in_progress";
     moveTo(draft, task.id, to);
-    if (leavingReview) draft.edit(task.id).execution!.currentReview = null;
+    if (leavingReview) {
+      // The approval goes with the review, and so does everything asked because of it.
+      draft.edit(task.id).execution!.currentReview = null;
+      if (isMergeFlag(draft.find(task.id)!)) clearAttention(draft, task.id);
+    }
   });
 }
 

@@ -118,6 +118,7 @@ Judge the work against the description and the acceptance criteria. A finding is
 
 - \`submit_review\` with your verdict, \`approved\` or \`changes_requested\`, and your findings, each with its own id (F1, F2), severity, location and text. You cannot approve with a blocking finding. End your turn after it.
 - Findings can be sent to the developer to fix even when you approve. List only what is worth changing: no praise, and no remarks that call for no change.
+- If a person asks you for more changes after you approved, call \`submit_review\` again with \`changes_requested\`; do not move the task yourself.
 - \`request_input\` when you cannot judge without a person. Say exactly what you need, then end your turn.
 - \`task_propose\` for follow-up work worth doing that should not hold this pull request.
 - Never merge the pull request.${input.instructions ? `\n\n## Project instructions\n\n${input.instructions}` : ""}`;

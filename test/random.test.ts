@@ -148,6 +148,8 @@ async function simulate(seed: number) {
         await engine.requestReview(session, "Done");
       });
     } else {
+      // Sometimes it takes back an approval it gave before.
+      if (task.execution!.currentReview?.verdict === "approved") approves = false;
       const verdict = approves ? "approved" : "changes_requested";
       // Some approvals come with a remark, which may send the work back.
       const nits = approves && rng.below(2) ? [{ id: "F2", severity: "non_blocking" as const, location: "a", text: "nit" }] : [];
@@ -221,6 +223,8 @@ async function simulate(seed: number) {
           "rework",
           "todo",
           "backlog",
+          "in_progress",
+          "in_review",
           "cancel",
           "flag",
           "detach",
@@ -235,7 +239,7 @@ async function simulate(seed: number) {
           if (action === "answer") run((s, c) => answer(s, c, id, "go on"));
           if (action === "retry") run((s, c) => retry(s, c, id));
           if (action === "rework") run((s, c) => sendBackToRework(s, c, id, "again"));
-          if (action === "todo" || action === "backlog") {
+          if (action === "todo" || action === "backlog" || action === "in_progress" || action === "in_review") {
             run((s, c) => setStatus(s, c, { id, to: action, surface: "ui" }));
           }
           // Rarely, or there would be little left to watch.
@@ -317,6 +321,10 @@ async function simulate(seed: number) {
     for (const task of tasks()) {
       if (task.attention && task.status !== "in_progress" && task.status !== "in_review") {
         violations.push(`${task.key} needs input while ${task.status}`);
+      }
+      const approved = task.status === "in_review" && task.execution?.currentReview?.verdict === "approved";
+      if (["awaiting_merge", "merge_failed"].includes(task.attention?.reason ?? "") && !approved) {
+        violations.push(`${task.key} waits for a merge without an approval`);
       }
       if (task.status === "done" && task.execution?.prUrl && prOf(task)!.state !== "merged") {
         const forced = service.activity(projectId, task.id).some((a) => a.kind === "manual_override");

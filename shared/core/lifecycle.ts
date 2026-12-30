@@ -5,6 +5,10 @@ import type { Actor, AttentionReason, Attachment, Role, Status, Task } from "./m
 export const isStarted = (status: Status) => status === "in_progress" || status === "in_review";
 export const isClosed = (status: Status) => status === "done" || status === "cancelled";
 
+/** A request for a person that only makes sense while there is an approval to merge. */
+export const isMergeFlag = (task: Task) =>
+  task.attention?.reason === "awaiting_merge" || task.attention?.reason === "merge_failed";
+
 export function raiseAttention(
   draft: Draft,
   id: string,
