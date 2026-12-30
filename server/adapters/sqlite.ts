@@ -1,10 +1,10 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { Activity, Comment, Effect, Task } from "../../shared/core/model";
 import type { PendingEffect, Preset, ProjectRecord, Storage } from "../../shared/core/ports";
 
-// Append only: released migrations are never edited.
+// Databases in use must keep opening (spec 12). Append only: released migrations are never edited.
 const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `CREATE TABLE projects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
    CREATE TABLE prefixes (prefix TEXT PRIMARY KEY, project_id TEXT NOT NULL);
@@ -75,7 +75,7 @@ export function openSqlite(path: string): Storage {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-  migrate(db);
+  migrate(db, path);
 
   const run = (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).run(...args);
   const rows = (sql: string, ...args: SQLInputValue[]) =>
@@ -197,10 +197,21 @@ export function openSqlite(path: string): Storage {
   };
 }
 
-function migrate(db: DatabaseSync): void {
+function migrate(db: DatabaseSync, path: string): void {
   const { user_version: version } = db.prepare("PRAGMA user_version").get() as { user_version: number };
   if (version > MIGRATIONS.length) {
-    throw new Error("This database was written by a newer version of Waypoint");
+    throw new Error(
+      `${path} was written by a newer version of Waypoint (schema ${version}, this one reads up to ${MIGRATIONS.length}). ` +
+        "Update the plugin, or restore a copy made before the upgrade",
+    );
+  }
+  if (version === MIGRATIONS.length) return;
+  // A new database has nothing to lose.
+  let backup: string | null = null;
+  if (version > 0 && path !== ":memory:") {
+    backup = `${path}.v${version}.backup`;
+    rmSync(backup, { force: true });
+    db.prepare("VACUUM INTO ?").run(backup);
   }
   for (let next = version; next < MIGRATIONS.length; next++) {
     const step = MIGRATIONS[next];
@@ -211,7 +222,9 @@ function migrate(db: DatabaseSync): void {
       db.exec(`PRAGMA user_version = ${next + 1}; COMMIT;`);
     } catch (error) {
       db.exec("ROLLBACK");
-      throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      const kept = backup ? `. A copy from before the upgrade is at ${backup}` : "";
+      throw new Error(`Upgrading ${path} to schema ${next + 1} failed: ${reason}${kept}`);
     }
   }
 }

@@ -64,6 +64,10 @@ describe("making presets shared", () => {
     expect(storage.project("b")).toMatchObject({ defaultDeveloperPreset: "Developer" });
     expect(storage.tasks("c")[0]).toMatchObject({ developerPreset: "Developer (SIX)", reviewerPreset: null });
     storage.close();
+    // What was there before is kept.
+    const backup = new DatabaseSync(`${path}.v1.backup`);
+    expect(backup.prepare("SELECT COUNT(*) AS n FROM presets").get()).toMatchObject({ n: 6 });
+    backup.close();
     // Once only.
     const again = openSqlite(path);
     expect(again.presets()).toHaveLength(3);
