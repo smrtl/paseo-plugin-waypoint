@@ -15,6 +15,14 @@ import { Editable } from "./editable";
 import { PullRequestLink } from "./links";
 import { Button, Check, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles, TextButton } from "./ui";
 
+/** The GitHub mark, which the icon set does not have (Octicons `mark-github`). */
+const GITHUB = {
+  svg: '<svg viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>',
+};
+
+/** Room in the agent rows for their buttons to be named. */
+const ROOMY = 400;
+
 const who = (actor: Actor) => (actor.kind === "person" ? actor.name : actor.kind);
 const when = (iso: string) => new Date(iso).toLocaleString();
 
@@ -68,6 +76,7 @@ function Body(props: {
   const { theme, task, act, navigation } = props;
   const { text, muted, heading, row } = styles(theme);
   const [tab, setTab] = useState<"comments" | "activity">("comments");
+  const [roomy, setRoomy] = useState(false);
   // Bumped to empty the one-line inputs after they are used.
   const [sent, setSent] = useState(0);
   const [comment, setComment] = useState("");
@@ -235,14 +244,34 @@ function Body(props: {
         </Section>
       )}
 
-      {sub || !task.prUrl ? null : (
-        <Section theme={theme} title="Pull request">
-          <PullRequestLink theme={theme} url={task.prUrl} />
+      {sub || !(task.execution?.branch || task.prUrl) ? null : (
+        <Section theme={theme} title="Git">
+          {task.execution?.branch ? (
+            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+              <Icon name="GitBranch" size={14} color={theme.colors.foregroundMuted} />
+              <Text selectable style={[muted, { flex: 1 }]}>
+                {task.execution.branch}
+              </Text>
+            </View>
+          ) : null}
+          {task.prUrl ? (
+            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+              <Icon
+                {...(task.prUrl.includes("//github.com/") ? { icon: GITHUB } : { name: "GitPullRequest" })}
+                size={14}
+                color={theme.colors.foregroundMuted}
+              />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <PullRequestLink theme={theme} url={task.prUrl} />
+              </View>
+            </View>
+          ) : null}
         </Section>
       )}
 
       {sub ? null : (
         <Section theme={theme} title="Agent">
+          <View onLayout={(e) => setRoomy(e.nativeEvent.layout.width >= ROOMY)} style={{ gap: 6 }}>
           {(["developer", "reviewer"] as const).map((role) => {
             const field = role === "developer" ? "developerPreset" : "reviewerPreset";
             const label = role === "developer" ? "Developer" : "Reviewer";
@@ -255,12 +284,16 @@ function Body(props: {
               .find((r) => r.role === role && (r.session !== attachment?.session || task.session !== null));
             const working = !!current && task.phase?.name === (role === "developer" ? "working" : "reviewing");
             return (
-              <View key={role} style={[row, { columnGap: 10, rowGap: 2, minHeight: 28 }]}>
-                <Text style={[muted, { width: 64 }]}>{label}</Text>
+              <View key={role} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 28 }}>
+                <Text style={[muted, { width: 72 }]} accessibilityLabel={working ? `${label}, working` : label}>
+                  {label}
+                  {working ? <Text style={{ color: statusColor(theme, "in_progress") }}> ●</Text> : null}
+                </Text>
                 <Dropdown<string>
                   theme={theme}
                   label={`${label} preset`}
                   muted
+                  shrink
                   value={task[field] ?? ""}
                   options={[
                     { value: "", label: `Default (${fallback})` },
@@ -269,25 +302,20 @@ function Body(props: {
                   onChange={(name) => act("task.update", { key, [field]: name || null })}
                 />
                 <View style={{ flexGrow: 1 }} />
-                {current ? (
-                  <Text style={[muted, working ? { color: statusColor(theme, "in_progress") } : null]}>
-                    {working ? "● working" : "attached"}
-                    {current.adopted ? ", adopted" : ""}
-                  </Text>
-                ) : null}
+                {current?.adopted ? <Text style={muted}>adopted</Text> : null}
                 {latest && navigation ? (
-                  <TextButton theme={theme} icon="SquareArrowOutUpRight" label="Open" onPress={() => navigation.openAgent({ agentId: latest.session })} />
+                  <TextButton theme={theme} muted iconOnly={!roomy} icon="SquareArrowOutUpRight" label="Open" onPress={() => navigation.openAgent({ agentId: latest.session })} />
                 ) : null}
                 {/* Kept on both lines, so that Open stays in place. */}
-                <View style={{ width: 28 }}>
-                  {current ? <IconButton theme={theme} icon="Unlink" label="Detach" onPress={() => act("task.detach", { key })} /> : null}
+                <View style={{ width: roomy ? muted.fontSize * 5.5 : muted.fontSize + 2 }}>
+                  {current ? (
+                    <TextButton theme={theme} muted iconOnly={!roomy} icon="Unlink" label="Detach" onPress={() => act("task.detach", { key })} />
+                  ) : null}
                 </View>
               </View>
             );
           })}
-          <Text style={muted}>
-            {[task.execution?.attachment ? null : "No agent attached", task.execution?.branch].filter(Boolean).join(" · ")}
-          </Text>
+          </View>
         </Section>
       )}
 

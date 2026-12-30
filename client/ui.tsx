@@ -230,6 +230,8 @@ export function Popover(props: {
   triggerStyle?: object;
   children(close: () => void): React.ReactNode;
   onOpen?(): void;
+  /** Gives way when a row is short of room. */
+  shrink?: boolean;
 }) {
   const { theme, width = 220 } = props;
   const anchor = useRef<View>(null);
@@ -241,7 +243,7 @@ export function Popover(props: {
   const up = !!at && window.height - below < 260 && at.y > window.height - below;
   return (
     <>
-      <View ref={anchor} collapsable={false}>
+      <View ref={anchor} collapsable={false} style={props.shrink ? { flexShrink: 1, minWidth: 0 } : undefined}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={props.label}
@@ -330,8 +332,18 @@ export interface Option<V extends string> {
 }
 
 /** An action written as text with an icon, without the frame of a button. */
-export function TextButton(props: { theme: PluginTheme; icon: string; label: string; onPress(): void }) {
+export function TextButton(props: {
+  theme: PluginTheme;
+  icon: string;
+  label: string;
+  onPress(): void;
+  /** In the color and size of the text around it. */
+  muted?: boolean;
+  /** Leaves the label to screen readers, where room is short. */
+  iconOnly?: boolean;
+}) {
   const { theme } = props;
+  const { text, muted } = styles(theme);
   return (
     <Pressable
       accessibilityRole="button"
@@ -341,7 +353,7 @@ export function TextButton(props: { theme: PluginTheme; icon: string; label: str
       style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4 }}
     >
       <Icon name={props.icon} size={14} color={theme.colors.foregroundMuted} />
-      <Text style={styles(theme).text}>{props.label}</Text>
+      {props.iconOnly ? null : <Text style={props.muted ? muted : text}>{props.label}</Text>}
     </Pressable>
   );
 }
@@ -359,6 +371,7 @@ export function Dropdown<V extends string>(props: {
   textStyle?: object;
   /** Framed like an input, for forms. */
   boxed?: boolean;
+  shrink?: boolean;
 }) {
   const { theme, boxed } = props;
   const { text, muted } = styles(theme);
@@ -366,6 +379,7 @@ export function Dropdown<V extends string>(props: {
   return (
     <Popover
       theme={theme}
+      shrink={props.shrink}
       label={`${props.label}: ${chosen?.label ?? ""}`}
       width={boxed ? 320 : undefined}
       triggerStyle={
@@ -376,7 +390,7 @@ export function Dropdown<V extends string>(props: {
       trigger={
         <>
           {chosen?.icon ? <Icon name={chosen.icon} size={14} color={chosen.color ?? theme.colors.foregroundMuted} /> : null}
-          <Text style={[props.muted ? muted : text, boxed ? { flex: 1 } : null, props.textStyle]} numberOfLines={1}>
+          <Text style={[props.muted ? muted : text, boxed ? { flex: 1 } : null, props.shrink ? { flexShrink: 1 } : null, props.textStyle]} numberOfLines={1}>
             {props.caption ?? chosen?.label ?? props.label}
           </Text>
           <Icon name="ChevronDown" size={12} color={theme.colors.foregroundMuted} />
