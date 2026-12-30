@@ -306,8 +306,18 @@ export function Tracker(props: {
         </ScrollView>
       ) : tab === "board" && !asList ? (
         // Columns fill the height and scroll on their own.
-        <View style={{ flex: 1, minHeight: 0, padding: margin, gap: 12 }}>
-          {hasAbove ? <View style={{ gap: 12, paddingRight: floating ? drawerWidth - margin : 0 }}>{above}</View> : null}
+        <View
+          style={{ flex: 1, minHeight: 0, padding: margin, gap: 12 }}
+          // A press on the background closes the task panel. Cards and buttons keep theirs.
+          onStartShouldSetResponder={() => floating}
+          onResponderRelease={() => setOpen(null)}
+        >
+          {/* Its own presses end here: a text box would otherwise count as background. */}
+          {hasAbove ? (
+            <View onStartShouldSetResponder={() => true} style={{ gap: 12, paddingRight: floating ? drawerWidth - margin : 0 }}>
+              {above}
+            </View>
+          ) : null}
           <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
         </View>
       ) : (
