@@ -79,6 +79,8 @@ export interface Attachment {
 
 export interface SessionRecord {
   session: string;
+  /** Where the session lives. Records written before this was kept have none. */
+  workspace?: string;
   role: Role;
   preset: PresetSnapshot | null;
   startedAt: string;

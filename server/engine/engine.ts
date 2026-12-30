@@ -283,8 +283,8 @@ export class Engine {
   /** Back to the developer: the same agent if it is still there, otherwise a new one. */
   private async rework(project: ProjectRecord, task: Task): Promise<void> {
     const { runtime, workspaces, service } = this.deps;
-    const workspace = task.execution!.attachment!.workspace;
     const previous = [...task.execution!.sessions].reverse().find((r) => r.role === "developer");
+    const workspace = previous?.workspace ?? task.execution!.attachment!.workspace;
     const reusable =
       !!previous &&
       !!(await workspaces.get(workspace)) &&

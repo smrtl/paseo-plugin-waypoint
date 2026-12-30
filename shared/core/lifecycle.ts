@@ -88,6 +88,7 @@ export function attach(draft: Draft, id: string, attachment: Attachment): void {
   execution.attachment = attachment;
   execution.sessions.push({
     session: attachment.session,
+    workspace: attachment.workspace,
     role: attachment.role,
     preset: attachment.preset,
     startedAt: draft.ctx.now,

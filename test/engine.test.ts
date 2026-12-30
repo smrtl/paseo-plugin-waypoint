@@ -971,3 +971,46 @@ describe("flags left by a manual move or a failed merge", () => {
     expect(task(id).execution!.currentReview).toMatchObject({ verdict: null });
   });
 });
+
+describe("rework after a detach", () => {
+  const change = { id: "F1", severity: "blocking" as const, location: "a.ts:1", text: "Rename it" };
+  /** Developed, detached, then reviewed by an agent in a workspace of its own. */
+  const reviewedElsewhere = async () => {
+    const id = add("A");
+    await tick();
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done.");
+    const { session, workspace } = attached(id);
+    await finishTurn(id);
+    await tick();
+    engine.pause(projectId);
+    run((s, c) => detach(s, c, id));
+    run((s, c) => retryAttention(s, c, id));
+    engine.start(projectId);
+    await tick();
+    await tick();
+    expect(attached(id)).toMatchObject({ role: "reviewer" });
+    expect(attached(id).workspace).not.toBe(workspace);
+    return { id, developer: session, workspace };
+  };
+  const sendBack = async (id: string) => {
+    await engine.submitReview(attached(id).session, "changes_requested", [change]);
+    await finishTurn(id);
+    await tick();
+  };
+
+  it("resumes the developer in its own workspace", async () => {
+    const { id, developer, workspace } = await reviewedElsewhere();
+    await sendBack(id);
+    expect(attached(id)).toMatchObject({ role: "developer", session: developer, workspace });
+  });
+
+  it("starts a new developer if that workspace is gone", async () => {
+    const { id, developer, workspace } = await reviewedElsewhere();
+    world.spaces.get(workspace)!.archived = true;
+    await sendBack(id);
+    expect(attached(id).role).toBe("developer");
+    expect(attached(id).session).not.toBe(developer);
+    expect(world.spaces.get(attached(id).workspace)!.archived).toBe(false);
+  });
+});

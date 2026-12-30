@@ -275,7 +275,8 @@ export function reattachDeveloper(state: State, ctx: Context, id: string, worksp
       [...(task.execution?.sessions ?? [])].reverse().find((r) => r.role === "developer") ??
       fail("not_allowed", `${task.key} had no developer`);
     attach(draft, id, {
-      workspace,
+      // Its own, which is not the one another agent was given after it was detached.
+      workspace: record.workspace ?? workspace,
       session: record.session,
       role: "developer",
       preset: record.preset,
