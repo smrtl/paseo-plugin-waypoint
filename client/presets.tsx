@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import type { Preset, ProjectRecord } from "../shared/core/ports";
 import { useAct, usePresets, useProjects } from "./data";
-import { FORM_WIDTH, FormRow, Select } from "./form";
+import { FORM_WIDTH, FormRow, ListCard, Select } from "./form";
 import { Button, Field, styles } from "./ui";
 
 export function Presets({ theme }: { theme: PluginTheme }) {
@@ -28,17 +28,14 @@ export function Presets({ theme }: { theme: PluginTheme }) {
           ["reviewer", usedBy(preset.name, "defaultReviewerPreset")] as const,
         ].flatMap(([role, where]) => (where.length ? [`Default ${role} in ${where.join(", ")}`] : []));
         return (
-          <View
-            key={preset.id}
-            style={{ flexDirection: "row", gap: 8, alignItems: "center", padding: 10, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border }}
-          >
+          <ListCard key={preset.id} theme={theme}>
             <View style={{ flex: 1 }}>
               <Text style={[text, { fontWeight: "600" }]}>{preset.name}</Text>
               <Text style={muted}>{preset.provider || "No model chosen yet"}</Text>
               {uses.length ? <Text style={muted}>{uses.join(" · ")}</Text> : null}
             </View>
             <Button theme={theme} label="Edit" onPress={() => setEditing(preset.id)} />
-          </View>
+          </ListCard>
         );
       })}
       {editing === "new" ? (

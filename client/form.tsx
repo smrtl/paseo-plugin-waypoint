@@ -63,6 +63,17 @@ export function Toggle(props: { theme: PluginTheme; value: boolean; label: strin
   );
 }
 
+/** One entry of a list: what it is on the left, what can be done with it on the right. */
+export function ListCard(props: { theme: PluginTheme; children: React.ReactNode }) {
+  return (
+    <View
+      style={{ flexDirection: "row", gap: 8, alignItems: "center", padding: 10, borderRadius: 8, borderWidth: 1, borderColor: props.theme.colors.border }}
+    >
+      {props.children}
+    </View>
+  );
+}
+
 /** A framed block that sets itself apart, for what cannot be taken lightly. */
 export function DangerZone(props: { theme: PluginTheme; children: React.ReactNode }) {
   const { theme } = props;
