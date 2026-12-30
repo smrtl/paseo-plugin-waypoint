@@ -110,7 +110,7 @@ function MoreActions({ theme, children }: { theme: PluginTheme; children: React.
         accessibilityLabel="More actions"
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen((v) => !v)}
-        style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, paddingVertical: 4 }}
+        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4 }}
       >
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />
         <Text style={muted}>More actions</Text>
