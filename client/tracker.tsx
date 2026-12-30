@@ -5,22 +5,22 @@ import { useRef, useState } from "react";
 import { PanResponder, Pressable, Text, View } from "react-native";
 import { PRIORITIES, type Priority } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
-import { Automation } from "./automation";
+import { Automation, useEngineStatuses } from "./automation";
 import { Backlog } from "./backlog";
 import { Board, TaskList } from "./board";
 import { useAct, useTasks, type Act } from "./data";
 import { Detail, type Navigation } from "./detail";
 import { applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
-import { Proposals } from "./proposals";
-import { Button, Dropdown, Field, IconButton, MenuItem, Popover, priorityColor, styles } from "./ui";
+import { Inbox } from "./inbox";
+import { Button, Dropdown, Field, IconButton, MenuItem, Popover, goldColor, priorityColor, styles } from "./ui";
 
-type Tab = "board" | "backlog" | "proposals";
+type Tab = "board" | "backlog" | "inbox";
 type View_ = "auto" | "columns" | "list";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "board", label: "Board", icon: "SquareKanban" },
-  { id: "backlog", label: "Backlog", icon: "Inbox" },
-  { id: "proposals", label: "Proposals", icon: "Lightbulb" },
+  { id: "backlog", label: "Backlog", icon: "CircleDashed" },
+  { id: "inbox", label: "Inbox", icon: "Inbox" },
 ];
 
 /** Below this the four columns are too narrow to read, so the list is shown. */
@@ -74,6 +74,9 @@ export function Tracker(props: {
   const { tasks, loading, error: failed } = useTasks(scoped);
   const visible = applyFilters(tasks, filters);
   const proposals = tasks.filter((t) => t.status === "proposed").length;
+  const waiting = tasks.filter((t) => t.attention).length;
+  const statuses = useEngineStatuses(scoped);
+  const single = scoped.length === 1 ? scoped[0] : null;
   const asList = view === "list" || (view === "auto" && narrow);
   const onOpen = (id: string) => setOpen({ id, edit: false });
   const chooseView = (next: View_) => {
@@ -91,15 +94,21 @@ export function Tracker(props: {
   const [resizing, setResizing] = useState(false);
 
   const searchBox = searching ? (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexGrow: 1, maxWidth: narrow ? undefined : 260, paddingHorizontal: 8, borderRadius: 6, backgroundColor: theme.colors.surface1 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexGrow: 1, maxWidth: narrow ? undefined : 260, paddingLeft: 8, paddingRight: 1, borderRadius: 6, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
       <TextInput
         accessibilityLabel="Search"
+        onKeyPress={(e) => {
+          if (e.nativeEvent.key !== "Escape") return;
+          setSearching(false);
+          search("");
+        }}
         autoFocus
         placeholder="Search"
         placeholderTextColor={theme.colors.foregroundMuted}
         defaultValue={filters.search}
         onChangeText={search}
-        style={[text, { flex: 1, paddingVertical: 4 }]}
+        // The box has the border; a focus ring round the input alone would leave the X outside it.
+        style={[text, { flex: 1, minWidth: 0, paddingVertical: 4 }, { outlineStyle: "none" } as object]}
       />
       <IconButton
         theme={theme}
@@ -131,7 +140,10 @@ export function Tracker(props: {
           >
             {tight && !narrow ? null : <Icon name={t.icon} size={14} color={color} />}
             <Text style={[text, { color, fontWeight: selected ? "600" : "400" }]}>{t.label}</Text>
-            {t.id === "proposals" && proposals ? <Text style={muted}>{proposals}</Text> : null}
+            {t.id === "inbox" && waiting ? (
+              <Text style={[muted, { color: goldColor(theme), fontWeight: "700" }]}>{waiting}</Text>
+            ) : null}
+            {t.id === "inbox" && proposals ? <Text style={muted}>{proposals}</Text> : null}
           </Pressable>
         );
       })}
@@ -154,7 +166,7 @@ export function Tracker(props: {
 
   const actions = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: tight ? 4 : 8, paddingVertical: 4 }}>
-      {projects.length ? <Automation theme={theme} projects={scoped} compact={tight} act={act} /> : null}
+      {projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={tight} act={act} /> : null}
       <FilterMenu theme={theme} tasks={tasks} filters={filters} compact={tight} onChange={setFilters} />
       <Dropdown
         theme={theme}
@@ -208,6 +220,19 @@ export function Tracker(props: {
                 close();
               }}
             />
+            {single && statuses[0]?.working.length ? (
+              <MenuItem
+                theme={theme}
+                label="Stop now"
+                hint="Pause and cancel the running agents"
+                icon="Square"
+                color={theme.colors.statusDanger}
+                onPress={() => {
+                  void act("engine.stop", { project: single.id });
+                  close();
+                }}
+              />
+            ) : null}
             <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 4 }} />
             {props.pages.map((p) => (
               <MenuItem
@@ -229,7 +254,7 @@ export function Tracker(props: {
   );
 
   const bar = (
-    <View style={{ paddingHorizontal: tight ? 12 : margin, borderBottomWidth: 1, borderColor: theme.colors.border }}>
+    <View style={{ zIndex: 10, paddingHorizontal: tight ? 12 : margin, borderBottomWidth: 1, borderColor: theme.colors.border }}>
       {stacked ? (
         <>
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
@@ -289,7 +314,7 @@ export function Tracker(props: {
             ) : tab === "backlog" ? (
               <Backlog theme={theme} tasks={visible} filters={filters} act={act} onOpen={onOpen} />
             ) : (
-              <Proposals theme={theme} tasks={visible} act={act} onOpen={onOpen} />
+              <Inbox theme={theme} tasks={visible} act={act} onOpen={onOpen} />
             )}
           </>
         )}

@@ -3,14 +3,9 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, Pressable, Text, View } from "react-native";
+import { since } from "./attention";
 import type { Item } from "./data";
-import { priorityColor, shade, STATUS, statusColor, styles } from "./ui";
-
-function since(iso: string): string {
-  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  return minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`;
-}
+import { goldColor, priorityColor, shade, STATUS, statusColor, styles } from "./ui";
 
 /** A slow pulse behind tasks that need a person. Still when motion is reduced. */
 function Glow({ color, still }: { color: string; still: boolean }) {
@@ -57,72 +52,97 @@ export function Card(props: {
   onPress(): void;
 }) {
   const { theme, task } = props;
-  const { text, muted, row } = styles(theme);
+  const { text, muted } = styles(theme);
   const approved = task.phase?.name === "approved";
   // Until there are reviewer agents, a task in review waits for the person.
   const waitsForYou = task.status === "in_review" && task.phase?.name === "queued";
-  const alert = approved ? theme.colors.statusSuccess : theme.colors.statusWarning;
+  const alert = approved ? theme.colors.statusSuccess : goldColor(theme);
   const look = shade(theme, task.attention ? alert : statusColor(theme, task.status), task.attention ? "strong" : "card");
   // Muted theme text is too faint on a tinted card.
-  const meta = [muted, { color: theme.colors.foreground, opacity: 0.78 }];
+  const meta = [muted, { color: theme.colors.foreground, opacity: 0.78, flexShrink: 0 }];
+
+  // One line that says where the task stands. The message itself is read in the task or the Inbox.
+  const state = task.attention
+    ? { text: `${approved ? "Ready to merge" : "Needs input"} · ${since(task.attention.since)}`, color: alert, icon: "TriangleAlert" }
+    : task.waitingOn.length
+      ? { text: `Waits on ${task.waitingOn.join(", ")}` }
+      : task.next
+        ? { text: "Next", color: theme.colors.accent }
+        : task.phase
+          ? {
+              text: waitsForYou
+                ? "Waiting for your review"
+                : `${task.phase.name.replace(/_/g, " ")} (${task.phase.round}/${task.phase.maxRounds})`,
+            }
+          : null;
+
+  // Every card has the same three rows at the same height, whatever it has to say.
+  const line = { flexDirection: "row" as const, gap: 8, alignItems: "center" as const, height: 20, overflow: "hidden" as const };
+  const titleLine = Math.round((text.fontSize ?? 14) * 1.35);
+
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${task.key} ${task.title}`}
+      accessibilityLabel={`${task.key} ${task.title}${state ? `, ${state.text}` : ""}`}
       onPress={props.onPress}
       style={{
+        height: 2 * titleLine + 64,
         padding: 10,
-        gap: 6,
+        gap: 4,
         borderRadius: 8,
         backgroundColor: theme.colors.surface1,
         borderWidth: 1,
-        borderColor: props.selected ? theme.colors.foreground : look.borderColor,
+        borderColor: props.selected ? theme.colors.foreground : "transparent",
       }}
     >
       <View
         style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: 8, backgroundColor: look.backgroundColor }}
       />
       {task.attention ? <Glow color={alert} still={props.compact} /> : null}
-      <View style={{ flexDirection: "row", gap: 6 }}>
+      <View style={{ flexDirection: "row", gap: 6, height: 2 * titleLine }}>
         <Icon name={STATUS[task.status].icon} size={16} color={statusColor(theme, task.status)} />
-        <Text style={[text, { flex: 1 }]}>{task.title}</Text>
+        <Text style={[text, { flex: 1, lineHeight: titleLine }]} numberOfLines={2}>
+          {task.title}
+        </Text>
       </View>
-      {task.attention ? (
-        <View style={{ flexDirection: "row", gap: 6 }}>
-          <Icon name="TriangleAlert" size={14} color={alert} />
-          <Text style={{ color: alert, flex: 1 }} numberOfLines={2}>
-            {approved ? "Ready to merge" : task.attention.message} · {since(task.attention.since)}
-          </Text>
-        </View>
-      ) : null}
-      <View style={row}>
-        <Text style={meta}>{task.key}</Text>
+      <View style={line}>
+        <Text style={meta} numberOfLines={1}>
+          {task.key}
+        </Text>
         <Text
           style={[meta, { opacity: 1, paddingHorizontal: 6, borderRadius: 4, ...shade(theme, priorityColor(theme, task.priority), "strong") }]}
         >
           {task.priority}
         </Text>
-        {task.next ? <Text style={[muted, { color: theme.colors.accent }]}>Next</Text> : null}
-        {task.phase && !task.attention ? (
-          <Text style={meta}>
-            {waitsForYou ? "waiting for your review" : task.phase.name.replace(/_/g, " ")}
-            {waitsForYou ? "" : ` (${task.phase.round}/${task.phase.maxRounds})`}
-          </Text>
-        ) : null}
+        <View style={{ flex: 1 }} />
         {task.subtaskCount.total ? (
           <Text style={meta}>
             ☑ {task.subtaskCount.done}/{task.subtaskCount.total}
           </Text>
         ) : null}
-        {task.parent ? <Text style={meta}>part of {task.parent}</Text> : null}
-        {task.waitingOn.length ? <Text style={meta}>waits on {task.waitingOn.join(", ")}</Text> : null}
-        {task.agent ? <Text style={meta}>◐ {task.agent}</Text> : null}
+        {task.parent ? (
+          <Text style={[meta, { flexShrink: 1 }]} numberOfLines={1}>
+            part of {task.parent}
+          </Text>
+        ) : null}
+        {task.agent ? <Icon name="Bot" size={14} color={theme.colors.foregroundMuted} /> : null}
         {task.prUrl ? <Icon name="GitPullRequest" size={14} color={theme.colors.foregroundMuted} /> : null}
-        {task.labels.map((label) => (
-          <Text key={label} style={[meta, { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 4, paddingHorizontal: 4 }]}>
+      </View>
+      <View style={line}>
+        {state ? (
+          <View style={{ flexDirection: "row", gap: 4, alignItems: "center", flexShrink: 0, maxWidth: "100%" }}>
+            {state.icon ? <Icon name={state.icon} size={13} color={state.color} /> : null}
+            <Text style={[meta, state.color ? { color: state.color, opacity: 1, fontWeight: "600" }  : null]} numberOfLines={1}>
+              {state.text}
+            </Text>
+          </View>
+        ) : null}
+        {task.labels.slice(0, 2).map((label) => (
+          <Text key={label} numberOfLines={1} style={[meta, { flexShrink: 1, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 4, paddingHorizontal: 4 }]}>
             {label}
           </Text>
         ))}
+        {task.labels.length > 2 ? <Text style={meta}>+{task.labels.length - 2}</Text> : null}
       </View>
     </Pressable>
   );

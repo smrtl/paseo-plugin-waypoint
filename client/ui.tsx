@@ -15,12 +15,18 @@ export const STATUS: Record<Status, { label: string; icon: string }> = {
 };
 
 export function statusColor(theme: PluginTheme, status: Status): string {
-  const { statusWarning, statusSuccess, foregroundMuted } = theme.colors;
-  if (status === "in_progress") return statusWarning;
+  const { statusSuccess, foregroundMuted } = theme.colors;
+  // Violet keeps work in progress clearly apart from the gold of "needs input".
+  if (status === "in_progress") return theme.appearance === "light" ? "#6d4fd0" : "#a78bfa";
   // Themes have no blue, and the accent is often the same green as success.
   if (status === "in_review") return theme.appearance === "light" ? "#1f6fc4" : "#4c9ee8";
   if (status === "done") return statusSuccess;
   return foregroundMuted;
+}
+
+/** For what waits on a person. Themes only have an orange-brown warning color. */
+export function goldColor(theme: PluginTheme): string {
+  return theme.appearance === "light" ? "#b58900" : "#ffc814";
 }
 
 export function priorityColor(theme: PluginTheme, priority: Priority): string {

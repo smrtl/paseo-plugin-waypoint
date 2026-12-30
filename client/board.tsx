@@ -41,7 +41,7 @@ function ColumnTitle({ theme, status, count }: { theme: PluginTheme; status: Sta
   const color = statusColor(theme, status);
   return (
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-      <View style={{ flexDirection: "row", gap: 6, alignItems: "center", paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12, borderWidth: 1, ...shade(theme, color, "strong") }}>
+      <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
         <Icon name={STATUS[status].icon} size={14} color={color} />
         <Text style={[text, { fontWeight: "600" }]}>{STATUS[status].label}</Text>
       </View>

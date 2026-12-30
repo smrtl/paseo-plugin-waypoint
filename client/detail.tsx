@@ -9,6 +9,7 @@ import { PRIORITIES, STATUSES, SUBTASK_STATUSES, type Actor, type Priority } fro
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import type { TaskDetail } from "../shared/views";
+import { AttentionBox } from "./attention";
 import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
 import { Button, Check, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles } from "./ui";
@@ -83,9 +84,7 @@ function Body(props: {
 
   const statuses = (sub ? SUBTASK_STATUSES : STATUSES).filter((s) => s !== "proposed");
   const attention = task.attention;
-  const retryable = attention && !["question", "permission", "max_rounds", "awaiting_merge", "other"].includes(attention.reason);
-  const resolve = (action: "retry" | "rework" | "todo" | "cancel") =>
-    act("task.attention.resolve", { key, action, comment: reply || undefined });
+  const resolve = (action: "rework") => act("task.attention.resolve", { key, action, comment: reply || undefined });
   // A task waits only for tasks at its own level.
   const candidates = siblings.filter(
     (t) =>
@@ -130,7 +129,10 @@ function Body(props: {
         {task.phase && !attention ? <Text style={muted}>{task.phase.name.replace(/_/g, " ")}</Text> : null}
       </View>
 
+      {attention ? <AttentionBox key={attention.since} theme={theme} taskId={task.id} attention={attention} act={act} /> : null}
+
       {sub ? null : (
+        <Section theme={theme} title="Labels">
         <Editable
           theme={theme}
           label="Labels, separated by commas"
@@ -144,28 +146,11 @@ function Body(props: {
                 {label}
               </Text>
             ))}
-            {task.labels.length ? null : <Text style={muted}>No labels</Text>}
+            {task.labels.length ? null : <Text style={muted}>None. Press to add some.</Text>}
           </View>
         </Editable>
+        </Section>
       )}
-
-      {attention ? (
-        <View style={{ gap: 8, padding: 10, borderRadius: 8, borderWidth: 2, borderColor: theme.colors.statusWarning }}>
-          <Text style={text}>⚠ {attention.message}</Text>
-          <Field key={sent} theme={theme} label="Reply or instructions" onChange={setReply} />
-          <View style={row}>
-            {attention.reason !== "awaiting_merge" && attention.reason !== "permission" ? (
-              <Button theme={theme} selected label="Answer and resume" onPress={() => used(act("task.attention.answer", { key, text: reply }))} />
-            ) : null}
-            {retryable ? <Button theme={theme} label="Retry" onPress={() => resolve("retry")} /> : null}
-            {attention.reason === "awaiting_merge" ? (
-              <Button theme={theme} label="Send back to rework" onPress={() => used(resolve("rework"))} />
-            ) : null}
-            <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
-            <Button theme={theme} danger label="Cancel task" onPress={() => resolve("cancel")} />
-          </View>
-        </View>
-      ) : null}
 
       {task.status === "in_review" && !attention && task.execution?.attachment?.role !== "reviewer" ? (
         <Section theme={theme} title="Review">
@@ -188,7 +173,7 @@ function Body(props: {
 
       <Section theme={theme} title="Description">
         <Editable theme={theme} label="Description (Markdown)" value={task.description} multiline textStyle={text} startEditing={props.editing} onSave={(description) => save({ description })}>
-          {task.description ? <Markdown>{task.description}</Markdown> : <Text style={muted}>None. Press twice to add one.</Text>}
+          {task.description ? <Markdown>{task.description}</Markdown> : <Text style={muted}>None. Press to add one.</Text>}
         </Editable>
       </Section>
       <Section theme={theme} title="Acceptance criteria">
@@ -265,19 +250,23 @@ function Body(props: {
               );
             })}
           </View>
-          <Text style={muted}>
-            {task.execution?.attachment
-              ? `${task.execution.attachment.role} attached${task.execution.attachment.adopted ? ", adopted" : ""}`
-              : "No agent attached"}
-            {task.execution?.branch ? ` · ${task.execution.branch}` : ""}
-          </Text>
-          <View style={row}>
-            {task.execution?.attachment && task.execution.attachment.provisioned !== false && navigation ? (
-              <Button theme={theme} label="Open agent" onPress={() => navigation.openAgent({ agentId: task.execution!.attachment!.session })} />
-            ) : null}
-            {task.execution?.attachment ? <Button theme={theme} label="Detach" onPress={() => act("task.detach", { key })} /> : null}
-            {task.prUrl ? <ExternalLink href={task.prUrl}>Pull request</ExternalLink> : null}
-          </View>
+          {task.execution?.attachment ? (
+            <View style={{ gap: 8, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border }}>
+              <Text style={muted}>
+                {task.execution.attachment.role} attached{task.execution.attachment.adopted ? ", adopted" : ""}
+                {task.execution.branch ? ` · ${task.execution.branch}` : ""}
+              </Text>
+              <View style={row}>
+                {task.execution.attachment.provisioned !== false && navigation ? (
+                  <Button theme={theme} label="Open agent" onPress={() => navigation.openAgent({ agentId: task.execution!.attachment!.session })} />
+                ) : null}
+                <Button theme={theme} label="Detach" onPress={() => act("task.detach", { key })} />
+              </View>
+            </View>
+          ) : (
+            <Text style={muted}>No agent attached{task.execution?.branch ? ` · ${task.execution.branch}` : ""}</Text>
+          )}
+          {task.prUrl ? <ExternalLink href={task.prUrl}>Pull request</ExternalLink> : null}
         </Section>
       )}
 
