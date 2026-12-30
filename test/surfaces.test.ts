@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { request } from "node:http";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -213,6 +214,22 @@ describe("surfaces", () => {
       body: JSON.stringify({ op: "project.list", surface: "ui" }),
     });
     expect(asApp.status).toBe(400);
+  });
+
+  it("keeps a character whole when its bytes arrive in two parts", async () => {
+    const { url, token } = JSON.parse(readFileSync(join(dir, "bridge.json"), "utf8"));
+    const title = "Grüße 👋";
+    const body = Buffer.from(JSON.stringify({ op: "task.create", input: { title }, surface: "cli" }));
+    // In the middle of the ü.
+    const at = body.indexOf("ü") + 1;
+    await new Promise<void>((resolve, reject) => {
+      const sent = request(`${url}/call`, { method: "POST", headers: { authorization: `Bearer ${token}` } }, (response) => {
+        response.resume().on("end", resolve);
+      });
+      sent.on("error", reject);
+      sent.write(body.subarray(0, at), () => setTimeout(() => sent.end(body.subarray(at)), 50));
+    });
+    await expect(call("task.get", { key: "ONE-1" }, app)).resolves.toMatchObject({ title });
   });
 
   it("serves MCP", async () => {
