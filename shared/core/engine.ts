@@ -98,8 +98,10 @@ export function decide(input: {
       continue;
     }
     if (!attachment) {
-      // Nobody attached: give it a fresh agent.
-      if (wanted && !task.attention) fill(wanted === "reviewer" ? "review" : "resume", task);
+      if (task.attention) continue;
+      // Nobody attached: give it a fresh agent. An approval needs none, only a person to merge.
+      if (wanted) fill(wanted === "reviewer" ? "review" : "resume", task);
+      else if (task.status === "in_review" && settings.mergeMode === "manual") act("await_merge", task);
       continue;
     }
     const seen = observed.get(task.id);

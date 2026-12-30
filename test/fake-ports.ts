@@ -50,6 +50,7 @@ export class FakeWorld {
         const agent = this.agents.get(session)!;
         agent.inbox.push(text);
         agent.state = "working";
+        agent.lastActivityAt = null;
       }),
     lastActivity: async (session) => (this.agents.has(session) ? "Working on it" : null),
     answerPermission: async (session, requestId, allow) => {
@@ -75,7 +76,8 @@ export class FakeWorld {
       }),
     archive: async (id) => {
       if (this.archiveRefusal) return this.archiveRefusal;
-      this.spaces.get(id)!.archived = true;
+      const space = this.spaces.get(id);
+      if (space) space.archived = true;
       return null;
     },
   };

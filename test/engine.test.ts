@@ -641,6 +641,41 @@ describe("merging", () => {
     expect(world.deleted).toEqual([]);
   });
 
+  it("says so when a pull request is closed while waiting to be merged", async () => {
+    const { id, pr } = await approve("manual");
+    await finishTurn(id);
+    pr.state = "closed";
+    await tick(MINUTE);
+    expect(task(id).attention).toMatchObject({ reason: "pr_closed" });
+    // Retrying cannot bring an approval of a closed pull request back to life.
+    run((s, c) => retryAttention(s, c, id));
+    await tick(MINUTE);
+    await tick(MINUTE);
+    expect(task(id).attention).toMatchObject({ reason: "pr_closed" });
+  });
+
+  it("raises a closed pull request after the question that was in the way", async () => {
+    const id = add("a");
+    await tick();
+    const url = await openPr(id);
+    engine.requestInput(attached(id).session, "?");
+    world.prs.get(url)!.state = "closed";
+    await tick(MINUTE);
+    expect(task(id).attention).toMatchObject({ reason: "question" });
+    run((s, c) => answer(s, c, id, "Carry on"));
+    await tick(MINUTE);
+    expect(task(id).attention).toMatchObject({ reason: "pr_closed" });
+  });
+
+  it("asks for the merge again after the reviewer was detached", async () => {
+    const { id } = await approve("manual");
+    await finishTurn(id);
+    run((s, c) => detach(s, c, id));
+    run((s, c) => retryAttention(s, c, id));
+    await tick();
+    expect(task(id).attention).toMatchObject({ reason: "awaiting_merge" });
+  });
+
   it("starts a reopened task on a fresh branch and pull request", async () => {
     const { id } = await approve();
     await finishTurn(id);

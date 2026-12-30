@@ -477,9 +477,14 @@ export class Engine {
         const event = pr.conflict ? "conflict" : "checks_failed";
         this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, event, pr.failing));
       }
-    } else if (this.prStates.get(url) !== pr.state) {
-      // Each change is acted on once, so a person can resolve a closed PR.
+    } else if (this.prStates.get(url) !== pr.state || (pr.state === "closed" && verdict === "approved")) {
+      // Each change is acted on once, so a person can resolve a closed PR. An approval of one
+      // that stays closed leads nowhere, though, so that is said again.
       this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, pr.state as "merged" | "closed"));
+      // A closed one that could not be raised yet, because of another question, is raised later.
+      const task = this.deps.service.getTask(taskId);
+      const later = pr.state === "closed" && !!task.attention && task.attention.reason !== "pr_closed";
+      if (later) return;
     }
     this.prStates.set(url, pr.state);
   }

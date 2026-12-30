@@ -1,0 +1,379 @@
+// Random events, restarts and failures against the whole engine (plan M8). Each seed replays exactly.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openSqlite } from "../server/adapters/sqlite";
+import { Engine } from "../server/engine/engine";
+import { answer, detach, flag, forceDone, retry, sendBackToRework, setStatus } from "../shared/core/manual";
+import type { Task } from "../shared/core/model";
+import { Service, type Command } from "../shared/core/service";
+import { createTask } from "../shared/core/tasks";
+import { FakeWorld, openPullRequest } from "./fake-ports";
+import { person } from "./support";
+
+const SEEDS = Number(process.env.WAYPOINT_SEEDS ?? 60);
+const STEPS = 250;
+const MINUTE = 60_000;
+
+/** A small seeded generator (mulberry32). */
+function random(seed: number) {
+  let a = seed;
+  const next = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    chance: (p: number) => next() < p,
+    below: (n: number) => Math.floor(next() * n),
+    pick: <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)],
+  };
+}
+
+let dir: string;
+let storage: ReturnType<typeof openSqlite>;
+const logged: string[] = [];
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "waypoint-random-"));
+  logged.length = 0;
+  vi.spyOn(console, "error").mockImplementation((...args) => void logged.push(args.join(" ")));
+});
+
+afterEach(() => {
+  storage.close();
+  rmSync(dir, { recursive: true, force: true });
+  vi.restoreAllMocks();
+});
+
+async function simulate(seed: number) {
+  const rng = random(seed);
+  storage = openSqlite(join(dir, `${seed}.db`));
+  let clock = Date.parse("2026-01-01T00:00:00Z");
+  let ids = 0;
+  let commits = 0;
+  const trace: string[] = [];
+  const violations: string[] = [];
+  const reviewed = new Set<string>();
+  const world = new FakeWorld();
+  let service: Service;
+  let engine: Engine;
+
+  // No second agent may be given work in a workspace where one is still working.
+  const alone = (workspace: string, session: string) => {
+    for (const [other, agent] of world.agents) {
+      if (other !== session && agent.workspace === workspace && agent.state === "working") {
+        violations.push(`two agents working in ${workspace}: ${other} and ${session}`);
+      }
+    }
+  };
+  const { start, send } = world.ports.runtime;
+  world.ports.runtime.start = async (input) => {
+    alone(input.workspace, input.session);
+    return start(input);
+  };
+  world.ports.runtime.send = async (session, text) => {
+    alone(world.agents.get(session)?.workspace ?? "", session);
+    return send(session, text);
+  };
+  let byHand = false;
+  const { merge } = world.ports.forge;
+  world.ports.forge.merge = async (repo, url, method, sha) => {
+    // Only a person may merge commits that no reviewer approved.
+    if (!byHand && !reviewed.has(`${url} ${sha}`)) violations.push(`merged ${sha} of ${url} unreviewed`);
+    return merge(repo, url, method, sha);
+  };
+
+  const build = () => {
+    service = new Service(storage, () => new Date(clock).toISOString(), () => `id${++ids}`);
+    engine = new Engine({
+      service,
+      ...world.ports,
+      now: () => clock,
+      newSessionId: () => `session-${++ids}`,
+      newWorkspaceId: () => `wks-${++ids}`,
+    });
+  };
+  build();
+  const projectId = service!.createProject(person, { paseoProjectId: "p", name: "P", prefix: "PRJ" }).id;
+  service!.updatePreset(person, "Developer", { provider: "claude/m" });
+  service!.updatePreset(person, "Reviewer", { provider: "claude/r" });
+  service!.updateProject(person, projectId, {
+    settings: { maxAgents: 1 + rng.below(3), maxRounds: 1 + rng.below(3), mergeMode: rng.pick(["manual", "auto"]) },
+  });
+  engine!.start(projectId);
+
+  const tasks = () => service.listTasks(projectId);
+  const run = (command: Command<object>) => service.execute(projectId, person, command);
+  const prOf = (task: Task) => (task.execution?.prUrl ? world.prs.get(task.execution.prUrl) : undefined);
+  const taskOf = (session: string) => tasks().find((t) => t.execution?.attachment?.session === session);
+  const note = (text: string) => trace.push(text);
+
+  /** Refusals are part of the game; anything else is a bug. */
+  const attempt = async (what: string, action: () => unknown) => {
+    try {
+      await action();
+      note(what);
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof ReferenceError) throw error;
+      note(`${what}: refused, ${(error as Error).message}`);
+    }
+  };
+
+  /** What a well behaved agent does with its turn. */
+  const work = async (session: string, approves: boolean) => {
+    const task = taskOf(session);
+    const agent = world.agents.get(session)!;
+    if (!task) return void (agent.state = "idle");
+    const attachment = task.execution!.attachment!;
+    if (attachment.role === "developer") {
+      await attempt(`${task.key} developer reports`, async () => {
+        if (!task.execution!.prUrl) {
+          const url = `https://forge.test/pr/${task.key}-${++commits}`;
+          world.prs.set(url, openPullRequest(url, task.execution!.branch!));
+          await engine.setPullRequest(task.id, url, { kind: "agent", session });
+        }
+        const pr = prOf(service.getTask(task.id))!;
+        pr.sha = world.head = `c${++commits}`;
+        pr.conflict = false;
+        pr.checks = "passed";
+        await engine.requestReview(session, "Done");
+      });
+    } else {
+      const verdict = approves ? "approved" : "changes_requested";
+      await attempt(`${task.key} reviewer: ${verdict}`, async () => {
+        await engine.submitReview(
+          session,
+          verdict,
+          approves ? [] : [{ id: "F1", severity: "blocking", location: "a", text: "no" }],
+        );
+        const approved = service.getTask(task.id).execution!.currentReview;
+        if (approves) reviewed.add(`${task.execution!.prUrl} ${approved?.head}`);
+      });
+    }
+  };
+
+  const tick = async (after: number) => {
+    clock += after;
+    await engine.tick();
+  };
+
+  const events: [weight: number, run: () => unknown][] = [
+    [30, () => tick(rng.pick([1000, 15_000, MINUTE, 3 * MINUTE, 11 * MINUTE]))],
+    [
+      8,
+      async () => {
+        if (tasks().length >= 8) return;
+        await attempt("add a task", () => run((s, c) => createTask(s, c, { title: "t", status: "todo" })));
+      },
+    ],
+    [
+      22,
+      async () => {
+        const working = [...world.agents].filter(([, a]) => a.state === "working");
+        if (!working.length) return;
+        const [session, agent] = rng.pick(working);
+        await work(session, rng.chance(0.6));
+        // Sometimes the turn goes on after the report.
+        if (rng.chance(0.75)) agent.state = "idle";
+      },
+    ],
+    [
+      10,
+      () => {
+        const agents = [...world.agents];
+        if (!agents.length) return;
+        const [session, agent] = rng.pick(agents);
+        const what = rng.pick(["stops", "crashes", "vanishes", "asks", "asks you", "goes quiet", "answered"]);
+        note(`${session} ${what}`);
+        if (what === "stops" && agent.state === "working") agent.state = "idle";
+        if (what === "crashes" && agent.state === "working") agent.state = "error";
+        if (what === "vanishes") world.agents.delete(session);
+        if (what === "asks" && agent.state === "working") {
+          agent.permission = { id: `p${++ids}`, title: "Bash", detail: "x", answerable: true };
+        }
+        if (what === "answered") agent.permission = null;
+        if (what === "goes quiet" && agent.state === "working") agent.lastActivityAt = clock - 60 * MINUTE;
+        if (what === "asks you") return attempt(`${session} request_input`, () => engine.requestInput(session, "?"));
+      },
+    ],
+    [
+      14,
+      async () => {
+        const all = tasks();
+        if (!all.length) return;
+        const task = rng.pick(all);
+        const id = task.id;
+        const action = rng.pick([
+          "answer",
+          "retry",
+          "rework",
+          "todo",
+          "backlog",
+          "cancel",
+          "flag",
+          "detach",
+          "force done",
+          "merge now",
+          "allow",
+        ]);
+        await attempt(`person: ${action} ${task.key} (${task.status})`, async () => {
+          if (action === "answer") run((s, c) => answer(s, c, id, "go on"));
+          if (action === "retry") run((s, c) => retry(s, c, id));
+          if (action === "rework") run((s, c) => sendBackToRework(s, c, id, "again"));
+          if (action === "todo" || action === "backlog") {
+            run((s, c) => setStatus(s, c, { id, to: action, surface: "ui" }));
+          }
+          // Rarely, or there would be little left to watch.
+          if (action === "cancel" && rng.chance(0.3)) {
+            run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui" }));
+          }
+          if (action === "flag") run((s, c) => flag(s, c, id, "look"));
+          if (action === "detach") run((s, c) => detach(s, c, id));
+          if (action === "force done" && rng.chance(0.2)) {
+            run((s, c) => forceDone(s, c, { id, surface: "ui", closePr: rng.chance(0.5) }));
+          }
+          if (action === "merge now") {
+            byHand = true;
+            await engine.mergeNow(id).finally(() => (byHand = false));
+          }
+          const asked = world.agents.get(task.execution?.attachment?.session ?? "")?.permission;
+          if (action === "allow" && asked) await engine.answerPermission(id, asked.id, true);
+        });
+      },
+    ],
+    [
+      8,
+      () => {
+        const open = [...world.prs.values()].filter((pr) => pr.state === "open");
+        if (!open.length) return;
+        const pr = rng.pick(open);
+        const what = rng.pick(["conflict", "failed", "pending", "blocked", "ready", "pushed", "merged", "closed"]);
+        note(`${pr.url} ${what}`);
+        if (what === "conflict") pr.conflict = true;
+        if (what === "failed") pr.checks = "failed";
+        if (what === "pending") pr.checks = "pending";
+        if (what === "blocked") pr.blocked = true;
+        if (what === "ready") Object.assign(pr, { conflict: false, checks: "passed", blocked: false });
+        if (what === "pushed") pr.sha = `c${++commits}`;
+        if (what === "merged" && rng.chance(0.5)) pr.state = "merged";
+        if (what === "closed" && rng.chance(0.3)) pr.state = "closed";
+      },
+    ],
+    [
+      8,
+      () => {
+        const step = rng.pick(["workspace", "start", "send", "merge"]);
+        const when = rng.pick(["before", "after"] as const);
+        if (rng.chance(0.5)) world.failures.clear();
+        else world.failures.set(step, when);
+        note(`failures: ${[...world.failures]}`);
+      },
+    ],
+    [
+      4,
+      () => {
+        note("restart");
+        build();
+      },
+    ],
+    [
+      3,
+      () => {
+        const action = rng.pick(["start", "start", "pause", "stop"] as const);
+        note(`automation: ${action}`);
+        engine[action](projectId);
+      },
+    ],
+    [
+      1,
+      () => {
+        const id = rng.pick([...world.spaces.keys(), ""]);
+        if (!id) return;
+        note(`workspace ${id} is lost`);
+        world.spaces.get(id)!.archived = true;
+        for (const [session, agent] of world.agents) if (agent.workspace === id) world.agents.delete(session);
+      },
+    ],
+  ];
+  const total = events.reduce((sum, [weight]) => sum + weight, 0);
+
+  const check = () => {
+    for (const task of tasks()) {
+      if (task.attention && task.status !== "in_progress" && task.status !== "in_review") {
+        violations.push(`${task.key} needs input while ${task.status}`);
+      }
+      if (task.status === "done" && task.execution?.prUrl && prOf(task)!.state !== "merged") {
+        const forced = service.activity(projectId, task.id).some((a) => a.kind === "manual_override");
+        if (!forced) violations.push(`${task.key} is done without a merge`);
+      }
+    }
+    const spaces = tasks().flatMap((t) => (t.execution?.attachment ? [t.execution.attachment.workspace] : []));
+    if (new Set(spaces).size !== spaces.length) violations.push("a workspace is attached twice");
+  };
+  const report = () => `seed ${seed}\n${trace.slice(-60).join("\n")}`;
+
+  for (let step = 0; step < STEPS && !violations.length; step++) {
+    let at = rng.below(total);
+    const [, event] = events.find(([weight]) => (at -= weight) < 0)!;
+    await event();
+    check();
+  }
+  expect(violations, report()).toEqual([]);
+
+  // The trouble stops, people answer and agents behave: everything has to finish.
+  note("--- recovery");
+  world.failures.clear();
+  engine!.start(projectId);
+  const open = () => tasks().filter((t) => t.status !== "done" && t.status !== "cancelled");
+  for (let round = 0; round < 150 && open().length && !violations.length; round++) {
+    for (const pr of world.prs.values()) Object.assign(pr, { conflict: false, checks: "passed", blocked: false });
+    for (const task of open()) {
+      const id = task.id;
+      if (task.status === "backlog") run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+      const reason = task.attention?.reason;
+      if (!reason) continue;
+      await attempt(`recover ${task.key} from ${reason}`, async () => {
+        const pr = prOf(task);
+        if (reason === "awaiting_merge") {
+          byHand = true;
+          await engine.mergeNow(id).finally(() => (byHand = false));
+        } else if (reason === "permission") {
+          const agent = world.agents.get(task.execution!.attachment!.session);
+          if (agent) agent.permission = null;
+        } else if (reason === "question" || reason === "max_rounds") {
+          run((s, c) => answer(s, c, id, "go on"));
+        } else {
+          if (pr?.state === "closed") pr.state = "open";
+          run((s, c) => retry(s, c, id));
+        }
+      });
+    }
+    await tick(13 * MINUTE);
+    for (const [session, agent] of [...world.agents]) {
+      if (agent.state !== "working") continue;
+      agent.lastActivityAt = null;
+      agent.permission = null;
+      await work(session, true);
+      agent.state = "idle";
+    }
+    await tick(MINUTE);
+    check();
+  }
+
+  expect(violations, report()).toEqual([]);
+  const stuck = open().map(
+    (t) =>
+      `${t.key} ${t.status} ${t.attention?.reason} ${t.execution?.attachment?.role} ${JSON.stringify(t.execution?.currentReview)} pr=${JSON.stringify(prOf(t))} seen=${world.agents.get(t.execution?.attachment?.session ?? "")?.state}`,
+  );
+  expect(stuck, `${report()}\n${JSON.stringify(engine!.status(projectId).errors)}`).toEqual([]);
+  // Errors from injected failures are expected; a refused command inside the engine is not.
+  const unexpected = logged.filter((line) => !/ failed$|no longer|not ended its turn/.test(line));
+  expect(unexpected, report()).toEqual([]);
+}
+
+describe("random events, restarts and failures", () => {
+  it.each(Array.from({ length: SEEDS }, (_, i) => i + 1))("keeps the invariants, seed %i", simulate, 30_000);
+});
