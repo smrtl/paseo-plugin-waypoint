@@ -175,6 +175,8 @@ function Row(props: {
   ).current;
   return (
     <Animated.View
+      // A row is not background, even between its parts.
+      onStartShouldSetResponder={() => true}
       onLayout={(e) => props.onHeight(e.nativeEvent.layout.height + 4)}
       style={{
         flexDirection: "row",

@@ -299,19 +299,20 @@ export function Tracker(props: {
   // Left out when empty, so that it takes no room.
   const hasAbove = !!(creating || failed || loading || activeOf(filters).length);
   const content = (
-    <View style={{ flex: 1, minHeight: 0, paddingRight: floating && !onBoard ? drawerWidth : 0 }}>
+    <View
+      style={{ flex: 1, minHeight: 0, paddingRight: floating && !onBoard ? drawerWidth : 0 }}
+      // On the board and the backlog, a press on the background closes the task panel. Whatever
+      // can be pressed there keeps its press.
+      onStartShouldSetResponder={() => floating && !shownPage && tab !== "inbox"}
+      onResponderRelease={() => setOpen(null)}
+    >
       {shownPage ? (
         <ScrollView key={shownPage.label} style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 16 }}>
           {shownPage.content(() => setPage(null))}
         </ScrollView>
       ) : tab === "board" && !asList ? (
         // Columns fill the height and scroll on their own.
-        <View
-          style={{ flex: 1, minHeight: 0, padding: margin, gap: 12 }}
-          // A press on the background closes the task panel. Cards and buttons keep theirs.
-          onStartShouldSetResponder={() => floating}
-          onResponderRelease={() => setOpen(null)}
-        >
+        <View style={{ flex: 1, minHeight: 0, padding: margin, gap: 12 }}>
           {/* Its own presses end here: a text box would otherwise count as background. */}
           {hasAbove ? (
             <View onStartShouldSetResponder={() => true} style={{ gap: 12, paddingRight: floating ? drawerWidth - margin : 0 }}>
