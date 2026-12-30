@@ -136,6 +136,16 @@ describe("starting work", () => {
     expect(live()).toHaveLength(4);
   });
 
+  it("forgets an error once nothing tries the step any more", async () => {
+    const id = add("a");
+    world.forgeProblem = "no access";
+    await tick();
+    expect(engine.status(projectId).errors).toHaveLength(1);
+    run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui" }));
+    await tick();
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
   it("starts nothing while paused, without a model, or without gh", async () => {
     const id = add("a");
     engine.pause(projectId);

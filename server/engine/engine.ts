@@ -30,6 +30,7 @@ const PR_POLL_MS = 30_000;
 const CHECK_FORGE_MS = 60_000;
 const ARCHIVE_RETRIES = [60_000, 300_000, 900_000];
 const ENGINE: Actor = { kind: "engine" };
+type ErrorSource = "action" | "observe" | "effect" | "cleanup" | "pr";
 
 export interface EngineDeps {
   service: Service;
@@ -48,9 +49,12 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export class Engine {
   private observed = new Map<string, Observation>();
   private readonly idleSince = new Map<string, number>();
+  /** By project, then by `source:taskId`. */
   private readonly errors = new Map<string, Map<string, string>>();
   private readonly prStates = new Map<string, PullRequest["state"]>();
   private readonly archiveTries = new Map<number, { count: number; after: number }>();
+  /** So that a failure repeated every pass is logged once. */
+  private readonly logged = new Map<string, string>();
   private readonly forgeChecked = new Map<string, { at: number; problem: string | null }>();
   private lastPrPoll = 0;
   private lastTick: number | null = null;
@@ -99,6 +103,8 @@ export class Engine {
       const tasks = new Map(service.listTasks(project.id).map((t) => [t.id, t]));
       const active = [...tasks.values()].filter((t) => isActive(t, this.observed.get(t.id))).length;
       const free = Math.max(0, Math.min(project.settings.maxAgents - active, MAX_AGENTS_PER_HOST - hostActive));
+      // What is still wrong is reported again below.
+      this.clearErrors(project.id, "action");
       const actions = decide({ project, tasks, observed: this.observed, now: this.deps.now(), free });
       for (const action of actions) {
         if (action.type === "start" || action.type === "resume") hostActive += 1;
@@ -107,9 +113,8 @@ export class Engine {
         if (!fresh) break;
         try {
           await this.perform(fresh, action);
-          this.clearError(project.id, action.taskId);
         } catch (error) {
-          this.setError(project.id, action.taskId, message(error));
+          this.setError(project.id, "action", action.taskId, message(error));
         }
       }
     }
@@ -126,6 +131,7 @@ export class Engine {
         if (!attachment || attachment.provisioned === false) continue;
         try {
           const seen = await runtime.observe(attachment.session);
+          this.clearErrors(project.id, "observe", task.id);
           let idleSince: number | null = null;
           if (seen.state === "idle" || seen.state === "error") {
             idleSince = this.idleSince.get(attachment.session) ?? now();
@@ -136,7 +142,7 @@ export class Engine {
             changed.push([project.id, task.id]);
           }
         } catch (error) {
-          this.setError(project.id, task.id, message(error));
+          this.setError(project.id, "observe", task.id, message(error));
         }
       }
     }
@@ -326,8 +332,9 @@ export class Engine {
     for (const pending of service.pendingEffects()) {
       try {
         if (await this.runEffect(pending)) service.completeEffect(pending.id);
+        this.clearErrors(pending.projectId, "effect", pending.effect.taskId);
       } catch (error) {
-        this.setError(pending.projectId, pending.effect.taskId, message(error));
+        this.setError(pending.projectId, "effect", pending.effect.taskId, message(error));
       }
     }
   }
@@ -355,7 +362,7 @@ export class Engine {
     if (!refusal) return true;
     const count = (tries?.count ?? 0) + 1;
     if (count > ARCHIVE_RETRIES.length) {
-      this.setError(projectId, effect.taskId, `The workspace was left in place: ${refusal}`);
+      this.setError(projectId, "cleanup", effect.taskId, `The workspace was left in place: ${refusal}`);
       return true;
     }
     this.archiveTries.set(id, { count, after: now() + ARCHIVE_RETRIES[count - 1] });
@@ -372,6 +379,7 @@ export class Engine {
         if (!url || task.status === "done" || task.status === "cancelled" || task.status === "proposed") continue;
         try {
           const { state } = await forge.pullRequest(await this.repositoryOf(project), url);
+          this.clearErrors(project.id, "pr", task.id);
           // Each change is acted on once, so a person can resolve a closed PR.
           if (this.prStates.get(url) === state) continue;
           if (state !== "open") {
@@ -379,7 +387,7 @@ export class Engine {
           }
           this.prStates.set(url, state);
         } catch (error) {
-          this.setError(project.id, task.id, message(error));
+          this.setError(project.id, "pr", task.id, message(error));
         }
       }
     }
@@ -484,8 +492,8 @@ export class Engine {
       // Unfinished work resumes before anything new starts.
       queue: keys([...all.filter((t) => this.waitsToResume(t)).sort(compareReady), ...readyTasks(tasks)]),
       lastTick: this.lastTick === null ? null : new Date(this.lastTick).toISOString(),
-      errors: [...(this.errors.get(projectId) ?? [])].map(([id, text]) => ({
-        key: tasks.get(id)?.key ?? null,
+      errors: [...(this.errors.get(projectId) ?? [])].map(([at, text]) => ({
+        key: tasks.get(at.slice(at.indexOf(":") + 1))?.key ?? null,
         message: text,
       })),
     };
@@ -497,14 +505,19 @@ export class Engine {
     return !attachment || (!attachment.adopted && !attachment.awaiting && attachment.provisioned !== false);
   }
 
-  private setError(projectId: string, taskId: string, text: string): void {
+  private setError(projectId: string, source: ErrorSource, taskId: string, text: string): void {
     const errors = this.errors.get(projectId) ?? new Map<string, string>();
-    if (errors.get(taskId) !== text) console.error(`Waypoint engine: ${taskId}: ${text}`);
-    errors.set(taskId, text);
+    const at = `${source}:${taskId}`;
+    if (this.logged.get(at) !== text) console.error(`Waypoint engine: ${taskId}: ${text}`);
+    this.logged.set(at, text);
+    errors.set(at, text);
     this.errors.set(projectId, errors);
   }
 
-  private clearError(projectId: string, taskId: string): void {
-    this.errors.get(projectId)?.delete(taskId);
+  private clearErrors(projectId: string, source: ErrorSource, taskId?: string): void {
+    const errors = this.errors.get(projectId);
+    for (const at of errors?.keys() ?? []) {
+      if (taskId ? at === `${source}:${taskId}` : at.startsWith(`${source}:`)) errors!.delete(at);
+    }
   }
 }
