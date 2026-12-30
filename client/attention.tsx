@@ -91,32 +91,31 @@ export function AttentionBox(props: {
           <Button theme={theme} label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
         ) : null}
       </View>
-      <DangerFold theme={theme}>
+      <MoreActions theme={theme}>
         <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
         <Button theme={theme} danger label="Cancel task" onPress={() => resolve("cancel")} />
-      </DangerFold>
+      </MoreActions>
     </View>
   );
 }
 
 /** Closed until asked for, so that what throws work away is not hit by accident. */
-function DangerFold({ theme, children }: { theme: PluginTheme; children: React.ReactNode }) {
+function MoreActions({ theme, children }: { theme: PluginTheme; children: React.ReactNode }) {
   const { muted, row } = styles(theme);
   const [open, setOpen] = useState(false);
-  const color = theme.colors.statusDanger;
   return (
-    <View style={open ? { borderWidth: 1, borderColor: color, borderRadius: 8 } : null}>
+    <View style={{ gap: 4 }}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Danger zone"
+        accessibilityLabel="More actions"
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen((v) => !v)}
-        style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, paddingVertical: 4, paddingHorizontal: open ? 10 : 0 }}
+        style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, paddingVertical: 4 }}
       >
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={open ? color : theme.colors.foregroundMuted} />
-        <Text style={[muted, open ? { color, fontWeight: "700" } : null]}>Danger zone</Text>
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />
+        <Text style={muted}>More actions</Text>
       </Pressable>
-      {open ? <View style={[row, { padding: 10, paddingTop: 4 }]}>{children}</View> : null}
+      {open ? <View style={row}>{children}</View> : null}
     </View>
   );
 }
