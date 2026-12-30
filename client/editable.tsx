@@ -13,20 +13,22 @@ export function Editable(props: {
   multiline?: boolean;
   textStyle: TextStyle;
   startEditing?: boolean;
-  /** Returns whether it was saved; the box stays open otherwise. */
-  onSave(value: string): Promise<boolean>;
+  /** `was` is the value the edit started from. Returns whether it was saved; the box stays open otherwise. */
+  onSave(value: string, was: string): Promise<boolean>;
   /** How the value reads when not being edited. */
   children: React.ReactNode;
 }) {
   const { theme, multiline } = props;
   const [draft, setDraft] = useState<string | null>(props.startEditing ? props.value : null);
+  // Kept from when the box opened, as the value refreshes under it.
+  const [was, setWas] = useState(props.value);
   const [height, setHeight] = useState(0);
   // The same box in both states, so the text does not move.
   const box = { borderWidth: 1, borderRadius: 6, padding: 6, marginHorizontal: -7 };
 
   async function save() {
     if (draft === null) return;
-    if (draft === props.value || (await props.onSave(draft))) setDraft(null);
+    if (draft === was || (await props.onSave(draft, was))) setDraft(null);
   }
 
   if (draft === null) {
@@ -34,7 +36,9 @@ export function Editable(props: {
       <Pressable
         accessibilityLabel={`${props.label}. Press to edit`}
         onPress={(e) => {
-          if (!onLink(e)) setDraft(props.value);
+          if (onLink(e)) return;
+          setWas(props.value);
+          setDraft(props.value);
         }}
         onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
         // The outline on hover says it can be edited.

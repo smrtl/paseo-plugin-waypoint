@@ -176,6 +176,14 @@ describe("surfaces", () => {
     expect(reads).toHaveBeenCalledTimes(1);
   });
 
+  it("refuses a save over text that changed since the edit started", async () => {
+    await call("task.create", { title: "Old" }, app);
+    await call("task.update", { key: "ONE-1", title: "Theirs" }, app);
+    const mine = { key: "ONE-1", title: "Mine" };
+    await expect(call("task.update", { ...mine, was: { title: "Old" } }, app)).rejects.toThrow(/title changed/);
+    await expect(call("task.update", { ...mine, was: { title: "Theirs" } }, app)).resolves.toMatchObject({ title: "Mine" });
+  });
+
   it("tells the app what it may do with a task, and reorders and accepts", async () => {
     await call("task.create", { title: "First" }, app);
     await call("task.create", { title: "Second" }, app);

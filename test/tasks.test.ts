@@ -59,6 +59,35 @@ describe("content freeze", () => {
   });
 });
 
+describe("an edit that says what it started from", () => {
+  const edit = (w: World, value: Parameters<typeof updateTask>[3]) => updateTask(w.state, w.ctx(), "A", value);
+  const seeded = () => {
+    const w = new World();
+    w.seed("A", { title: "Old", description: "d", acceptance: "a" });
+    return w;
+  };
+
+  it.each(["title", "description", "acceptance"] as const)("is refused if the %s changed meanwhile", (field) => {
+    const w = seeded();
+    w.run(edit(w, { [field]: "theirs" }));
+    const before = structuredClone(w.get("A"));
+    const result = edit(w, { [field]: "mine", priority: "high", was: { [field]: "stale" } });
+    refused(result, new RegExp(`The ${field} changed while you were editing it`));
+    expect(result).toMatchObject({ code: "not_allowed" });
+    expect(w.get("A")).toEqual(before);
+  });
+
+  it("is saved if the text is still what it was, and does not keep `was`", () => {
+    const w = seeded();
+    // Another field changing does not matter.
+    w.run(edit(w, { priority: "high" }));
+    const result = w.run(edit(w, { title: "New", was: { title: "Old" } }));
+    expect(w.get("A")).toMatchObject({ title: "New", priority: "high" });
+    expect(w.get("A")).not.toHaveProperty("was");
+    expect(result.changes.activity.map((e) => e.detail)).toEqual(["title"]);
+  });
+});
+
 describe("dependencies", () => {
   const depend = (w: World, id: string, on: string[]) => updateTask(w.state, w.ctx(), id, { dependsOn: on });
 

@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { PRIORITIES, STATUSES, SUBTASK_STATUSES, type Actor, type Priority, type Status } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
+import type { Input } from "../shared/operations";
 import { RPC } from "../shared/rpc";
 import type { TaskDetail } from "../shared/views";
 import { AttentionBox, since, type Navigation } from "./attention";
@@ -106,8 +107,7 @@ function Body(props: {
   const siblings = useTasks(project ? [project] : []).tasks;
   const sub = !!task.parent;
 
-  const save = async (patch: { title?: string; description?: string; acceptance?: string; labels?: string[] }) =>
-    !!(await act("task.update", { key, ...patch }));
+  const save = async (patch: Omit<Input<"task.update">, "key">) => !!(await act("task.update", { key, ...patch }));
   const used = async (draft: { clear(): void }, result: Promise<unknown>) => {
     if (await result) draft.clear();
   };
@@ -137,7 +137,7 @@ function Body(props: {
 
   return (
     <View style={{ gap: 18 }}>
-      <Editable theme={theme} label="Title" value={task.title} textStyle={heading} onSave={(title) => save({ title })}>
+      <Editable theme={theme} label="Title" value={task.title} textStyle={heading} onSave={(title, was) => save({ title, was: { title: was } })}>
         <Text style={heading}>{task.title}</Text>
       </Editable>
 
@@ -239,12 +239,12 @@ function Body(props: {
       ) : null}
 
       <Section theme={theme} title="Description" inset={EDITABLE + (task.description ? MARKDOWN : 0)}>
-        <Editable theme={theme} label="Description (Markdown)" value={task.description} multiline textStyle={text} startEditing={props.editing} onSave={(description) => save({ description })}>
+        <Editable theme={theme} label="Description (Markdown)" value={task.description} multiline textStyle={text} startEditing={props.editing} onSave={(description, was) => save({ description, was: { description: was } })}>
           {task.description ? <Markdown>{task.description}</Markdown> : <Text style={muted}>None. Press to add one.</Text>}
         </Editable>
       </Section>
       <Section theme={theme} title="Acceptance criteria" inset={EDITABLE + (task.acceptance ? MARKDOWN : 0)}>
-        <Editable theme={theme} label="Acceptance criteria (Markdown)" value={task.acceptance} multiline textStyle={text} onSave={(acceptance) => save({ acceptance })}>
+        <Editable theme={theme} label="Acceptance criteria (Markdown)" value={task.acceptance} multiline textStyle={text} onSave={(acceptance, was) => save({ acceptance, was: { acceptance: was } })}>
           {task.acceptance ? <Markdown>{task.acceptance}</Markdown> : <Text style={muted}>None. A reviewer would rely on the description alone.</Text>}
         </Editable>
       </Section>

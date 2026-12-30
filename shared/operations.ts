@@ -141,6 +141,10 @@ export const OPERATIONS = {
     ...fields,
     title: title.optional(),
     ...presets,
+    was: z
+      .strictObject({ title: z.string().optional(), description: z.string().optional(), acceptance: z.string().optional() })
+      .optional()
+      .describe("The text the edit started from. It is refused if that has changed since"),
   }),
   "task.set_status": write(ALL, "Move a task to another status", { key, status, from: status.optional() }),
   "task.cancel": write(ALL, "Cancel a task and its open sub-tasks", { key }),
