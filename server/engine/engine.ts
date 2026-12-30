@@ -755,11 +755,10 @@ export class Engine {
   }
 
   /** What the surfaces show of a task's agent beyond its stored state. */
-  live(taskId: string): {
+  live(task: Task): {
     permission: PermissionRequest | null;
     merge: MergeState | null;
   } {
-    const task = this.deps.service.getTask(taskId);
     const pr = this.approved(task) ? this.prs.get(task.execution!.prUrl!)?.pr : null;
     const head = task.execution?.currentReview?.head;
     return {
@@ -772,7 +771,7 @@ export class Engine {
             sent: this.sent.has(task.execution!.prUrl!),
           }
         : null,
-      permission: this.observed.get(taskId)?.permission ?? null,
+      permission: this.observed.get(task.id)?.permission ?? null,
     };
   }
 
@@ -858,9 +857,9 @@ export class Engine {
     }
   }
 
-  activeRole(taskId: string): Role | null {
-    if (this.observed.get(taskId)?.state !== "working") return null;
-    return this.deps.service.getTask(taskId).execution?.attachment?.role ?? null;
+  activeRole(task: Task): Role | null {
+    if (this.observed.get(task.id)?.state !== "working") return null;
+    return task.execution?.attachment?.role ?? null;
   }
 
   status(projectId: string): EngineStatus {

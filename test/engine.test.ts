@@ -482,7 +482,7 @@ describe("review", () => {
     await tick();
     await expect(engine.answerPermission(id, "p1", true)).rejects.toThrow(/no longer waiting/);
     expect(world.answered).toEqual([]);
-    expect(engine.live(id).permission).toMatchObject({ detail: "rm -r build" });
+    expect(engine.live(task(id)).permission).toMatchObject({ detail: "rm -r build" });
     await engine.answerPermission(id, "p2", false);
     expect(world.answered).toEqual([{ session: attached(id).session, requestId: "p2", allow: false }]);
     expect(task(id).attention).toBeNull();
@@ -554,7 +554,7 @@ describe("a merge the forge shows late", () => {
     engine = build();
     await tick(MINUTE);
     await engine.mergeNow(id);
-    expect(engine.live(id).merge).toMatchObject({ sent: true });
+    expect(engine.live(task(id)).merge).toMatchObject({ sent: true });
     await expect(engine.mergeNow(id)).rejects.toThrow(/already/);
     world.prs.get(url)!.state = "merged";
     await tick(5000);
@@ -674,7 +674,7 @@ describe("merging", () => {
     await finishTurn(id);
     pr.sha = "c2";
     await tick(MINUTE);
-    expect(engine.live(id).merge).toMatchObject({ newCommits: true });
+    expect(engine.live(task(id)).merge).toMatchObject({ newCommits: true });
     await engine.mergeNow(id);
     expect(world.merged).toEqual([{ url, method: METHOD, sha: "c2" }]);
     await tick();

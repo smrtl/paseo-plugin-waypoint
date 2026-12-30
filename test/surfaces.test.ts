@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { request } from "node:http";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { startBridge } from "../server/surfaces/bridge";
@@ -167,6 +167,13 @@ describe("surfaces", () => {
     // Its prefixes are free again, and it starts from nothing.
     await track("paseo-2", "TWO");
     await expect(call("task.list", { project: "TWO" }, app)).resolves.toEqual([]);
+  });
+
+  it("lists tasks without reading the task table for each one", async () => {
+    for (const title of ["a", "b", "c", "d", "e"]) await call("task.create", { title }, app);
+    const reads = vi.spyOn(storage, "tasks");
+    await expect(call("task.list", {}, app)).resolves.toHaveLength(5);
+    expect(reads).toHaveBeenCalledTimes(1);
   });
 
   it("tells the app what it may do with a task, and reorders and accepts", async () => {
