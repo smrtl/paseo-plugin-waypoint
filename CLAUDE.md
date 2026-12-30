@@ -1,7 +1,5 @@
 # Waypoint
 
-Specification: `docs/specs.md`. Plan and technical choices: `docs/plan.md`.
-
 ## Databases in use must keep working
 
 Waypoint is used on real projects. A change must not stop an existing database from opening, or change what its records mean.

@@ -1,6 +1,13 @@
 # Waypoint
 
-A [Paseo](https://paseo.sh) plugin for task management and automated execution: a small Linear-like tracker that humans and agents share, plus an engine that runs developer and reviewer agents and takes each task to a merged pull request.
+![You write the spec. Waypoint ships it. The Waypoint board, with tasks in To Do, In Progress, In Review and Done.](assets/00_hero.png)
+
+A [Paseo](https://paseo.sh) plugin that is a task manager with an autopilot. Plan your work on a board that you and your agents share, with a backlog, priorities, dependencies and sub-tasks. Once a feature is specced, developer and reviewer agents take each task to a merged pull request, and ask when they need you.
+
+- **Code runs the show.** A deterministic state machine picks the next task, starts the agents and handles the review rounds. No model decides what happens next.
+- **Done means merged.** An agent cannot mark its own work finished.
+- **A fresh reviewer every round,** judging against your acceptance criteria.
+- **One inbox** for questions, permission requests, approvals and failures.
 
 **Status:** 0.1, used so far by its author. See [what it does and what it needs](OVERVIEW.md).
 
@@ -21,11 +28,6 @@ Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Agent pre
 - **By hand.** While paused, **Run** in a task's panel (under **Agent**) starts its developer or reviewer, one step at a time.
 - **Merging.** By default you merge, on GitHub or with **Merge now**. In the project settings, `auto` mode merges once the review is approved and checks pass, while automation is running.
 - **Inbox.** Questions, permission requests, approvals and failures that need you.
-
-## Documentation
-
-- [Specification](docs/specs.md): what Waypoint does
-- [Implementation plan](docs/plan.md): milestones, technical choices and open decisions
 
 ## Development
 
