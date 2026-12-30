@@ -54,6 +54,10 @@ export function AttentionBox(props: {
     setSending(false);
   };
   const rework = () => used(resolve("rework"));
+  const answer = () => used(act("task.attention.answer", { key, text: reply }));
+  // The green button is always the one Enter presses, and in the reply box that is rework.
+  const [replying, setReplying] = useState(false);
+  const enterReworks = merging && replying && !underway;
   const asking = attention.reason === "permission";
 
   return (
@@ -86,8 +90,9 @@ export function AttentionBox(props: {
           theme={theme}
           label="Reply or instructions"
           onChange={setReply}
-          // Enter does what the text is for while a merge waits: it sends the work back.
-          onSubmit={merging && !underway ? rework : undefined}
+          // Enter presses the green button. While a merge waits, what is typed sends the work back.
+          onSubmit={merging ? (underway ? undefined : rework) : answer}
+          onFocusChange={setReplying}
         />}
       <View style={row}>
         {asking && permission?.answerable ? (
@@ -97,11 +102,11 @@ export function AttentionBox(props: {
           </>
         ) : null}
         {!merging && !asking ? (
-          <Button theme={theme} selected label="Answer and resume" onPress={() => used(act("task.attention.answer", { key, text: reply }))} />
+          <Button theme={theme} selected label="Answer and resume" onPress={answer} />
         ) : null}
         {NOT_RETRYABLE.includes(attention.reason) ? null : <Button theme={theme} label="Retry" onPress={() => resolve("retry")} />}
-        {merging ? <Button theme={theme} selected label="Merge now" busy={underway} onPress={mergeNow} /> : null}
-        {merging ? <Button theme={theme} label="Send back to rework" disabled={underway} onPress={rework} /> : null}
+        {merging ? <Button theme={theme} selected={!enterReworks} label="Merge now" busy={underway} onPress={mergeNow} /> : null}
+        {merging ? <Button theme={theme} selected={enterReworks} label="Send back to rework" disabled={underway} onPress={rework} /> : null}
         {session && navigation ? (
           <Button theme={theme} label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
         ) : null}

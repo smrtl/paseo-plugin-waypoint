@@ -144,6 +144,7 @@ export function Field(props: {
   initial?: string;
   onChange(value: string): void;
   onSubmit?(): void;
+  onFocusChange?(focused: boolean): void;
   multiline?: boolean;
 }) {
   const { theme, multiline } = props;
@@ -159,6 +160,8 @@ export function Field(props: {
         props.onChange(next);
       }}
       onSubmitEditing={props.onSubmit}
+      onFocus={() => props.onFocusChange?.(true)}
+      onBlur={() => props.onFocusChange?.(false)}
       multiline={multiline}
       style={{
         color: theme.colors.foreground,
