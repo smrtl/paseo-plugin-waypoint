@@ -8,7 +8,7 @@ import { Presets } from "./presets";
 import { Projects } from "./projects";
 import { ProjectSettings } from "./settings";
 import { Tracker } from "./tracker";
-import { styles } from "./ui";
+import { PageHeader, styles } from "./ui";
 
 export function WaypointScreen({ theme, layout, navigation }: PluginScreenProps) {
   const { projects, archived, paseo } = useProjects();
@@ -29,24 +29,12 @@ export function WaypointScreen({ theme, layout, navigation }: PluginScreenProps)
     />
   );
 
-  // Settings take the whole screen; with no project yet, start where they are added.
-  if (editing || !all.length) {
+  // With no project yet, start where they are added.
+  if (!all.length) {
     return (
       <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={page}>
         {failed ? <Text style={error}>{failed.message}</Text> : null}
-        {projects.isPending ? (
-          <Text style={muted}>Loading…</Text>
-        ) : editing ? (
-          <ProjectSettings
-            key={editing.id}
-            theme={theme}
-            project={editing}
-            onClose={() => setSettingsFor(null)}
-            onArchived={() => setSettingsFor(null)}
-          />
-        ) : (
-          <View>{manage}</View>
-        )}
+        {projects.isPending ? <Text style={muted}>Loading…</Text> : <View>{manage}</View>}
       </ScrollView>
     );
   }
@@ -58,8 +46,36 @@ export function WaypointScreen({ theme, layout, navigation }: PluginScreenProps)
       navigation={navigation}
       projects={all}
       pages={[
-        { label: "Manage projects", icon: "Settings", content: manage },
-        { label: "Agent presets", icon: "Bot", content: <Presets theme={theme} /> },
+        {
+          label: "Manage projects",
+          icon: "Settings",
+          onOpen: () => setSettingsFor(null),
+          content: (close) =>
+            editing ? (
+              <ProjectSettings
+                key={editing.id}
+                theme={theme}
+                project={editing}
+                onBack={() => setSettingsFor(null)}
+                onArchived={() => setSettingsFor(null)}
+              />
+            ) : (
+              <>
+                <PageHeader theme={theme} title="Manage projects" backLabel="Back to tasks" onBack={close} />
+                {manage}
+              </>
+            ),
+        },
+        {
+          label: "Agent presets",
+          icon: "Bot",
+          content: (close) => (
+            <>
+              <PageHeader theme={theme} title="Agent presets" backLabel="Back to tasks" onBack={close} />
+              <Presets theme={theme} />
+            </>
+          ),
+        },
       ]}
     />
   );

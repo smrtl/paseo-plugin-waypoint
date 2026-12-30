@@ -196,6 +196,18 @@ export function IconButton(props: {
   );
 }
 
+/** The header of every page that is not the tasks themselves. */
+export function PageHeader(props: { theme: PluginTheme; title: string; backLabel: string; onBack(): void }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <IconButton theme={props.theme} icon="ArrowLeft" label={props.backLabel} onPress={props.onBack} />
+      <Text accessibilityRole="header" style={styles(props.theme).heading}>
+        {props.title}
+      </Text>
+    </View>
+  );
+}
+
 /** A panel that opens beside its trigger and closes on a press outside. */
 export function Popover(props: {
   theme: PluginTheme;

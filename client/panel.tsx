@@ -5,7 +5,7 @@ import { useAddProject, useProjects } from "./data";
 import { Presets } from "./presets";
 import { ProjectSettings } from "./settings";
 import { Tracker } from "./tracker";
-import { Button, styles } from "./ui";
+import { Button, PageHeader, styles } from "./ui";
 
 export function WaypointPanel({ theme, layout, workspaceId, navigation }: PluginWorkspacePanelProps) {
   const paseoProjectId = useWorkspace(workspaceId, (w) => w.projectId);
@@ -28,9 +28,18 @@ export function WaypointPanel({ theme, layout, workspaceId, navigation }: Plugin
           {
             label: "Project settings",
             icon: "Settings",
-            content: <ProjectSettings theme={theme} project={project} />,
+            content: (close) => <ProjectSettings theme={theme} project={project} onBack={close} />,
           },
-          { label: "Agent presets", icon: "Bot", content: <Presets theme={theme} /> },
+          {
+            label: "Agent presets",
+            icon: "Bot",
+            content: (close) => (
+              <>
+                <PageHeader theme={theme} title="Agent presets" backLabel="Back to tasks" onBack={close} />
+                <Presets theme={theme} />
+              </>
+            ),
+          },
         ]}
       />
     );

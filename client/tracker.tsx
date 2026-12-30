@@ -41,7 +41,10 @@ const display: { view: View_; cancelled: boolean; drawer: number } = {
 export interface Page {
   label: string;
   icon: string;
-  content: React.ReactNode;
+  /** Draws the whole page, header included; `close` returns to the tasks. */
+  content(close: () => void): React.ReactNode;
+  /** Chosen from the menu: the page should start at its beginning. */
+  onOpen?(): void;
 }
 
 export function Tracker(props: {
@@ -244,6 +247,7 @@ export function Tracker(props: {
                 label={p.label}
                 icon={p.icon}
                 onPress={() => {
+                  p.onOpen?.();
                   setPage(p.label);
                   close();
                 }}
@@ -279,49 +283,51 @@ export function Tracker(props: {
     </View>
   );
 
+  const above = (
+    <>
+      {creating ? (
+        <NewTask
+          theme={theme}
+          act={act}
+          projects={scoped}
+          status={creating}
+          onDone={(id) => {
+            setCreating(null);
+            if (id) setOpen({ id, edit: true });
+          }}
+        />
+      ) : null}
+      <FilterChips theme={theme} filters={filters} onChange={setFilters} />
+      {failed ? <Text style={error}>{failed.message}</Text> : null}
+      {loading ? <Text style={muted}>Loading…</Text> : null}
+    </>
+  );
+
   const main = (
     <View style={{ flex: 1, minWidth: 0 }}>
       {bar}
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 12 }}>
-        {shownPage ? (
-          <>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <IconButton theme={theme} icon="ArrowLeft" label="Back to tasks" onPress={() => setPage(null)} />
-              <Text style={styles(theme).heading}>{shownPage.label}</Text>
-            </View>
-            {shownPage.content}
-          </>
-        ) : (
-          <>
-            {creating ? (
-              <NewTask
-                theme={theme}
-                act={act}
-                projects={scoped}
-                status={creating}
-                onDone={(id) => {
-                  setCreating(null);
-                  if (id) setOpen({ id, edit: true });
-                }}
-              />
-            ) : null}
-            <FilterChips theme={theme} filters={filters} onChange={setFilters} />
-            {failed ? <Text style={error}>{failed.message}</Text> : null}
-            {loading ? <Text style={muted}>Loading…</Text> : null}
-            {tab === "board" ? (
-              asList ? (
-                <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
-              ) : (
-                <Board theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
-              )
-            ) : tab === "backlog" ? (
-              <Backlog theme={theme} tasks={visible} filters={filters} act={act} onOpen={onOpen} />
-            ) : (
-              <Inbox theme={theme} tasks={visible} act={act} onOpen={onOpen} />
-            )}
-          </>
-        )}
-      </ScrollView>
+      {shownPage ? (
+        <ScrollView key={shownPage.label} style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 16 }}>
+          {shownPage.content(() => setPage(null))}
+        </ScrollView>
+      ) : tab === "board" && !asList ? (
+        // Columns fill the height and scroll on their own.
+        <View style={{ flex: 1, minHeight: 0, padding: margin, gap: 12 }}>
+          {above}
+          <Board theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+        </View>
+      ) : (
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 12 }}>
+          {above}
+          {tab === "board" ? (
+            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+          ) : tab === "backlog" ? (
+            <Backlog theme={theme} tasks={visible} filters={filters} act={act} onOpen={onOpen} />
+          ) : (
+            <Inbox theme={theme} tasks={visible} act={act} onOpen={onOpen} />
+          )}
+        </ScrollView>
+      )}
     </View>
   );
 

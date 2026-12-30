@@ -10,7 +10,7 @@ import { RPC } from "../shared/rpc";
 import { usePresets, useRefresh } from "./data";
 import { DangerZone, FORM_WIDTH, FormRow, FormSection, Select, sectionTitle, Toggle } from "./form";
 import { Presets } from "./presets";
-import { Button, Field, styles } from "./ui";
+import { Button, Field, PageHeader, styles } from "./ui";
 
 type NumberKey = {
   [K in keyof Settings]: Settings[K] extends number ? K : never;
@@ -39,8 +39,7 @@ const ADVANCED_KEYS: (keyof Settings)[] = [
 export function ProjectSettings(props: {
   theme: PluginTheme;
   project: ProjectRecord;
-  /** Absent when something around the settings already leads back. */
-  onClose?(): void;
+  onBack(): void;
   onArchived?(): void;
 }) {
   const { theme, project } = props;
@@ -101,21 +100,13 @@ export function ProjectSettings(props: {
     <View style={{ width: "100%", maxWidth: FORM_WIDTH }}>
       {managing ? (
         <View style={{ gap: 12 }}>
-          <View style={row}>
-            <Button theme={theme} label="Back to settings" onPress={() => setManaging(false)} />
-            <Text style={sectionTitle(theme)}>Agent presets</Text>
-          </View>
+          <PageHeader theme={theme} title="Agent presets" backLabel="Back to settings" onBack={() => setManaging(false)} />
           <Presets theme={theme} />
         </View>
       ) : null}
       {/* Hidden rather than removed, so that unsaved changes survive the visit. */}
-      <View style={{ gap: 20, display: managing ? "none" : "flex" }}>
-        {props.onClose ? (
-          <View style={row}>
-            <Button theme={theme} label="Back" onPress={props.onClose} />
-            <Text style={styles(theme).heading}>{project.name} settings</Text>
-          </View>
-        ) : null}
+      <View style={{ gap: 28, display: managing ? "none" : "flex" }}>
+        <PageHeader theme={theme} title={`${project.name} settings`} backLabel="Back" onBack={props.onBack} />
         <FormSection theme={theme} title="Project">
           <FormRow theme={theme} label="Name">
             <Field theme={theme} label="Name" initial={project.name} onChange={setName} />

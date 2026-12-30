@@ -1,6 +1,6 @@
 // Four columns with drag and drop (spec 11.2), and the grouped list used on narrow screens.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView as ColumnScroll, useToast } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, ScrollView, Text, View } from "react-native";
 import type { Status } from "../shared/core/model";
@@ -24,6 +24,13 @@ interface Props {
 const COLUMNS: Status[] = ["todo", "in_progress", "in_review", "done"];
 const GAP = 12;
 const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+/** Where a card is on the window. */
+interface Rect {
+  x: number;
+  y: number;
+  width: number;
+}
 
 /** Tasks needing input first, longest waiting on top; the rest in the chosen order. */
 function arrange(tasks: Item[], status: Status, filters: Filters): Item[] {
@@ -55,7 +62,6 @@ export function Board(props: Props) {
   const { muted } = styles(theme);
   const toast = useToast();
   const columns = useRef(new Map<Status, View>());
-  const [dragging, setDragging] = useState<Status | null>(null);
   const [available, setAvailable] = useState(0);
   const [allDone, setAllDone] = useState(false);
   const [confirm, setConfirm] = useState<{ task: Item; to: Status } | null>(null);
@@ -68,9 +74,20 @@ export function Board(props: Props) {
   // Measured as the drag starts, before anything can move the columns.
   const bounds = useRef<[Status, number, number][]>([]);
   const droppedAt = useRef(0);
+  // A column clips what it scrolls, so the card being dragged is a copy floating over the board.
+  const board = useRef<View>(null);
+  const offset = useRef(new Animated.ValueXY()).current;
+  const [ghost, setGhost] = useState<(Rect & { task: Item }) | null>(null);
+  const held = useRef(false);
 
-  function start(status: Status) {
-    setDragging(status);
+  function start(task: Item, card: View | null) {
+    held.current = true;
+    offset.setValue({ x: 0, y: 0 });
+    card?.measureInWindow((x, y, width) =>
+      board.current?.measureInWindow((left, top) => {
+        if (held.current) setGhost({ task, x: x - left, y: y - top, width });
+      }),
+    );
     bounds.current = [];
     for (const [to, column] of columns.current) {
       column.measureInWindow((left, _, width) => bounds.current.push([to, left, left + width]));
@@ -80,7 +97,8 @@ export function Board(props: Props) {
   function drop(task: Item, x: number) {
     // The release also reads as a press on the card; see `open`.
     droppedAt.current = Date.now();
-    setDragging(null);
+    held.current = false;
+    setGhost(null);
     const to = bounds.current.find(([, left, right]) => x >= left && x <= right)?.[0];
     if (!to || to === task.status) return;
     const why = task.blocked[to];
@@ -110,14 +128,12 @@ export function Board(props: Props) {
         collapsable={false}
         style={{
           width,
-          gap: 8,
-          padding: 8,
+          minHeight: 0,
           borderRadius: 10,
           backgroundColor: shade(theme, statusColor(theme, status), "faint").backgroundColor,
-          zIndex: dragging === status ? 10 : 0,
         }}
       >
-        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", padding: 8 }}>
           <ColumnTitle theme={theme} status={status} count={total} />
           {status === "todo" ? (
             <Pressable accessibilityRole="button" accessibilityLabel="New task in To Do" onPress={props.onNewTodo}>
@@ -125,34 +141,38 @@ export function Board(props: Props) {
             </Pressable>
           ) : null}
         </View>
-        {cards.map((task) => (
-          <Draggable
-            key={task.id}
-            enabled={!compact}
-            onStart={() => start(status)}
-            onEnd={(x) => drop(task, x)}
-          >
-            <Card
-              theme={theme}
-              task={task}
-              compact={compact}
-              selected={props.selected === task.id}
-              onPress={() => open(task.id)}
-            />
-          </Draggable>
-        ))}
-        {cards.length < total ? (
-          <Button theme={theme} label={`Show all ${total}`} onPress={() => setAllDone(true)} />
-        ) : null}
-        {!total ? <Text style={muted}>Nothing here</Text> : null}
+        {/* The padding is inside, to leave room for the glow of a card. */}
+        <ColumnScroll style={{ flex: 1 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 8, paddingBottom: 8 }}>
+          {cards.map((task) => (
+            <Draggable
+              key={task.id}
+              enabled={!compact}
+              offset={offset}
+              onStart={(card) => start(task, card)}
+              onEnd={(x) => drop(task, x)}
+            >
+              <Card
+                theme={theme}
+                task={task}
+                compact={compact}
+                selected={props.selected === task.id}
+                onPress={() => open(task.id)}
+              />
+            </Draggable>
+          ))}
+          {cards.length < total ? (
+            <Button theme={theme} label={`Show all ${total}`} onPress={() => setAllDone(true)} />
+          ) : null}
+          {!total ? <Text style={muted}>Nothing here</Text> : null}
+        </ColumnScroll>
       </View>
     );
   };
 
-  const row = <View style={{ flexDirection: "row", gap: GAP, alignItems: "flex-start" }}>{shown.map(column)}</View>;
+  const row = <View style={{ flexDirection: "row", gap: GAP, alignItems: "stretch" }}>{shown.map(column)}</View>;
   return (
     // Dragging a card must not select text.
-    <View style={[{ gap: 8 }, { userSelect: "none" } as object]}>
+    <View ref={board} collapsable={false} style={[{ flex: 1, minHeight: 0, gap: 8 }, { userSelect: "none" } as object]}>
       {confirm ? (
         <View style={styles(theme).row}>
           <Text style={styles(theme).text}>
@@ -172,11 +192,26 @@ export function Board(props: Props) {
       ) : null}
       <ScrollView
         horizontal
+        style={{ flex: 1 }}
+        contentContainerStyle={{ flexGrow: 1 }}
         onLayout={(e) => setAvailable(e.nativeEvent.layout.width)}
-        style={{ overflow: dragging ? "visible" : undefined }}
       >
         {row}
       </ScrollView>
+      {ghost ? (
+        <Animated.View
+          style={{
+            position: "absolute",
+            left: ghost.x,
+            top: ghost.y,
+            width: ghost.width,
+            transform: offset.getTranslateTransform(),
+            pointerEvents: "none",
+          }}
+        >
+          <Card theme={theme} task={ghost.task} compact={compact} selected onPress={() => {}} />
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
@@ -184,11 +219,13 @@ export function Board(props: Props) {
 /** Lets its child be dragged; a press without movement still reaches the child. */
 function Draggable(props: {
   enabled: boolean;
-  onStart(): void;
+  /** Follows the drag, for the floating copy. */
+  offset: Animated.ValueXY;
+  onStart(card: View | null): void;
   onEnd(x: number): void;
   children: React.ReactNode;
 }) {
-  const offset = useRef(new Animated.ValueXY()).current;
+  const card = useRef<View>(null);
   const latest = useRef(props);
   latest.current = props;
   const [active, setActive] = useState(false);
@@ -198,7 +235,6 @@ function Draggable(props: {
         latest.current.enabled && Math.abs(g.dx) + Math.abs(g.dy) > 8;
       const finish = (x: number | null) => {
         setActive(false);
-        offset.setValue({ x: 0, y: 0 });
         latest.current.onEnd(x ?? -1);
       };
       return PanResponder.create({
@@ -206,9 +242,9 @@ function Draggable(props: {
         onMoveShouldSetPanResponderCapture: moved,
         onPanResponderGrant: () => {
           setActive(true);
-          latest.current.onStart();
+          latest.current.onStart(card.current);
         },
-        onPanResponderMove: (_, g) => offset.setValue({ x: g.dx, y: g.dy }),
+        onPanResponderMove: (_, g) => latest.current.offset.setValue({ x: g.dx, y: g.dy }),
         onPanResponderRelease: (_, g) => finish(g.moveX),
         onPanResponderTerminate: () => finish(null),
         onPanResponderTerminationRequest: () => false,
@@ -216,12 +252,9 @@ function Draggable(props: {
     })(),
   ).current;
   return (
-    <Animated.View
-      {...responder.panHandlers}
-      style={{ transform: offset.getTranslateTransform(), zIndex: active ? 10 : 0, opacity: active ? 0.85 : 1 }}
-    >
+    <View ref={card} collapsable={false} {...responder.panHandlers} style={{ opacity: active ? 0.35 : 1 }}>
       {props.children}
-    </Animated.View>
+    </View>
   );
 }
 
