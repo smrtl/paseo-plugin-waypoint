@@ -173,7 +173,7 @@ export function ProjectSettings(props: {
                   theme={theme}
                   label="Merge method"
                   value={value.mergeMethod}
-                  options={(["squash", "merge", "rebase"] as const).map((v) => ({ label: v, value: v }))}
+                  options={(["merge", "squash", "rebase"] as const).map((v) => ({ label: v, value: v }))}
                   onChange={(mergeMethod) => set({ mergeMethod })}
                 />
               </FormRow>

@@ -201,7 +201,7 @@ export const DEFAULT_SETTINGS: Settings = {
   maxProposalsPerSession: 5,
   maxRounds: 3,
   mergeMode: "manual",
-  mergeMethod: "squash",
+  mergeMethod: "merge",
   archiveWorkspaceOnDone: true,
   branchPattern: "{key}-{slug}",
   baseBranch: "",

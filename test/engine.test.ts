@@ -490,7 +490,7 @@ describe("review", () => {
 });
 
 describe("merging", () => {
-  const METHOD = "squash";
+  const METHOD = "merge";
 
   /** Developed and reviewed, with the reviewer's turn still open. */
   const approve = async (mergeMode: "auto" | "manual" = "auto") => {

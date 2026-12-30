@@ -3,7 +3,7 @@ import { DEFAULT_SETTINGS, type Settings } from "./model";
 
 const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = {
   mergeMode: ["manual", "auto"],
-  mergeMethod: ["squash", "merge", "rebase"],
+  mergeMethod: ["merge", "squash", "rebase"],
 };
 /** Settings for which zero is a sensible value. */
 const MAY_BE_ZERO: readonly (keyof Settings)[] = ["maxNudges", "maxProposalsPerSession", "idleNudgeAfterMs"];

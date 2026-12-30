@@ -1,5 +1,6 @@
 // One control for the automation of every project shown (spec 11.1). With one project it is a
-// switch; with several it opens a panel. Either way the figures show on hover.
+// button that starts or pauses, with a menu beside it to pause or stop; with several it opens a
+// panel. Either way the figures show on hover.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -10,10 +11,12 @@ import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import type { EngineStatus } from "../shared/views";
 import type { Act } from "./data";
-import { Popover, shade, styles } from "./ui";
+import { MenuItem, Popover, shade, styles } from "./ui";
 
 /** Wide enough for project names. */
 const PANEL = 300;
+/** The figures of a single project. */
+const SINGLE = 220;
 
 export function useEngineStatuses(projects: ProjectRecord[]) {
   const getStatus = useRpc(RPC["engine.status"]);
@@ -76,7 +79,7 @@ export function Automation(props: {
     ));
 
   const show = (next: boolean) => {
-    if (next) anchor.current?.measureInWindow((x) => setShift(Math.min(0, windowWidth - 8 - x - (single ? 180 : PANEL))));
+    if (next) anchor.current?.measureInWindow((x) => setShift(Math.min(0, windowWidth - 8 - x - (single ? SINGLE : PANEL))));
     setOpen(next);
   };
   // The mouse opens and closes the panel by being over it. A touch has no such thing, and
@@ -100,16 +103,48 @@ export function Automation(props: {
   return (
     <View ref={anchor} collapsable={false} {...pointer}>
       {single ? (
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityState={{ checked: !!running }}
-          accessibilityLabel={`Automation: ${label}. Press to ${running ? "pause" : "start"}`}
-          disabled={!status}
-          onPress={() => act(running ? "engine.pause" : "engine.start", { project: projects[0].id })}
-          style={pill}
-        >
-          {face}
-        </Pressable>
+        <View style={[pill, { paddingHorizontal: 0, paddingVertical: 0, gap: 0, alignItems: "stretch" }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Automation: ${label}. Press to ${running ? "pause" : "start"}`}
+            disabled={!status}
+            onPress={() => act(running ? "engine.pause" : "engine.start", { project: projects[0].id })}
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 10, paddingRight: 8, paddingVertical: 4 }}
+          >
+            {face}
+          </Pressable>
+          <View style={{ width: 1, backgroundColor: pill.borderColor }} />
+          <Popover
+            theme={theme}
+            label="Pause or stop"
+            // The figures would otherwise lie under the menu.
+            onOpen={() => setOpen(false)}
+            width={160}
+            triggerStyle={{ flex: 1, justifyContent: "center", paddingLeft: 6, paddingRight: 8 }}
+            trigger={<Icon name="ChevronDown" size={12} color={color} />}
+          >
+            {(close) => {
+              const choose = (operation: "engine.pause" | "engine.stop") => () => {
+                void act(operation, { project: projects[0].id });
+                close();
+              };
+              return (
+                <>
+                  <MenuItem theme={theme} label="Pause" icon="Pause" disabled={!running} onPress={choose("engine.pause")} />
+                  {/* With no agent working it would do nothing that Pause does not. */}
+                  <MenuItem
+                    theme={theme}
+                    label="Stop now"
+                    icon="Square"
+                    color={theme.colors.statusDanger}
+                    disabled={!status?.working.length}
+                    onPress={choose("engine.stop")}
+                  />
+                </>
+              );
+            }}
+          </Popover>
+        </View>
       ) : (
         <Pressable
           accessibilityRole="button"
@@ -126,7 +161,7 @@ export function Automation(props: {
         <View style={{ position: "absolute", top: "100%", left: shift, paddingTop: 6 }}>
           <View
             style={{
-              width: single ? 180 : PANEL,
+              width: single ? SINGLE : PANEL,
               padding: single ? 10 : 4,
               borderRadius: 8,
               borderWidth: 1,
@@ -142,9 +177,11 @@ export function Automation(props: {
   );
 }
 
-/** One figure per line. */
+/** One figure per line, the values in a column of their own. */
 function Stats({ theme, status }: { theme: PluginTheme; status: EngineStatus }) {
   const { muted, error } = styles(theme);
+  // Room for the longest name, at any text size.
+  const names = muted.fontSize * 6.5;
   const lines: [string, string][] = [
     ["Agents", `${status.activeAgents}/${status.maxAgents}`],
     ["Open tasks", `${status.openTasks}/${status.maxOpenTasks}`],
@@ -154,9 +191,10 @@ function Stats({ theme, status }: { theme: PluginTheme; status: EngineStatus }) 
   return (
     <View style={{ gap: 2, alignItems: "flex-start" }}>
       {lines.map(([name, value]) => (
-        <Text key={name} style={muted}>
-          <Text style={{ fontWeight: "700", color: theme.colors.foreground }}>{name}</Text> {value}
-        </Text>
+        <View key={name} style={{ flexDirection: "row", gap: 8, alignSelf: "stretch" }}>
+          <Text style={[muted, { width: names, fontWeight: "700", color: theme.colors.foreground }]}>{name}</Text>
+          <Text style={[muted, { flex: 1 }]}>{value}</Text>
+        </View>
       ))}
       {status.waiting.map((w) => (
         <Text key={w.key} style={muted}>
@@ -221,7 +259,6 @@ function ProjectAutomation(props: {
           <Badge theme={theme} icon="Play" label="Start" color={statusSuccess} onPress={() => act("engine.start", { project: project.id })} />
         )}
       </View>
-      {running && status.working.length ? <Text style={muted}>Stop now cancels the running agent.</Text> : null}
     </View>
   );
 }

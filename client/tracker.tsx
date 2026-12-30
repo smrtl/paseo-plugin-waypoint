@@ -80,7 +80,6 @@ export function Tracker(props: {
   const proposals = tasks.filter((t) => t.status === "proposed").length;
   const waiting = tasks.filter((t) => t.attention).length;
   const statuses = useEngineStatuses(scoped);
-  const single = scoped.length === 1 ? scoped[0] : null;
   const asList = view === "list" || (view === "auto" && narrow);
   const onOpen = (id: string) => setOpen({ id, edit: false });
   const chooseView = (next: View_) => {
@@ -227,19 +226,6 @@ export function Tracker(props: {
                 close();
               }}
             />
-            {single && statuses[0]?.working.length ? (
-              <MenuItem
-                theme={theme}
-                label="Stop now"
-                hint="Pause and cancel the running agents"
-                icon="Square"
-                color={theme.colors.statusDanger}
-                onPress={() => {
-                  void act("engine.stop", { project: single.id });
-                  close();
-                }}
-              />
-            ) : null}
             <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 4 }} />
             {props.pages.map((p) => (
               <MenuItem

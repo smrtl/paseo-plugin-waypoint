@@ -216,6 +216,7 @@ export function Popover(props: {
   width?: number;
   triggerStyle?: object;
   children(close: () => void): React.ReactNode;
+  onOpen?(): void;
 }) {
   const { theme, width = 220 } = props;
   const anchor = useRef<View>(null);
@@ -231,7 +232,10 @@ export function Popover(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={props.label}
-          onPress={() => anchor.current?.measureInWindow((x, y, w, h) => setAt({ x, y, w, h }))}
+          onPress={() => {
+            props.onOpen?.();
+            anchor.current?.measureInWindow((x, y, w, h) => setAt({ x, y, w, h }));
+          }}
           style={props.triggerStyle}
         >
           {props.trigger}
