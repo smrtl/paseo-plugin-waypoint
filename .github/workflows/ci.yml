@@ -24,8 +24,6 @@ jobs:
           # The oldest version package.json allows.
           node-version: "22.16.0"
           cache: npm
-      # The npm that Node 22 comes with rejects the lockfile.
-      - run: npm install -g npm@11
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
