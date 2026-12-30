@@ -67,6 +67,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       subtaskCount: { done: children.filter((t) => t.status === "done").length, total: children.length },
       agent: task.execution?.attachment?.role ?? null,
       prUrl: task.execution?.prUrl ?? null,
+      branch: task.execution?.branch ?? null,
       session:
         task.execution?.attachment && task.execution.attachment.provisioned !== false
           ? task.execution.attachment.session

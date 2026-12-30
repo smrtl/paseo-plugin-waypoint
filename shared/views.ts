@@ -37,6 +37,8 @@ export interface TaskSummary {
   /** The attached agent's role, if any. */
   agent: Role | null;
   prUrl: string | null;
+  /** Where its work is, once an agent was given the task. */
+  branch: string | null;
   /** The attached agent's session, once it exists. */
   session: string | null;
   /** What its agent asks to be allowed to do. */

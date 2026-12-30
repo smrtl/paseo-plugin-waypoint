@@ -8,7 +8,7 @@ import { Engine } from "../server/engine/engine";
 import { answer, detach, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
 import type { Settings, Task } from "../shared/core/model";
 import { Service, type Command } from "../shared/core/service";
-import { createTask } from "../shared/core/tasks";
+import { createTask, updateTask } from "../shared/core/tasks";
 import { FakeWorld, openPullRequest } from "./fake-ports";
 import { person } from "./support";
 
@@ -1012,5 +1012,153 @@ describe("rework after a detach", () => {
     expect(attached(id).role).toBe("developer");
     expect(attached(id).session).not.toBe(developer);
     expect(world.spaces.get(attached(id).workspace)!.archived).toBe(false);
+  });
+});
+
+describe("a person acting while the engine waits", () => {
+  /** Runs something in the middle of a step, once. */
+  const during = (port: "repository" | "create" | "start" | "send" | "pullRequest", act: () => void, when: "before" | "after" = "after") => {
+    const { ports } = world;
+    const owner: any =
+      port === "repository" ? ports : port === "create" ? ports.workspaces : port === "pullRequest" ? ports.forge : ports.runtime;
+    const real = owner[port];
+    let done = false;
+    owner[port] = async (...args: unknown[]) => {
+      const now = !done;
+      done = true;
+      if (now && when === "before") act();
+      const result = await real(...args);
+      if (now && when === "after") act();
+      return result;
+    };
+    if (port === "repository") engine = build();
+  };
+  const cancel = (id: string) => run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui" }));
+
+  it("gives no agent to a task cancelled while one is being chosen", async () => {
+    const id = add("A");
+    await tick();
+    run((s, c) => detach(s, c, id));
+    run((s, c) => retryAttention(s, c, id));
+    during("repository", () => cancel(id));
+    await tick();
+    expect(task(id)).toMatchObject({ status: "cancelled", execution: { attachment: null } });
+    expect(live()).toHaveLength(1);
+  });
+
+  it("creates no agent once stopped, and does when started again", async () => {
+    const id = add("A");
+    during("create", () => engine.stop(projectId));
+    await tick();
+    await tick(MINUTE);
+    expect(live()).toEqual([]);
+    engine.start(projectId);
+    await tick();
+    expect(live()).toEqual([attached(id).session]);
+    expect(world.spaces.size).toBe(1);
+  });
+
+  it("stops an agent that was just created", async () => {
+    const id = add("A");
+    during("start", () => engine.stop(projectId));
+    await tick();
+    await tick(MINUTE);
+    expect(agentOf(id)).toMatchObject({ state: "idle", inbox: { length: 1 } });
+    engine.start(projectId);
+    await tick();
+    expect(agentOf(id)).toMatchObject({ state: "working", inbox: { length: 2 } });
+  });
+
+  it("stops an agent that was just sent work", async () => {
+    const id = add("A");
+    await tick();
+    await finishTurn(id);
+    during("send", () => engine.stop(projectId));
+    await tick(MINUTE);
+    await tick(MINUTE);
+    expect(agentOf(id)).toMatchObject({ state: "idle", inbox: { length: 2 } });
+  });
+
+  it("stops a run by hand at every step", async () => {
+    engine.pause(projectId);
+    for (const step of ["create", "start"] as const) {
+      const id = add(step);
+      during(step, () => engine.stop(projectId));
+      await engine.runNow(id);
+      await tick(MINUTE);
+      expect(world.agents.get(attached(id).session)?.state).not.toBe("working");
+      expect(attached(id).byHand).toBeUndefined();
+      await engine.runNow(id);
+      expect(agentOf(id).state).toBe("working");
+    }
+  });
+
+  it("merges nothing when paused during the last check", async () => {
+    settings({ mergeMode: "auto" });
+    const id = add("A");
+    await tick();
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    await engine.submitReview(attached(id).session, "approved", []);
+    agentOf(id).state = "idle";
+    // The first look is the watcher's, the second the check right before merging.
+    const real = world.ports.forge.pullRequest;
+    let looks = 0;
+    world.ports.forge.pullRequest = async (...args) => {
+      if (++looks === 2) engine.pause(projectId);
+      return real(...args);
+    };
+    await tick(MINUTE);
+    expect(looks).toBe(2);
+    expect(world.merged).toEqual([]);
+  });
+});
+
+describe("an agent lost while paused", () => {
+  it("is replaced once started again", async () => {
+    const id = add("A");
+    await tick();
+    const lost = attached(id).session;
+    engine.pause(projectId);
+    world.agents.delete(lost);
+    for (let i = 0; i < 3; i++) await tick(MINUTE);
+    expect(task(id).attention).toBeNull();
+    expect(attached(id).session).toBe(lost);
+    engine.start(projectId);
+    await tick();
+    expect(attached(id).session).not.toBe(lost);
+    expect(agentOf(id).state).toBe("working");
+  });
+
+  it("is replaced by Run, however often", async () => {
+    const id = add("A");
+    await tick();
+    engine.pause(projectId);
+    for (let i = 0; i < 3; i++) {
+      const lost = attached(id).session;
+      engine.stop(projectId);
+      world.agents.delete(lost);
+      await engine.runNow(id);
+      expect(task(id).attention).toBeNull();
+      expect(attached(id)).toMatchObject({ byHand: true, provisioned: true });
+      expect(attached(id).session).not.toBe(lost);
+    }
+  });
+});
+
+describe("a task no agent can be hired for", () => {
+  it("lets the next one start, and is started once fixed", async () => {
+    service.createPreset(person, { name: "Empty" });
+    const bad = add("Bad");
+    run((s, c) => updateTask(s, c, bad, { developerPreset: "Empty" }));
+    const [good, later] = [add("Good"), add("Later")];
+    await tick();
+    expect([bad, good, later].map((id) => task(id).status)).toEqual(["todo", "in_progress", "todo"]);
+    expect(live()).toHaveLength(1);
+    settings({ maxAgents: 2 });
+    service.updatePreset(person, "Empty", { provider: "claude/m" });
+    await tick();
+    expect([bad, later].map((id) => task(id).status)).toEqual(["in_progress", "todo"]);
   });
 });

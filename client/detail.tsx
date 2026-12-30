@@ -5,7 +5,7 @@ import { Icon, Markdown, ScrollView, TextInput } from "@getpaseo/plugin/client/u
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { PRIORITIES, STATUSES, SUBTASK_STATUSES, type Actor, type Priority } from "../shared/core/model";
+import { PRIORITIES, STATUSES, SUBTASK_STATUSES, type Actor, type Priority, type Status } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import type { TaskDetail } from "../shared/views";
@@ -13,6 +13,7 @@ import { AttentionBox, since, type Navigation } from "./attention";
 import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
 import { PullRequestLink } from "./links";
+import { moveWarning } from "./moves";
 import { Button, Check, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles, TextButton } from "./ui";
 
 /** The GitHub mark, which the icon set does not have (Octicons `mark-github`). */
@@ -71,6 +72,17 @@ export function Detail(props: {
   );
 }
 
+/** The text of one input. `turn` is its key: a new one empties what the input shows. */
+function useDraft() {
+  const [value, set] = useState("");
+  const [turn, setTurn] = useState(0);
+  const clear = () => {
+    set("");
+    setTurn((n) => n + 1);
+  };
+  return { value, set, turn, clear };
+}
+
 function Body(props: {
   theme: PluginTheme;
   task: TaskDetail;
@@ -84,11 +96,10 @@ function Body(props: {
   const { text, muted, heading, row } = styles(theme);
   const [tab, setTab] = useState<"comments" | "activity">("comments");
   const [roomy, setRoomy] = useState(false);
-  // Bumped to empty the one-line inputs after they are used.
-  const [sent, setSent] = useState(0);
-  const [comment, setComment] = useState("");
-  const [subtask, setSubtask] = useState("");
-  const [reply, setReply] = useState("");
+  const comment = useDraft();
+  const subtask = useDraft();
+  const reply = useDraft();
+  const [moving, setMoving] = useState<Status | null>(null);
   const key = task.id;
   const project = props.projects.find((p) => task.key.startsWith(`${p.prefix}-`));
   const presets = usePresets();
@@ -97,9 +108,12 @@ function Body(props: {
 
   const save = async (patch: { title?: string; description?: string; acceptance?: string; labels?: string[] }) =>
     !!(await act("task.update", { key, ...patch }));
-  const used = async (result: Promise<unknown>) => {
-    if (await result) setSent((n) => n + 1);
+  const used = async (draft: { clear(): void }, result: Promise<unknown>) => {
+    if (await result) draft.clear();
   };
+  const move = (status: Status) => act("task.set_status", { key, status });
+  // Gone once the reason is, such as when the agent was detached meanwhile.
+  const warning = moving && moving !== task.status && !task.blocked[moving] ? moveWarning(task, moving) : null;
   // Creating the workspace and the agent takes a while.
   const [starting, setStarting] = useState(false);
   const start = async () => {
@@ -110,7 +124,7 @@ function Body(props: {
 
   const statuses = (sub ? SUBTASK_STATUSES : STATUSES).filter((s) => s !== "proposed");
   const attention = task.attention;
-  const resolve = (action: "rework") => act("task.attention.resolve", { key, action, comment: reply || undefined });
+  const resolve = (action: "rework") => act("task.attention.resolve", { key, action, comment: reply.value || undefined });
   // A task waits only for tasks at its own level.
   const candidates = siblings.filter(
     (t) =>
@@ -142,7 +156,11 @@ function Body(props: {
               color: statusColor(theme, status),
               blocked: status === task.status ? undefined : task.blocked[status],
             }))}
-            onChange={(status) => act("task.set_status", { key, status })}
+            onChange={(status) => {
+              if (moveWarning(task, status)) return setMoving(status);
+              setMoving(null);
+              void move(status);
+            }}
           />
         )}
         <Dropdown<Priority>
@@ -160,6 +178,22 @@ function Body(props: {
           </Text>
         ) : null}
       </View>
+
+      {warning ? (
+        <View style={row}>
+          <Text style={text}>{warning}</Text>
+          <Button
+            theme={theme}
+            danger
+            label="Move"
+            onPress={() => {
+              void move(moving!);
+              setMoving(null);
+            }}
+          />
+          <Button theme={theme} label="Keep" onPress={() => setMoving(null)} />
+        </View>
+      ) : null}
 
       {attention ? <AttentionBox key={attention.since} theme={theme} task={task} act={act} navigation={navigation} /> : null}
 
@@ -190,9 +224,9 @@ function Body(props: {
             No reviewer is on this yet. One starts while automation is running, or with Run under Agent. You can also
             review the pull request yourself: merge it to finish the task, or say what to change.
           </Text>
-          <Field key={sent} theme={theme} label="What should change?" multiline onChange={setReply} />
+          <Field key={reply.turn} theme={theme} label="What should change?" multiline initial={reply.value} onChange={reply.set} />
           <View style={row}>
-            <Button theme={theme} label="Send back to rework" onPress={() => used(resolve("rework"))} />
+            <Button theme={theme} label="Send back to rework" onPress={() => used(reply, resolve("rework"))} />
           </View>
         </Section>
       ) : null}
@@ -253,8 +287,8 @@ function Body(props: {
             </View>
           ))}
           {task.status === "done" || task.status === "cancelled" ? null : (
-            <Field key={sent} theme={theme} label="Add a sub-task, then press Enter" onChange={setSubtask}
-              onSubmit={() => used(act("task.create", { title: subtask, parent: key }))} />
+            <Field key={subtask.turn} theme={theme} label="Add a sub-task, then press Enter" initial={subtask.value} onChange={subtask.set}
+              onSubmit={() => used(subtask, act("task.create", { title: subtask.value, parent: key }))} />
           )}
         </Section>
       )}
@@ -355,19 +389,14 @@ function Body(props: {
       </View>
       {tab === "comments" ? (
         <View style={{ gap: 12 }}>
-          <Field key={sent} theme={theme} label="Write a comment" multiline onChange={setComment} />
-          {comment.trim() ? (
+          <Field key={comment.turn} theme={theme} label="Write a comment" multiline initial={comment.value} onChange={comment.set} />
+          {comment.value.trim() ? (
             <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
               <Button
                 theme={theme}
                 selected
                 label="Comment"
-                onPress={async () => {
-                  if (await act("task.comment.add", { key, text: comment })) {
-                    setComment("");
-                    setSent((n) => n + 1);
-                  }
-                }}
+                onPress={() => used(comment, act("task.comment.add", { key, text: comment.value }))}
               />
             </View>
           ) : null}

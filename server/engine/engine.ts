@@ -58,6 +58,9 @@ export interface EngineDeps {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** No agent can be hired for one task, as its preset is unusable. Others are not affected. */
+class PresetProblem extends Error {}
+
 export class Engine {
   private observed = new Map<string, Observation>();
   private readonly idleSince = new Map<string, number>();
@@ -72,8 +75,10 @@ export class Engine {
   /** So that a failure repeated every pass is logged once. */
   private readonly logged = new Map<string, string>();
   private readonly forgeChecked = new Map<string, { at: number; problem: string | null }>();
-  /** Tasks being started by hand right now. */
+  /** Tasks being started by hand right now. "Stop now" takes them out. */
   private readonly starting = new Set<string>();
+  /** How often each project was stopped, to notice it after a wait. */
+  private readonly stops = new Map<string, number>();
   private lastTick: number | null = null;
   private current: Promise<void> | null = null;
   private again = false;
@@ -112,31 +117,74 @@ export class Engine {
     await this.observe();
     await this.mergeApproved();
 
-    let hostActive = service
-      .listProjects()
-      .flatMap((p) => service.listTasks(p.id))
-      .filter((t) => isActive(t, this.observed.get(t.id))).length;
-
     for (const project of service.listProjects()) {
-      const tasks = new Map(service.listTasks(project.id).map((t) => [t.id, t]));
-      const active = [...tasks.values()].filter((t) => isActive(t, this.observed.get(t.id))).length;
-      const free = Math.max(0, Math.min(project.settings.maxAgents - active, MAX_AGENTS_PER_HOST - hostActive));
       // What is still wrong is reported again below.
       this.clearErrors(project.id, "action");
-      const actions = decide({ project, tasks, observed: this.observed, now: this.deps.now(), free });
-      for (const action of actions) {
-        if (["start", "resume", "review", "rework"].includes(action.type)) hostActive += 1;
-        // The state may have changed while an earlier action was awaiting.
-        const fresh = service.listProjects().find((p) => p.id === project.id);
-        if (!fresh) break;
-        try {
-          await this.perform(fresh, action);
-        } catch (error) {
-          this.setError(project.id, "action", action.taskId, message(error));
-        }
-      }
+      // A task no agent can be hired for gives its slot to the next one, which takes another round.
+      const skip = new Set<string>();
+      while (await this.act(project.id, skip));
     }
     this.lastTick = this.deps.now();
+  }
+
+  /** Does what the rules ask for, except on tasks in `skip`, and adds those it dealt with. */
+  private async act(projectId: string, skip: Set<string>): Promise<boolean> {
+    const { service } = this.deps;
+    const project = this.projectNow(projectId);
+    if (!project) return false;
+    const active = (id: string) => service.listTasks(id).filter((t) => isActive(t, this.observed.get(t.id))).length;
+    const hostActive = service.listProjects().reduce((sum, p) => sum + active(p.id), 0);
+    const actions = decide({
+      project,
+      tasks: new Map(service.listTasks(projectId).map((t) => [t.id, t])),
+      observed: this.observed,
+      now: this.deps.now(),
+      free: Math.max(0, Math.min(project.settings.maxAgents - active(projectId), MAX_AGENTS_PER_HOST - hostActive)),
+      skip,
+    });
+    let freed = false;
+    for (const action of actions) {
+      skip.add(action.taskId);
+      // The state may have changed while an earlier action was awaiting.
+      const fresh = this.projectNow(projectId);
+      if (!fresh) return false;
+      try {
+        await this.perform(fresh, action);
+      } catch (error) {
+        this.setError(projectId, "action", action.taskId, message(error));
+        freed ||= error instanceof PresetProblem;
+      }
+    }
+    return freed;
+  }
+
+  private projectNow(id: string): ProjectRecord | undefined {
+    return this.deps.service.listProjects().find((p) => p.id === id);
+  }
+
+  /** Whether agents may be put to work on a task now: by the engine, or because a person asked. */
+  private mayRun(projectId: string, task: Task): boolean {
+    const attachment = task.execution?.attachment;
+    return (
+      this.projectNow(projectId)?.automation === "running" ||
+      this.starting.has(task.id) ||
+      (!!attachment?.byHand && !attachment.reportedAt)
+    );
+  }
+
+  /**
+   * Whether a task still wants what was decided for it. Asked again after every wait, as a person
+   * may have moved the task or stopped the engine meanwhile.
+   */
+  private stillWants(projectId: string, before: Task, role: Role): boolean {
+    const now = this.deps.service.listTasks(projectId).find((t) => t.id === before.id);
+    return (
+      !!now &&
+      !now.attention &&
+      wantedRole(now) === role &&
+      now.execution?.attachment?.session === before.execution?.attachment?.session &&
+      this.mayRun(projectId, now)
+    );
   }
 
   private async observe(): Promise<void> {
@@ -184,17 +232,20 @@ export class Engine {
     if (!task) return;
     const attachment = task.execution?.attachment;
     const seen = this.observed.get(id);
+    const wants = (as: Role) => this.stillWants(project.id, task, as);
 
     switch (action.type) {
       case "start": {
         if (task.status !== "todo" || project.automation !== "running") return;
         const assignment = await this.assignment(project, task);
+        if (service.getTask(id).status !== "todo" || this.projectNow(project.id)?.automation !== "running") return;
         this.run(project.id, (s, c) => startTask(s, c, id, assignment));
         return this.provision(project, id);
       }
       case "resume": {
         if (!attachment) return this.hire(project, task, "developer");
         await this.requireForge(project);
+        if (!wants(attachment.role)) return;
         const text = resumePrompt(task, service.comments(id), attachment.role);
         return this.prompt(project, id, "resume", text);
       }
@@ -217,7 +268,8 @@ export class Engine {
           escalate(s, c, id, "awaiting_merge", "Approved. Merge the PR."),
         );
       case "nudge":
-        return this.prompt(project, id, "nudge", nudgePrompt(task, (attachment?.nudges ?? 0) > 0, attachment?.role));
+        if (!attachment || !wants(attachment.role)) return;
+        return this.prompt(project, id, "nudge", nudgePrompt(task, attachment.nudges > 0, attachment.role));
       case "provision":
         return this.provision(project, id);
       case "no_report":
@@ -232,6 +284,7 @@ export class Engine {
       case "crashed":
         return this.fail(project.id, id, "agent", seen?.error ?? "The agent session failed");
       case "lost":
+        if (!attachment || !wants(attachment.role)) return;
         return this.replace(project, task);
       case "permission":
         return this.run(project.id, (s, c) =>
@@ -253,20 +306,26 @@ export class Engine {
     // Recorded first: if sending is interrupted, the idle agent is reminded later.
     this.run(project.id, (s, c) => markPrompted(s, c, id, kind));
     this.idleSince.delete(session);
+    const stops = this.stops.get(project.id);
     try {
       await this.deps.runtime.send(session, text);
     } catch (error) {
-      this.fail(project.id, id, "agent", message(error));
+      return this.fail(project.id, id, "agent", message(error));
     }
+    if (this.stops.get(project.id) !== stops) await this.deps.runtime.cancel(session);
   }
 
   /** The session is gone. Try once with a new one, in the same workspace if that survived. */
   private async replace(project: ProjectRecord, task: Task): Promise<void> {
     const old = task.execution!.attachment!;
     const kept = await this.deps.workspaces.get(old.workspace);
-    this.fail(project.id, task.id, "lost", kept ? "The agent session is gone" : "The workspace is gone");
+    if (!this.stillWants(project.id, task, old.role)) return;
+    // A person who presses Run asks for a new agent, however many were lost before.
+    if (!this.starting.has(task.id)) {
+      this.fail(project.id, task.id, "lost", kept ? "The agent session is gone" : "The workspace is gone");
+    }
     const now = this.deps.service.getTask(task.id);
-    if (now.attention || (project.automation !== "running" && !old.byHand)) return;
+    if (now.attention) return;
     await this.hire(project, now, old.role);
     if (old.byHand) this.run(project.id, (s, c) => markByHand(s, c, task.id, true));
   }
@@ -276,6 +335,7 @@ export class Engine {
     const old = task.execution?.attachment;
     const assignment = await this.assignment(project, task, role);
     if (old && (await this.deps.workspaces.get(old.workspace))) assignment.workspace = old.workspace;
+    if (!this.stillWants(project.id, task, role)) return;
     this.run(project.id, (s, c) => assignAgent(s, c, task.id, assignment));
     return this.provision(project, task.id);
   }
@@ -291,6 +351,7 @@ export class Engine {
       (await runtime.observe(previous.session)).state !== "missing";
     if (!reusable) return this.hire(project, task, "developer");
     await this.requireForge(project);
+    if (!this.stillWants(project.id, task, "developer")) return;
     this.run(project.id, (s, c) => reattachDeveloper(s, c, task.id, workspace));
     const now = service.getTask(task.id);
     return this.prompt(project, task.id, "resume", resumePrompt(now, service.comments(task.id)));
@@ -315,8 +376,8 @@ export class Engine {
         ? (task.reviewerPreset ?? project.defaultReviewerPreset)
         : (task.developerPreset ?? project.defaultDeveloperPreset);
     const preset = this.deps.service.listPresets().find((p) => p.name === name);
-    if (!preset) throw new Error(`There is no preset ${name}`);
-    if (!preset.provider) throw new Error(`Choose a model for the preset ${name}`);
+    if (!preset) throw new PresetProblem(`There is no preset ${name}`);
+    if (!preset.provider) throw new PresetProblem(`Choose a model for the preset ${name}`);
     await this.requireForge(project);
     return {
       role,
@@ -346,6 +407,7 @@ export class Engine {
     if (!attachment || attachment.provisioned !== false) return;
     const preset = attachment.preset!;
     const branch = task.execution!.branch!;
+    const stops = this.stops.get(project.id);
     try {
       const repo = await this.repositoryOf(project);
       const base = project.settings.baseBranch || (await forge.defaultBranch(repo));
@@ -373,6 +435,8 @@ export class Engine {
         attachment.role === "reviewer"
           ? reviewerPrompt({ ...brief, diff: url ? await forge.diff(repo, url) : "" })
           : developerPrompt(brief);
+      // Left to be created later, if the task still needs it then.
+      if (!this.stillWants(project.id, task, attachment.role)) return;
       await runtime.start({
         session: attachment.session,
         workspace: attachment.workspace,
@@ -394,7 +458,9 @@ export class Engine {
     // Cancel one the task moved past, but not one that has already reported.
     const now = service.getTask(id);
     const moved = wantedRole(now) !== attachment.role && !now.execution!.attachment!.reportedAt;
-    if (now.attention || moved) await runtime.cancel(attachment.session);
+    const stopped = this.stops.get(project.id) !== stops;
+    if (stopped) this.run(project.id, (s, c) => stopRun(s, c, id));
+    else if (now.attention || moved) await runtime.cancel(attachment.session);
   }
 
   private holds(id: string, attachment: Attachment): boolean {
@@ -531,7 +597,7 @@ export class Engine {
         }
         if (pr.conflict || pr.checks !== "passed" || pr.blocked) continue;
         try {
-          await this.merge(project, task);
+          await this.merge(project, task, false);
         } catch (error) {
           this.fail(project.id, task.id, "merge", message(error));
         }
@@ -545,7 +611,7 @@ export class Engine {
   }
 
   /** Checks the pull request afresh, then merges exactly the commit that was checked. */
-  private async merge(project: ProjectRecord, task: Task): Promise<void> {
+  private async merge(project: ProjectRecord, task: Task, byHand: boolean): Promise<void> {
     const { service, forge } = this.deps;
     const url = task.execution!.prUrl!;
     const repo = await this.repositoryOf(project);
@@ -553,6 +619,8 @@ export class Engine {
     this.see(project.id, task.id, pr, url, "approved");
     const fresh = service.getTask(task.id);
     if (pr.state === "merged" || !this.approved(fresh)) return;
+    const current = this.projectNow(project.id);
+    if (!byHand && !(current && this.merges(current))) return;
     if (pr.state !== "open") throw new Error("The pull request is closed");
     if (pr.conflict) throw new Error("The pull request has a merge conflict");
     if (pr.checks !== "passed") throw new Error(`The checks are ${pr.checks}`);
@@ -583,7 +651,7 @@ export class Engine {
     if (session && (await this.deps.runtime.observe(session)).state === "working") {
       throw new Error("The reviewer has not ended its turn yet");
     }
-    await this.merge(service.getProject(projectId), task);
+    await this.merge(service.getProject(projectId), task, true);
     // The merge can take a moment to show; the watcher finishes the task then.
     await this.tick();
   }
@@ -713,6 +781,7 @@ export class Engine {
     try {
       // So that what is known about its agent is current.
       await this.tick();
+      if (!this.starting.has(id)) return;
       await this.startByHand(projectId, id);
     } finally {
       this.starting.delete(id);
@@ -733,6 +802,7 @@ export class Engine {
     if (task.status === "todo") {
       // Fails before the task is moved if no agent could work on it.
       await this.assignment(project, task);
+      if (!this.starting.has(id)) return;
       this.deps.service.execute(projectId, { kind: "person", name: "you" }, (s, c) =>
         setStatus(s, c, { id, to: "in_progress", surface: "ui" }),
       );
@@ -755,7 +825,8 @@ export class Engine {
     }).filter((a) => ["resume", "review", "rework", "provision", "lost"].includes(a.type));
     if (!action) throw new Error(`The agent of ${task.key} cannot be started yet. Try again in a moment`);
     await this.perform(project, action);
-    this.run(projectId, (s, c) => markByHand(s, c, id, true));
+    // Unless it was stopped meanwhile.
+    if (this.starting.has(id)) this.run(projectId, (s, c) => markByHand(s, c, id, true));
   }
 
   start(projectId: string): void {
@@ -773,8 +844,12 @@ export class Engine {
   /** Pauses and cancels what is running. */
   stop(projectId: string): void {
     this.pause(projectId);
+    this.stops.set(projectId, (this.stops.get(projectId) ?? 0) + 1);
     for (const task of this.deps.service.listTasks(projectId)) {
-      if (this.observed.get(task.id)?.state === "working") {
+      this.starting.delete(task.id);
+      const seen = this.observed.get(task.id);
+      // Also one being created or just sent work, which was not seen working yet.
+      if (task.execution?.attachment && (seen?.state === "working" || isActive(task, seen))) {
         this.run(projectId, (s, c) => stopRun(s, c, task.id));
       }
     }

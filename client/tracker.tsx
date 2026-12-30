@@ -329,7 +329,7 @@ export function Tracker(props: {
           ) : tab === "backlog" ? (
             <Backlog theme={theme} tasks={visible} filters={filters} act={act} onOpen={onOpen} />
           ) : (
-            <Inbox theme={theme} tasks={visible} act={act} navigation={props.navigation} onOpen={onOpen} />
+            <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} onOpen={onOpen} />
           )}
         </ScrollView>
       )}

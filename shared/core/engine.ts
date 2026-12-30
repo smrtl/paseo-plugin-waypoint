@@ -54,7 +54,8 @@ export const HANDOVER_MS = 2 * 60_000;
 /** Whether the task's agent holds a slot (spec 7.2). */
 export function isActive(task: Task, observed: Observation | undefined): boolean {
   const attachment = task.execution?.attachment;
-  if (!attachment) return false;
+  // One that is gone runs nothing; its replacement takes a slot of its own.
+  if (!attachment || observed?.state === "missing") return false;
   // A finishing turn still counts, even after the task moved on.
   if (observed?.state === "working" && !task.attention) return true;
   return !task.attention && holdsTask(task) && !!(attachment.awaiting || attachment.provisioned === false);
@@ -72,8 +73,10 @@ export function decide(input: {
   now: number;
   /** Agent slots this project may still fill. */
   free: number;
+  /** Tasks already dealt with, which get nothing more for now. */
+  skip?: ReadonlySet<string>;
 }): Action[] {
-  const { project, tasks, observed, now } = input;
+  const { project, tasks, observed, now, skip } = input;
   const running = project.automation === "running";
   const { settings } = project;
   const actions: Action[] = [];
@@ -91,7 +94,7 @@ export function decide(input: {
     free -= 1;
   };
 
-  for (const task of all.filter(started).sort(order)) {
+  for (const task of all.filter((t) => started(t) && !skip?.has(t.id)).sort(order)) {
     const attachment = task.execution?.attachment;
     const wanted = wantedRole(task);
     const approved = task.status === "in_review" && task.execution?.currentReview?.verdict === "approved";
@@ -151,7 +154,7 @@ export function decide(input: {
     }
     if (!seen) continue;
 
-    if (seen.state === "missing") act("lost", task);
+    if (seen.state === "missing") fill("lost", task, supervised);
     else if (seen.state === "working") {
       if (seen.lastActivityAt !== null && now - seen.lastActivityAt >= settings.stalledAfterMs) act("stalled", task);
     } else if (attachment.awaiting) {
@@ -165,6 +168,7 @@ export function decide(input: {
   if (running) {
     let open = all.filter(started).length;
     for (const task of readyTasks(tasks)) {
+      if (skip?.has(task.id)) continue;
       if (free <= 0 || open >= settings.maxOpenTasks) break;
       act("start", task);
       free -= 1;
