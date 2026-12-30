@@ -9,7 +9,7 @@ A [Paseo](https://paseo.sh) plugin for task management and automated execution: 
 Needs Paseo 0.23.0 or later (checked on 0.23.0 and 0.23.1) with plugins enabled, and `git` and a signed in `gh` on the daemon machine.
 
 ```bash
-paseo plugin install github:<owner>/paseo-plugin-waypoint
+paseo plugin install github:smrtl/paseo-plugin-waypoint
 ```
 
 Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Agent presets**, choose a model for both the **Developer** and the **Reviewer** preset. Put a small task in **To Do**, open **Paused** in the top bar and press **Start**.
@@ -67,3 +67,7 @@ The plugin writes a `waypoint` command into its data directory, and puts it on t
 For an agent outside Paseo, register the MCP server with its host, for example `claude mcp add waypoint -- "$PWD/.paseo-dev/plugin-data/waypoint/bin/waypoint" mcp`. Both talk to the plugin over a loopback port, so Paseo must be running.
 
 The instance has its own data, but not its own machine: agents use your installed provider CLIs and their logins, and plugins run unsandboxed with your user's permissions. To test the engine, add a throwaway GitHub repository, cloned outside this one, as a project. The engine creates branches and pull requests in it.
+
+## License
+
+[MIT](LICENSE)
