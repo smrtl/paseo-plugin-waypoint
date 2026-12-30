@@ -5,12 +5,15 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQueries } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Platform, Pressable, Text, View, type ViewProps } from "react-native";
+import { Platform, Pressable, Text, useWindowDimensions, View, type ViewProps } from "react-native";
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import type { EngineStatus } from "../shared/views";
 import type { Act } from "./data";
 import { Popover, shade, styles } from "./ui";
+
+/** Wide enough for project names. */
+const PANEL = 300;
 
 export function useEngineStatuses(projects: ProjectRecord[]) {
   const getStatus = useRpc(RPC["engine.status"]);
@@ -34,6 +37,10 @@ export function Automation(props: {
   const { theme, projects, statuses, act, compact } = props;
   const [open, setOpen] = useState(false);
   const inside = useRef(false);
+  const anchor = useRef<View>(null);
+  const windowWidth = useWindowDimensions().width;
+  // The panel lines up with the control, unless that would push it off the window.
+  const [shift, setShift] = useState(0);
   const known = statuses.flatMap((s) => (s ? [s] : []));
   const running = known.filter((s) => s.automation === "running").length;
   const troubled = known.some((s) => s.errors.length);
@@ -68,12 +75,16 @@ export function Automation(props: {
       <ProjectAutomation key={project.id} theme={theme} project={project} status={statuses[i]} act={act} />
     ));
 
+  const show = (next: boolean) => {
+    if (next) anchor.current?.measureInWindow((x) => setShift(Math.min(0, windowWidth - 8 - x - (single ? 180 : PANEL))));
+    setOpen(next);
+  };
   // The mouse opens and closes the panel by being over it. A touch has no such thing, and
   // reports entering and leaving around a tap, so it is left to the press.
   const hover = (entered: boolean) => (e: { nativeEvent: unknown }) => {
     if ((e.nativeEvent as { pointerType?: string }).pointerType === "touch") return;
     inside.current = entered;
-    setOpen(entered);
+    show(entered);
   };
   const pointer = { onPointerEnter: hover(true), onPointerLeave: hover(false) } as ViewProps;
   const status = statuses[0];
@@ -81,13 +92,13 @@ export function Automation(props: {
   // Native has no hover, and clips what hangs outside its parent: the panel is a popup there.
   if (!single && Platform.OS !== "web") {
     return (
-      <Popover theme={theme} label={`Automation: ${label}`} width={220} triggerStyle={pill} trigger={face}>
+      <Popover theme={theme} label={`Automation: ${label}`} width={PANEL} triggerStyle={pill} trigger={face}>
         {details}
       </Popover>
     );
   }
   return (
-    <View {...pointer}>
+    <View ref={anchor} collapsable={false} {...pointer}>
       {single ? (
         <Pressable
           accessibilityRole="switch"
@@ -104,7 +115,7 @@ export function Automation(props: {
           accessibilityRole="button"
           accessibilityLabel={`Automation: ${label}`}
           accessibilityState={{ expanded: open }}
-          onPress={() => setOpen((v) => inside.current || !v)}
+          onPress={() => show(inside.current || !open)}
           style={pill}
         >
           {face}
@@ -112,10 +123,10 @@ export function Automation(props: {
       )}
       {open && (!single || status) ? (
         // Padding, not margin, so that the mouse can travel from the control into the panel.
-        <View style={{ position: "absolute", top: "100%", left: 0, paddingTop: 6 }}>
+        <View style={{ position: "absolute", top: "100%", left: shift, paddingTop: 6 }}>
           <View
             style={{
-              width: single ? 180 : 220,
+              width: single ? 180 : PANEL,
               padding: single ? 10 : 4,
               borderRadius: 8,
               borderWidth: 1,
@@ -196,12 +207,16 @@ function ProjectAutomation(props: {
         {running ? (
           <>
             <Badge theme={theme} icon="Pause" label="Pause" color={foregroundMuted} onPress={() => act("engine.pause", { project: project.id })} />
-            <Badge theme={theme} icon="Square" label="Stop now" color={statusDanger} onPress={() => act("engine.stop", { project: project.id })} />
+            {/* With no agent working it would do nothing that Pause does not. */}
+            {status.working.length ? (
+              <Badge theme={theme} icon="Square" label="Stop now" color={statusDanger} onPress={() => act("engine.stop", { project: project.id })} />
+            ) : null}
           </>
         ) : (
           <Badge theme={theme} icon="Play" label="Start" color={statusSuccess} onPress={() => act("engine.start", { project: project.id })} />
         )}
       </View>
+      {running && status.working.length ? <Text style={muted}>Stop now cancels the running agent.</Text> : null}
     </View>
   );
 }

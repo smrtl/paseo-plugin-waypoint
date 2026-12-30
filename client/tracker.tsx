@@ -264,7 +264,8 @@ export function Tracker(props: {
     <View style={{ zIndex: 10, paddingHorizontal: tight ? 12 : margin, borderBottomWidth: 1, borderColor: theme.colors.border }}>
       {stacked ? (
         <>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+          {/* Above the tabs, which the automation panel hangs over. */}
+          <View style={{ zIndex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
             {projectChoice ?? <View />}
             {actions}
           </View>
