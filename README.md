@@ -17,8 +17,9 @@ Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Agent pre
 ## Using it
 
 - **Board, Backlog and Inbox** show the tasks of all projects; a **Waypoint** tab in a workspace (from the tab bar's **+**) shows that project only. Ask an agent in the project to plan work in Waypoint; the first time, its provider may ask you to allow the tool.
-- **Running agents.** Each task gets its own worktree and branch. A developer agent opens a pull request, then a reviewer approves it or sends it back. **Pause** stops new work, **Stop now** also cancels running turns.
-- **Merging.** By default you merge, on GitHub or with **Merge now**. In the project settings, `auto` mode merges once the review is approved and checks pass.
+- **Running agents.** Each task gets its own worktree and branch. A developer agent opens a pull request, then a reviewer approves it or sends it back. By default, minor findings from the first review are fixed before merging; change this in the project settings. **Pause** stops new work, **Stop now** also cancels running turns.
+- **By hand.** While paused, **Run** in a task's panel (under **Agent**) starts its developer or reviewer, one step at a time.
+- **Merging.** By default you merge, on GitHub or with **Merge now**. In the project settings, `auto` mode merges once the review is approved and checks pass, while automation is running.
 - **Inbox.** Questions, permission requests, approvals and failures that need you.
 
 ## Documentation

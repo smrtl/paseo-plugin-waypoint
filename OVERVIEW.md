@@ -2,9 +2,11 @@ Waypoint is a task board for Paseo that agents and people share, with an engine 
 
 ## How it works
 
-Plan tasks on the board, or ask an agent to plan them. While automation runs, each task gets its own worktree and branch. A developer agent does the work, opens a pull request and reports. A reviewer agent then approves it or sends it back with findings. You merge, or Waypoint does once checks pass.
+Plan tasks on the board, or ask an agent to plan them. While automation runs, each task gets its own worktree and branch. A developer agent does the work, opens a pull request and reports. A reviewer agent then approves it or sends it back with findings. By default, minor findings from the first review are fixed too, even if the reviewer approved. You merge, or Waypoint does once checks pass.
 
 It asks for you when an agent has a question or wants permission, when a review has gone round too often, when something keeps failing, and when a pull request is ready to merge. Everything waiting on you is in the Inbox.
+
+While automation is paused, nothing starts or merges by itself. You can take one task through step by step with **Run** in its panel, which starts its developer or reviewer.
 
 ## Setup
 
@@ -15,7 +17,7 @@ It asks for you when an agent has a question or wants permission, when a review 
 
 ## What you can set
 
-For each project: how many agents work at once, how many review rounds run before you are asked, manual or automatic merging and the merge method, the base branch and branch names, and whether finished workspaces are archived. Agent presets (model, mode, thinking level and instructions) are shared by all projects. Automation starts paused.
+For each project: how many agents work at once, how many review rounds run before you are asked, when non-blocking findings are fixed (never, in the first review, or while rounds are left), manual or automatic merging and the merge method, the base branch and branch names, and whether finished workspaces are archived. Agent presets (model, mode, thinking level and instructions) are shared by all projects. Automation starts paused.
 
 ## Data, permissions and limits
 
