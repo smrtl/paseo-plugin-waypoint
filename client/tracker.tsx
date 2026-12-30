@@ -28,7 +28,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 /** Below this the four columns are too narrow to read, so the list is shown. */
 const NARROW = 720;
 /** Below this the bar has no room for the words on its controls. */
-const DRAWER = { min: 340, start: 440, rest: 320 };
+const DRAWER = { min: 340, start: 480, rest: 320 };
 
 /** Display choices, remembered while the app is open. */
 const display: { view: View_; cancelled: boolean; drawer: number } = {
