@@ -1,8 +1,9 @@
 // What a task needs from a person, and the ways to answer (spec 11.4). Used by the Inbox and the task panel.
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import type { TaskSummary } from "../shared/views";
 import type { Act } from "./data";
 import { Button, Field, goldColor, shade, styles } from "./ui";
@@ -89,9 +90,33 @@ export function AttentionBox(props: {
         {session && navigation ? (
           <Button theme={theme} label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
         ) : null}
+      </View>
+      <DangerFold theme={theme}>
         <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
         <Button theme={theme} danger label="Cancel task" onPress={() => resolve("cancel")} />
-      </View>
+      </DangerFold>
+    </View>
+  );
+}
+
+/** Closed until asked for, so that what throws work away is not hit by accident. */
+function DangerFold({ theme, children }: { theme: PluginTheme; children: React.ReactNode }) {
+  const { muted, row } = styles(theme);
+  const [open, setOpen] = useState(false);
+  const color = theme.colors.statusDanger;
+  return (
+    <View style={open ? { borderWidth: 1, borderColor: color, borderRadius: 8 } : null}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Danger zone"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((v) => !v)}
+        style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, paddingVertical: 4, paddingHorizontal: open ? 10 : 0 }}
+      >
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={open ? color : theme.colors.foregroundMuted} />
+        <Text style={[muted, open ? { color, fontWeight: "700" } : null]}>Danger zone</Text>
+      </Pressable>
+      {open ? <View style={[row, { padding: 10, paddingTop: 4 }]}>{children}</View> : null}
     </View>
   );
 }
