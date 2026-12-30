@@ -145,7 +145,9 @@ export function sendBackToRework(state: State, ctx: Context, id: string, text: s
     const approved =
       task.attention?.reason === "awaiting_merge" ||
       task.execution?.currentReview?.verdict === "approved";
-    if (task.status !== "in_review" || !approved) {
+    // With no reviewer agent on it, a person is the reviewer.
+    const byHand = !task.attention && task.execution?.attachment?.role !== "reviewer";
+    if (task.status !== "in_review" || !(approved || byHand)) {
       fail("not_allowed", `${task.key} is not an approved review`);
     }
     if (!text.trim()) fail("invalid", "A comment is required");

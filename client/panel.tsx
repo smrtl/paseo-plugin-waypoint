@@ -7,7 +7,7 @@ import { ProjectSettings } from "./settings";
 import { Tracker } from "./tracker";
 import { Button, styles } from "./ui";
 
-export function WaypointPanel({ theme, layout, workspaceId }: PluginWorkspacePanelProps) {
+export function WaypointPanel({ theme, layout, workspaceId, navigation }: PluginWorkspacePanelProps) {
   const paseoProjectId = useWorkspace(workspaceId, (w) => w.projectId);
   const { projects, paseo } = useProjects();
   const add = useAddProject();
@@ -24,6 +24,7 @@ export function WaypointPanel({ theme, layout, workspaceId }: PluginWorkspacePan
         theme={theme}
         compact={layout.compact}
         scope={project.id}
+        navigation={navigation}
         projects={[project]}
         extra={{
           label: "Settings",

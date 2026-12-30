@@ -17,6 +17,8 @@ export function raiseAttention(
     fail("not_allowed", `${task.key} cannot need input while ${task.status}`);
   }
   task.attention = { reason, message, raisedBy, since: draft.ctx.now };
+  // A permission request pauses a turn that carries on once answered; anything else ends it.
+  if (reason !== "permission") stopAwaiting(task);
   draft.log(id, "attention_raised", `${reason}: ${message}`);
 }
 
@@ -33,7 +35,14 @@ export function clearAttention(draft: Draft, id: string): void {
 
 export function cancelRun(draft: Draft, task: Task): void {
   const attachment = task.execution?.attachment;
-  if (attachment) draft.effect({ type: "cancel_run", taskId: task.id, session: attachment.session });
+  if (!attachment) return;
+  draft.effect({ type: "cancel_run", taskId: task.id, session: attachment.session });
+  stopAwaiting(draft.edit(task.id));
+}
+
+function stopAwaiting(task: Task): void {
+  const attachment = task.execution?.attachment;
+  if (attachment?.awaiting) attachment.awaiting = false;
 }
 
 export function attach(draft: Draft, id: string, attachment: Attachment): void {
@@ -86,6 +95,7 @@ export function moveTo(draft: Draft, id: string, status: Status): void {
   if (from === status) return;
   task.status = status;
   draft.log(id, "status_changed", `${from} -> ${status}`);
+  if (status !== "in_progress") stopAwaiting(task);
   if (!isStarted(status)) {
     clearAttention(draft, id);
     if (task.execution) task.execution.currentReview = null;

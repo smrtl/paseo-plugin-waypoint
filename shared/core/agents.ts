@@ -12,7 +12,9 @@ function reporting(draft: Draft, id: string, role: Role | null): Task {
   }
   if (role && attachment.role !== role) fail("not_allowed", `Only the ${role} can do this`);
   if (task.attention) fail("not_allowed", `${task.key} is waiting for input`);
-  draft.edit(id).execution!.attachment!.nudges = 0;
+  const execution = draft.edit(id).execution!;
+  execution.attachment!.nudges = 0;
+  execution.engine.retries = {};
   return draft.find(id)!;
 }
 

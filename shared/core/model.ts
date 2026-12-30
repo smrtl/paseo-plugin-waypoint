@@ -67,6 +67,10 @@ export interface Attachment {
   attachedAt: string;
   adopted: boolean;
   nudges: number;
+  /** False until the workspace and session are known to exist. */
+  provisioned?: boolean;
+  /** The agent was given work and still owes a report. */
+  awaiting?: boolean;
 }
 
 export interface SessionRecord {
@@ -177,10 +181,12 @@ export interface Settings {
   mergeMethod: "squash" | "merge" | "rebase";
   archiveWorkspaceOnDone: boolean;
   branchPattern: string;
+  /** Empty means the repository's default branch. */
+  baseBranch: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  maxAgents: 2,
+  maxAgents: 1,
   maxOpenTasks: 5,
   stalledAfterMs: 30 * 60_000,
   idleNudgeAfterMs: 10_000,
@@ -191,6 +197,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mergeMethod: "squash",
   archiveWorkspaceOnDone: true,
   branchPattern: "{key}-{slug}",
+  baseBranch: "",
 };
 
 /** Work outside the data that a change calls for. Carried out by the engine. */

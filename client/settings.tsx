@@ -55,7 +55,7 @@ export function ProjectSettings(props: {
   const value = { ...project.settings, ...draft };
   const set = (patch: Partial<Settings>) => setDraft((d) => ({ ...d, ...patch }));
   const dirty = name !== project.name || prefix !== project.prefix || Object.keys(draft).length > 0;
-  const changedAdvanced = [...ADVANCED.map(([k]) => k), "mergeMethod", "archiveWorkspaceOnDone", "branchPattern"]
+  const changedAdvanced = [...ADVANCED.map(([k]) => k), "mergeMethod", "archiveWorkspaceOnDone", "branchPattern", "baseBranch"]
     .filter((k) => value[k as keyof Settings] !== DEFAULT_SETTINGS[k as keyof Settings]).length;
 
   const save = useMutation({
@@ -108,7 +108,6 @@ export function ProjectSettings(props: {
         />
       </SettingsSection>
       <SettingsSection title="Automation">
-        <Text style={muted}>These take effect once the engine is built.</Text>
         <SettingsSelect
           label="Default developer preset"
           value={project.defaultDeveloperPreset}
@@ -160,12 +159,19 @@ export function ProjectSettings(props: {
             initialValue={value.branchPattern}
             onChangeText={(branchPattern) => set({ branchPattern })}
           />
+          <SettingsInput
+            key={`base-${resets}`}
+            label="Base branch"
+            hint="Empty uses the repository's default branch"
+            initialValue={value.baseBranch}
+            onChangeText={(t) => set({ baseBranch: t.trim() })}
+          />
           <SettingsAction
             label="Advanced settings"
             actionLabel="Reset to defaults"
             disabled={!changedAdvanced}
             onPress={() => {
-              const defaults = [...ADVANCED.map(([k]) => k), "mergeMethod", "archiveWorkspaceOnDone", "branchPattern"];
+              const defaults = [...ADVANCED.map(([k]) => k), "mergeMethod", "archiveWorkspaceOnDone", "branchPattern", "baseBranch"];
               set(Object.fromEntries(defaults.map((k) => [k, DEFAULT_SETTINGS[k as keyof Settings]])));
               setResets((n) => n + 1);
             }}

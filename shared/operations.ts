@@ -182,6 +182,14 @@ export const OPERATIONS = {
     action: z.enum(["retry", "rework", "todo", "cancel"]),
     comment: z.string().optional(),
   }),
+  "task.execution.set_pr": write(ALL, "Record a task's pull request", {
+    key,
+    pr: z.string().describe("The pull request's https URL"),
+  }),
+  "engine.status": read(ALL, "Show what the engine is doing on a project", { project }),
+  "engine.start": write(APP, "Start automation", { project: z.string() }),
+  "engine.pause": write(APP, "Stop starting new work", { project: z.string() }),
+  "engine.stop": write(APP, "Pause and cancel the running agents", { project: z.string() }),
   "task.force-done": write(APP, "Mark a task done without a merged pull request", {
     key,
     closePr: z.boolean().optional(),

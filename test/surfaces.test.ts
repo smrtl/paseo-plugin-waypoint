@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,17 +7,19 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSqlite } from "../server/adapters/sqlite";
+import { Engine } from "../server/engine/engine";
 import { startBridge } from "../server/surfaces/bridge";
 import { createDispatcher, type Caller, type Dispatch } from "../server/surfaces/handlers";
 import type { Host } from "../server/surfaces/host";
 import { Service } from "../shared/core/service";
 import { OPERATIONS, type Operation, type OperationName } from "../shared/operations";
+import { FakeWorld } from "./fake-ports";
 import { dev, person } from "./support";
 
 describe("the operation table", () => {
   // One entry per row of spec section 10. An empty list is not built yet, or never on these surfaces.
   const rows: [row: string, access: "all" | "ui" | "none", ops: OperationName[]][] = [
-    ["`engine` start, pause, stop now", "ui", []],
+    ["`engine` start, pause, stop now", "ui", ["engine.start", "engine.pause", "engine.stop"]],
     [
       "`project` create, update, archive, delete, `preset`",
       "ui",
@@ -37,7 +40,7 @@ describe("the operation table", () => {
     ["`task execution`", "none", []],
     ["`task create --attach`", "all", []],
     ["`task detach`", "all", ["task.detach"]],
-    ["`task execution set --pr`", "all", []],
+    ["`task execution set --pr`", "all", ["task.execution.set_pr"]],
     [
       "Flag as needs input",
       "all",
@@ -48,7 +51,7 @@ describe("the operation table", () => {
     ["Agent tool `propose_task", "all", []],
   ];
   // Reads the rows above do not spell out: "get and list are read-only".
-  const reads: OperationName[] = ["project.list", "project.get", "preset.list", "preset.get"];
+  const reads: OperationName[] = ["project.list", "project.get", "preset.list", "preset.get", "engine.status"];
   const appHelpers: OperationName[] = ["project.paseo"];
 
   it("offers each operation on the surfaces the spec gives it", () => {
@@ -88,7 +91,8 @@ describe("surfaces", () => {
     storage = openSqlite(join(dir, "waypoint.db"));
     let ids = 0;
     service = new Service(storage, () => "2026-01-01T00:00:00Z", () => `id${++ids}`);
-    call = createDispatcher(service);
+    const engine = new Engine({ service, ...new FakeWorld().ports, now: () => 0, newSessionId: randomUUID, newWorkspaceId: randomUUID });
+    call = createDispatcher(service, engine);
     bridge = await startBridge(dir, call, host);
     await track("paseo-1", "ONE");
   });

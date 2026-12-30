@@ -7,6 +7,7 @@ import { phase } from "../../shared/core/phase";
 import type { ProjectRecord } from "../../shared/core/ports";
 import { accept, dismiss, propose, similarTasks } from "../../shared/core/proposals";
 import type { Command, Service } from "../../shared/core/service";
+import type { Engine } from "../engine/engine";
 import { addComment, createBatch, createTask, updateTask, type BatchItem } from "../../shared/core/tasks";
 import { OPERATIONS, type Input, type OperationName, type SurfaceName } from "../../shared/operations";
 import type { TaskDetail, TaskSummary } from "../../shared/views";
@@ -20,7 +21,10 @@ export interface Caller {
 
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
-export function createDispatcher(service: Service) {
+/** What the surfaces need from the engine. */
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest">;
+
+export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
   async function findProject(ref: string | undefined, caller: Caller): Promise<ProjectRecord> {
     const projects = service.listProjects();
@@ -82,8 +86,7 @@ export function createDispatcher(service: Service) {
       dependsOn: task.dependsOn.map(keyOf),
       waitingOn: waitingOn(task, (id) => byId.get(id)).map((t) => t.key),
       attention: task.attention,
-      // No engine yet, so no agent is known to be working.
-      phase: phase(task, { activeRole: null, mergeBlocked: false }, project.settings),
+      phase: phase(task, { activeRole: engine.activeRole(task.id), mergeBlocked: false }, project.settings),
     };
   }
 
@@ -117,6 +120,12 @@ export function createDispatcher(service: Service) {
       const dependsOn = add ? [...current, ...on] : current.filter((d) => !on.includes(d));
       return updateTask(state, ctx, id, { dependsOn });
     });
+  }
+
+  async function control(action: "start" | "pause" | "stop", ref: string, caller: Caller) {
+    const { id } = await findProject(ref, caller);
+    engine[action](id);
+    return engine.status(id);
   }
 
   const handlers: Handlers = {
@@ -245,6 +254,14 @@ export function createDispatcher(service: Service) {
         const to = input.action === "todo" ? "todo" : "cancelled";
         return setStatus(s, c, { id, to, surface: caller.surface });
       }),
+    "task.execution.set_pr": async (input, caller) => {
+      await engine.setPullRequest(input.key, input.pr, caller.actor);
+      return detail(input.key);
+    },
+    "engine.status": async (input, caller) => engine.status((await findProject(input.project, caller)).id),
+    "engine.start": async (input, caller) => control("start", input.project, caller),
+    "engine.pause": async (input, caller) => control("pause", input.project, caller),
+    "engine.stop": async (input, caller) => control("stop", input.project, caller),
     "task.force-done": (input, caller) =>
       onTask(input.key, caller, (id) => (s, c) =>
         forceDone(s, c, { id, surface: caller.surface, closePr: input.closePr ?? false }),

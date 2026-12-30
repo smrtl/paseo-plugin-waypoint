@@ -1,6 +1,6 @@
 // Everything about one task (spec 11.5). A side panel when wide, a full page when narrow.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { ExternalLink, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -12,6 +12,9 @@ import type { TaskDetail } from "../shared/views";
 import { usePresets, type Act } from "./data";
 import { Button, Check, Field, Section, STATUS, styles } from "./ui";
 
+/** Absent on apps that cannot navigate from a plugin. */
+export type Navigation = PluginScreenProps["navigation"];
+
 const who = (actor: Actor) => (actor.kind === "person" ? actor.name : actor.kind);
 const when = (iso: string) => new Date(iso).toLocaleString();
 
@@ -21,6 +24,7 @@ export function Detail(props: {
   projects: ProjectRecord[];
   act: Act;
   editing: boolean;
+  navigation?: Navigation;
   onOpen(id: string): void;
   onClose(): void;
 }) {
@@ -53,9 +57,10 @@ function Body(props: {
   projects: ProjectRecord[];
   act: Act;
   editing: boolean;
+  navigation?: Navigation;
   onOpen(id: string): void;
 }) {
-  const { theme, task, act } = props;
+  const { theme, task, act, navigation } = props;
   const { text, muted, heading, row } = styles(theme);
   const [editing, setEditing] = useState(props.editing);
   const [draft, setDraft] = useState({
@@ -139,6 +144,18 @@ function Body(props: {
             <Button theme={theme} danger label="Cancel task" onPress={() => resolve("cancel")} />
           </View>
         </View>
+      ) : null}
+
+      {task.status === "in_review" && !attention && task.execution?.attachment?.role !== "reviewer" ? (
+        <Section theme={theme} title="Review">
+          <Text style={muted}>
+            Review the pull request yourself. Merge it to finish the task, or say what to change.
+          </Text>
+          <Field key={sent} theme={theme} label="What should change?" multiline onChange={setReply} />
+          <View style={row}>
+            <Button theme={theme} label="Send back to rework" onPress={() => used(resolve("rework"))} />
+          </View>
+        </Section>
       ) : null}
 
       {task.status === "proposed" ? (
@@ -248,6 +265,9 @@ function Body(props: {
               ? `${task.execution.attachment.role} attached${task.execution.attachment.adopted ? ", adopted" : ""}`
               : "No agent attached"}
           </Text>
+          {task.execution?.attachment && task.execution.attachment.provisioned !== false && navigation ? (
+            <Button theme={theme} label="Open agent" onPress={() => navigation.openAgent({ agentId: task.execution!.attachment!.session })} />
+          ) : null}
           {task.execution?.attachment ? <Button theme={theme} label="Detach" onPress={() => act("task.detach", { key })} /> : null}
           {task.execution?.branch ? <Text style={muted}>Branch {task.execution.branch}</Text> : null}
           {task.prUrl ? <ExternalLink href={task.prUrl}>Pull request</ExternalLink> : null}

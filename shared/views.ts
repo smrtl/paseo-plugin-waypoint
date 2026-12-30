@@ -47,3 +47,17 @@ export interface ChangeNotice {
   projectId: string;
   taskIds: string[];
 }
+
+export interface EngineStatus {
+  automation: "running" | "paused";
+  activeAgents: number;
+  maxAgents: number;
+  openTasks: number;
+  maxOpenTasks: number;
+  /** Keys of tasks whose agent is in a turn. */
+  working: string[];
+  /** Keys that would start, best first. */
+  queue: string[];
+  lastTick: string | null;
+  errors: { key: string | null; message: string }[];
+}

@@ -8,7 +8,8 @@ import type { ProjectRecord } from "../shared/core/ports";
 import { Backlog } from "./backlog";
 import { Board, TaskList } from "./board";
 import { useAct, useTasks, type Act } from "./data";
-import { Detail } from "./detail";
+import { Detail, type Navigation } from "./detail";
+import { EnginePanel } from "./engine";
 import { applyFilters, FilterBar, useFilters } from "./filters";
 import { Proposals } from "./proposals";
 import { Button, Field, styles } from "./ui";
@@ -20,6 +21,7 @@ export function Tracker(props: {
   compact: boolean;
   scope: string;
   projects: ProjectRecord[];
+  navigation?: Navigation;
   /** A last tab owned by the caller: project management, or settings. */
   extra: { label: string; content: React.ReactNode };
 }) {
@@ -71,6 +73,9 @@ export function Tracker(props: {
               ))}
             </View>
           ) : null}
+          {scoped.map((p) => (
+            <EnginePanel key={p.id} theme={theme} project={p} act={act} />
+          ))}
           {creating ? (
             <NewTask
               theme={theme}
@@ -124,6 +129,7 @@ export function Tracker(props: {
         editing={open.edit}
         projects={projects}
         act={act}
+        navigation={props.navigation}
         onOpen={onOpen}
         onClose={() => setOpen(null)}
       />

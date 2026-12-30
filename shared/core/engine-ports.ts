@@ -1,0 +1,54 @@
+// What the engine needs from the outside world (spec 1b).
+import type { Observation } from "./engine";
+import type { PresetSnapshot } from "./model";
+
+export interface AgentRuntime {
+  observe(session: string): Promise<Omit<Observation, "idleSince">>;
+  /** Repeating a start with the same session id returns the existing agent. */
+  start(input: {
+    session: string;
+    workspace: string;
+    title: string;
+    preset: PresetSnapshot;
+    prompt: string;
+    labels: Record<string, string>;
+  }): Promise<void>;
+  send(session: string, text: string): Promise<void>;
+  cancel(session: string): Promise<void>;
+}
+
+export interface Workspaces {
+  /** Null when it does not exist or is archived. */
+  get(id: string): Promise<{ directory: string | null } | null>;
+  /** Repeating a create with the same id returns the existing workspace. */
+  create(input: {
+    id: string;
+    projectId: string;
+    branch: string;
+    base: string;
+    /** The branch exists already and is checked out rather than created. */
+    existing: boolean;
+    title: string;
+  }): Promise<void>;
+  /** Returns why it was refused, or null. Never forces. */
+  archive(id: string): Promise<string | null>;
+}
+
+export interface PullRequest {
+  url: string;
+  state: "open" | "merged" | "closed";
+  head: string;
+}
+
+export interface Forge {
+  /** Why pull requests cannot be used right now, or null. */
+  problem(): Promise<string | null>;
+  defaultBranch(repo: string): Promise<string>;
+  branchExists(repo: string, branch: string): Promise<boolean>;
+  /** The ref to branch from: the base as it is on the remote now, if it is there. */
+  startPoint(repo: string, base: string): Promise<string>;
+  /** Why the work in a directory is not all pushed to the branch, or null. */
+  unpushed(directory: string, branch: string): Promise<string | null>;
+  pullRequest(repo: string, url: string): Promise<PullRequest>;
+  close(repo: string, url: string): Promise<void>;
+}

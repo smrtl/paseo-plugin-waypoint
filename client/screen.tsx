@@ -9,7 +9,7 @@ import { ProjectSettings } from "./settings";
 import { Tracker } from "./tracker";
 import { styles } from "./ui";
 
-export function WaypointScreen({ theme, layout }: PluginScreenProps) {
+export function WaypointScreen({ theme, layout, navigation }: PluginScreenProps) {
   const { projects, archived, paseo } = useProjects();
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const { muted, error } = styles(theme);
@@ -48,6 +48,7 @@ export function WaypointScreen({ theme, layout }: PluginScreenProps) {
       theme={theme}
       compact={layout.compact}
       scope="all"
+      navigation={navigation}
       projects={all}
       extra={{ label: "Projects", content: manage }}
     />

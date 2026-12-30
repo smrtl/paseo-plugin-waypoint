@@ -1,12 +1,62 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
+import { z } from "zod";
 import { OPERATIONS, toolName, type Operation } from "../../shared/operations";
 import { paseoHost } from "../adapters/paseo-host";
+import type { Engine } from "../engine/engine";
 import type { Dispatch } from "./handlers";
+
+const text = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const REPORTS = ["request_review", "request_input"];
+
+const mcpOperations = () =>
+  (Object.entries(OPERATIONS) as [string, Operation][]).filter(([, op]) => op.surfaces.includes("mcp"));
+
+/** Every tool name, so an agent Waypoint starts can use them without asking. */
+export const toolNames = () => [...mcpOperations().map(([name]) => toolName(name)), ...REPORTS];
+
+/** Reports from the agent attached to a task. Only native tools know who is calling. */
+export function reportingTools(engine: Pick<Engine, "requestReview" | "requestInput">) {
+  const answer = async (run: () => string | Promise<string>) => {
+    try {
+      return { text: await run() };
+    } catch (error) {
+      return { isError: true, text: text(error) };
+    }
+  };
+  return [
+    defineAgentTool({
+      name: "request_review",
+      description:
+        "Report that your task is complete, pushed and has a recorded pull request, and hand it to review",
+      input: z.strictObject({
+        summary: z.string().describe("What changed and how you checked it"),
+        responses: z
+          .array(
+            z.strictObject({
+              findingId: z.string(),
+              outcome: z.enum(["addressed", "disputed"]),
+              reason: z.string().optional(),
+            }),
+          )
+          .optional()
+          .describe("One per earlier review finding"),
+      }),
+      execute: (input, context) =>
+        answer(() => engine.requestReview(context.agent.id, input.summary, input.responses)),
+    }),
+    defineAgentTool({
+      name: "request_input",
+      description: "Ask a person to decide or unblock something on your task, then end your turn",
+      input: z.strictObject({ message: z.string().describe("Exactly what you need") }),
+      execute: (input, context) => answer(() => engine.requestInput(context.agent.id, input.message)),
+    }),
+  ];
+}
 
 /** The same operations as native Paseo tools, with the calling agent known to Waypoint. */
 export function agentTools(call: Dispatch) {
-  return (Object.entries(OPERATIONS) as [string, Operation][])
-    .filter(([, op]) => op.surfaces.includes("mcp"))
+  return mcpOperations()
     .map(([name, op]) =>
       defineAgentTool({
         name: toolName(name),
@@ -21,7 +71,7 @@ export function agentTools(call: Dispatch) {
             });
             return { text: JSON.stringify(result) };
           } catch (error) {
-            return { isError: true, text: error instanceof Error ? error.message : String(error) };
+            return { isError: true, text: text(error) };
           }
         },
       }),

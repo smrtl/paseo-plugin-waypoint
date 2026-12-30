@@ -59,6 +59,8 @@ export function Card(props: {
   const { theme, task } = props;
   const { text, muted, row } = styles(theme);
   const approved = task.phase?.name === "approved";
+  // Until there are reviewer agents, a task in review waits for the person.
+  const waitsForYou = task.status === "in_review" && task.phase?.name === "queued";
   const alert = approved ? theme.colors.statusSuccess : theme.colors.statusWarning;
   const wash = tint(task.attention ? alert : statusColor(theme, task.status), task.attention ? "33" : "14");
   return (
@@ -97,8 +99,8 @@ export function Card(props: {
         {task.next ? <Text style={[muted, { color: theme.colors.accent }]}>Next</Text> : null}
         {task.phase && !task.attention ? (
           <Text style={muted}>
-            {task.phase.name.replace(/_/g, " ")}
-            {task.phase.round ? ` (${task.phase.round}/${task.phase.maxRounds})` : ""}
+            {waitsForYou ? "waiting for your review" : task.phase.name.replace(/_/g, " ")}
+            {waitsForYou ? "" : ` (${task.phase.round}/${task.phase.maxRounds})`}
           </Text>
         ) : null}
         {task.subtaskCount.total ? (

@@ -24,6 +24,9 @@ export type PresetInput = Partial<Omit<Preset, "id" | "projectId">> & { name: st
 const PREFIX = /^[A-Z][A-Z0-9]{0,9}$/;
 const KEY = /^([A-Za-z][A-Za-z0-9]*)-(\d+)$/;
 
+/** A project saved before a setting existed gets its default. */
+const complete = (p: ProjectRecord): ProjectRecord => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...p.settings } });
+
 export class Service {
   private readonly listeners = new Set<(event: ChangeEvent) => void>();
 
@@ -39,13 +42,24 @@ export class Service {
     return () => this.listeners.delete(listener);
   }
 
+  /** Tells listeners about something that changed without being saved, such as an agent at work. */
+  notify(projectId: string, taskIds: string[]): void {
+    for (const listener of this.listeners) {
+      try {
+        listener({ projectId, taskIds });
+      } catch (error) {
+        console.error("Change listener failed", error);
+      }
+    }
+  }
+
   // Projects
 
-  listProjects = (): ProjectRecord[] => this.storage.projects().filter((p) => !p.archivedAt);
+  listProjects = (): ProjectRecord[] => this.storage.projects().filter((p) => !p.archivedAt).map(complete);
 
   getProject(id: string): ProjectRecord {
     const project = this.storage.project(id);
-    return project && !project.archivedAt ? project : fail("not_found", `No project ${id}`);
+    return project && !project.archivedAt ? complete(project) : fail("not_found", `No project ${id}`);
   }
 
   createProject(
@@ -117,7 +131,7 @@ export class Service {
     });
   }
 
-  listArchived = (): ProjectRecord[] => this.storage.projects().filter((p) => p.archivedAt);
+  listArchived = (): ProjectRecord[] => this.storage.projects().filter((p) => p.archivedAt).map(complete);
 
   unarchiveProject(actor: Actor, id: string): ProjectRecord {
     return this.write((touch) => {
@@ -282,15 +296,7 @@ export class Service {
         touched.set(projectId, tasks);
       }),
     );
-    for (const [projectId, taskIds] of touched) {
-      for (const listener of this.listeners) {
-        try {
-          listener({ projectId, taskIds: [...taskIds] });
-        } catch (error) {
-          console.error("Change listener failed", error);
-        }
-      }
-    }
+    for (const [projectId, taskIds] of touched) this.notify(projectId, [...taskIds]);
     return result;
   }
 
