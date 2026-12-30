@@ -178,10 +178,22 @@ export function Field(props: {
   );
 }
 
-export function Section(props: { theme: PluginTheme; title: string; children: React.ReactNode }) {
+/** Between a section's title and what is seen under it. */
+const UNDER_TITLE = 10;
+
+export function Section(props: {
+  theme: PluginTheme;
+  title: string;
+  /** Empty space the content has above itself already, so that every title sits as far from it. */
+  inset?: number;
+  children: React.ReactNode;
+}) {
+  const gap = 6;
   return (
-    <View style={{ gap: 6 }}>
-      <Text style={[styles(props.theme).muted, { fontWeight: "600" }]}>{props.title.toUpperCase()}</Text>
+    <View style={{ gap }}>
+      <Text style={[styles(props.theme).muted, { fontWeight: "600", marginBottom: UNDER_TITLE - gap - (props.inset ?? 0) }]}>
+        {props.title.toUpperCase()}
+      </Text>
       {props.children}
     </View>
   );

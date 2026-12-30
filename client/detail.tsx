@@ -20,6 +20,12 @@ const GITHUB = {
   svg: '<svg viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>',
 };
 
+/** The border and padding of an editable text's box, which does not show until pointed at. */
+const EDITABLE = 7;
+
+/** What the taller lines of Markdown add above its first one. */
+const MARKDOWN = 3;
+
 /** Room in the agent rows for their buttons to be named. */
 const ROOMY = 400;
 
@@ -149,7 +155,7 @@ function Body(props: {
       {attention ? <AttentionBox key={attention.since} theme={theme} task={task} act={act} navigation={navigation} /> : null}
 
       {sub ? null : (
-        <Section theme={theme} title="Labels">
+        <Section theme={theme} title="Labels" inset={EDITABLE}>
         <Editable
           theme={theme}
           label="Labels, separated by commas"
@@ -189,12 +195,12 @@ function Body(props: {
         </Section>
       ) : null}
 
-      <Section theme={theme} title="Description">
+      <Section theme={theme} title="Description" inset={EDITABLE + (task.description ? MARKDOWN : 0)}>
         <Editable theme={theme} label="Description (Markdown)" value={task.description} multiline textStyle={text} startEditing={props.editing} onSave={(description) => save({ description })}>
           {task.description ? <Markdown>{task.description}</Markdown> : <Text style={muted}>None. Press to add one.</Text>}
         </Editable>
       </Section>
-      <Section theme={theme} title="Acceptance criteria">
+      <Section theme={theme} title="Acceptance criteria" inset={EDITABLE + (task.acceptance ? MARKDOWN : 0)}>
         <Editable theme={theme} label="Acceptance criteria (Markdown)" value={task.acceptance} multiline textStyle={text} onSave={(acceptance) => save({ acceptance })}>
           {task.acceptance ? <Markdown>{task.acceptance}</Markdown> : <Text style={muted}>None. A reviewer would rely on the description alone.</Text>}
         </Editable>
@@ -270,7 +276,7 @@ function Body(props: {
       )}
 
       {sub ? null : (
-        <Section theme={theme} title="Agent">
+        <Section theme={theme} title="Agent" inset={6}>
           <View onLayout={(e) => setRoomy(e.nativeEvent.layout.width >= ROOMY)} style={{ gap: 6 }}>
           {(["developer", "reviewer"] as const).map((role) => {
             const field = role === "developer" ? "developerPreset" : "reviewerPreset";
