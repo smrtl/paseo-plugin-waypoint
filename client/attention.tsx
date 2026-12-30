@@ -14,6 +14,32 @@ export function since(iso: string): string {
   return minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`;
 }
 
+/**
+ * The first lines of an entry: the key with its age at the far end, so that ages line up down a
+ * list, and the title under them. Without a title, only the age.
+ */
+export function Heading(props: { theme: PluginTheme; taskKey?: string; age: string; title?: string; onOpen?(): void }) {
+  const { theme } = props;
+  const { text, muted } = styles(theme);
+  const size = (theme.fontSize?.base ?? 14) + 2;
+  const lines = (
+    <View style={{ gap: 2 }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+        <Text style={muted}>{props.taskKey}</Text>
+        <Text style={muted}>{props.age}</Text>
+      </View>
+      {props.title ? <Text style={[text, { fontSize: size, fontWeight: "600" }]}>{props.title}</Text> : null}
+    </View>
+  );
+  return props.onOpen ? (
+    <Pressable accessibilityRole="link" onPress={props.onOpen}>
+      {lines}
+    </Pressable>
+  ) : (
+    lines
+  );
+}
+
 /** Reasons that trying again cannot resolve. */
 const NOT_RETRYABLE = ["question", "permission", "max_rounds", "awaiting_merge", "other"];
 
@@ -25,8 +51,10 @@ export function AttentionBox(props: {
   task: Pick<TaskSummary, "key" | "attention" | "session" | "permission" | "approval" | "merge">;
   act: Act;
   navigation?: Navigation;
-  /** Above the message, for a list of several. */
-  children?: React.ReactNode;
+  /** Names the task, for a list of several. The panel of a task has no need to. */
+  heading?: { title: string; onOpen(): void };
+  /** Shown at the far end of the actions. */
+  aside?: React.ReactNode;
 }) {
   const { theme, act, navigation } = props;
   const { key, session, permission, approval, merge } = props.task;
@@ -62,9 +90,15 @@ export function AttentionBox(props: {
 
   return (
     <View
-      style={{ gap: 8, padding: 10, borderRadius: 8, borderWidth: 2, ...shade(theme, goldColor(theme), "faint"), borderColor: goldColor(theme) }}
+      style={{ gap: 12, padding: 12, borderRadius: 8, borderWidth: 2, ...shade(theme, goldColor(theme), "faint"), borderColor: goldColor(theme) }}
     >
-      {props.children}
+      <Heading
+        theme={theme}
+        taskKey={props.heading ? key : undefined}
+        age={`waiting ${since(attention.since)}`}
+        title={props.heading?.title}
+        onOpen={props.heading?.onOpen}
+      />
       <Text style={spaced(text)}>{attention.message}</Text>
       {asking && permission?.detail ? (
         <Text style={[text, { fontFamily: "monospace", padding: 8, borderRadius: 6, backgroundColor: theme.colors.surface1 }]}>
@@ -84,7 +118,6 @@ export function AttentionBox(props: {
       {merging && merge?.newCommits ? (
         <Text style={[text, { fontWeight: "600" }]}>New commits since approval. They have not been reviewed.</Text>
       ) : null}
-      <Text style={muted}>Waiting {since(attention.since)}</Text>
       {asking ? null : <Field
           key={sent}
           theme={theme}
@@ -110,6 +143,7 @@ export function AttentionBox(props: {
         {session && navigation ? (
           <Button theme={theme} label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
         ) : null}
+        {props.aside ? <View style={{ marginLeft: "auto" }}>{props.aside}</View> : null}
       </View>
       <MoreActions theme={theme}>
         <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />

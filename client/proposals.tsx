@@ -3,6 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { PRIORITIES, type Priority } from "../shared/core/model";
+import { Heading, since } from "./attention";
 import type { Act, Item } from "./data";
 import { Button, Check, Dropdown, Field, styles } from "./ui";
 
@@ -75,14 +76,11 @@ function Proposal(props: {
     act("task.accept", { key: task.id, to, title, priority, acceptance });
 
   return (
-    <View style={{ gap: 8, padding: 10, borderRadius: 8, backgroundColor: theme.colors.surface1 }}>
+    <View style={{ gap: 12, padding: 12, borderRadius: 8, backgroundColor: theme.colors.surface1 }}>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Check theme={theme} label={`Select ${task.key}`} checked={props.checked} onPress={props.onCheck} />
-        <Pressable accessibilityRole="button" style={{ flex: 1, gap: 2 }} onPress={props.onOpen}>
-          <Text style={text}>
-            <Text style={muted}>{task.key} </Text>
-            {task.title}
-          </Text>
+        <Pressable accessibilityRole="button" style={{ flex: 1, gap: 8 }} onPress={props.onOpen}>
+          <Heading theme={theme} taskKey={task.key} age={`${since(task.createdAt)} ago`} title={task.title} />
           <Text style={text}>{task.proposal?.rationale}</Text>
           <Text style={muted}>
             {task.project.name} · {task.priority}
