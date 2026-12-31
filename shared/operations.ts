@@ -32,6 +32,11 @@ const acceptance = z
   .optional()
   .describe("Markdown: a testable definition of done. Always include it; reviewers judge against it");
 
+const was = z
+  .strictObject({ title: z.string().optional(), description: z.string().optional(), acceptance: z.string().optional() })
+  .optional()
+  .describe("The text the edit started from. It is refused if that has changed since");
+
 const fields = {
   title,
   description,
@@ -146,10 +151,7 @@ export const OPERATIONS = {
     ...fields,
     title: title.optional(),
     ...presets,
-    was: z
-      .strictObject({ title: z.string().optional(), description: z.string().optional(), acceptance: z.string().optional() })
-      .optional()
-      .describe("The text the edit started from. It is refused if that has changed since"),
+    was,
   }),
   "task.set_status": write(ALL, "Move a task to another status", {
     key,
@@ -182,6 +184,7 @@ export const OPERATIONS = {
     description,
     acceptance,
     priority: priority.optional(),
+    was,
   }),
   "task.dismiss": write(ALL, "Dismiss a proposal", { key, reason: z.string().optional() }),
   "task.detach": write(ALL, "Release the agent attached to a task", { key }),

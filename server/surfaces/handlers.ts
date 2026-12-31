@@ -294,10 +294,10 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       onTask(input.key, caller, (id) => (s, c) => answer(s, c, id, input.text)),
     "task.attention.resolve": (input, caller) =>
       onTask(input.key, caller, (id) => (s, c) => {
-        if (input.action === "retry") return retry(s, c, id);
+        if (input.action === "retry") return retry(s, c, id, input.comment);
         if (input.action === "rework") return sendBackToRework(s, c, id, input.comment ?? "");
         const to = input.action === "todo" ? "todo" : "cancelled";
-        return setStatus(s, c, { id, to, surface: caller.surface });
+        return setStatus(s, c, { id, to, surface: caller.surface, comment: input.comment });
       }),
     "task.permission": async (input, caller) => {
       await engine.answerPermission(input.key, input.requestId, input.allow);

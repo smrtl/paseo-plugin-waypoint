@@ -57,6 +57,8 @@ export function clearAttention(draft: Draft, id: string): void {
   task.attention = null;
   if (task.execution) {
     task.execution.engine.retries = {};
+    // Whoever settled it does not want to sit out what is left of a wait.
+    task.execution.engine.nextRetryAt = null;
     if (task.execution.attachment) task.execution.attachment.nudges = 0;
   }
 }

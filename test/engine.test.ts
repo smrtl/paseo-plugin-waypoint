@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { batchQuery, isUnreachable, readBatch, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
-import { answer, detach, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
+import { answer, detach, flag, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
+import { recordFailure } from "../shared/core/engine";
 import { Unreachable } from "../shared/core/engine-ports";
 import type { Settings, Task } from "../shared/core/model";
 import { Service, type Command } from "../shared/core/service";
@@ -2330,5 +2331,107 @@ describe("the agent limit", () => {
     await tick();
     await tick();
     expect([...world.agents.values()].filter((agent) => agent.state === "working")).toHaveLength(2);
+  });
+});
+
+describe("cleaning up on the forge", () => {
+  const cancelAndClose = async () => {
+    const id = add("One");
+    await tick();
+    const url = await openPr(id);
+    run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui", closePr: true }));
+    return { id, url };
+  };
+  /** Makes closing fail, and counts the tries. */
+  const failing = (error: Error) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    return vi.spyOn(world.ports.forge, "close").mockRejectedValue(error);
+  };
+  const minutes = async (count: number) => {
+    for (let i = 0; i < count * 2; i++) await tick(MINUTE / 2);
+  };
+
+  it("waits longer after each failure, then gives up and says so", async () => {
+    const close = failing(new Error("Not allowed"));
+    await cancelAndClose();
+    await tick();
+    await tick(5000);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(engine.status(projectId).errors).toEqual([{ key: "PRJ-1", message: "Not allowed" }]);
+    await minutes(60);
+    expect(close).toHaveBeenCalledTimes(4);
+    expect(service.pendingEffects()).toEqual([]);
+    expect(engine.status(projectId).errors).toEqual([
+      { key: "PRJ-1", message: "The pull request was left open: Not allowed" },
+    ]);
+  });
+
+  it("does not give up while the forge cannot be reached", async () => {
+    const close = failing(new Unreachable("offline"));
+    const { url } = await cancelAndClose();
+    await minutes(60);
+    expect(service.pendingEffects()).toHaveLength(1);
+    close.mockRestore();
+    await minutes(2);
+    expect(world.prs.get(url)!.state).toBe("closed");
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("does not hold up other work while the forge hangs", async () => {
+    let answer = () => {};
+    const close = vi.spyOn(world.ports.forge, "close").mockReturnValue(new Promise<void>((resolve) => (answer = resolve)));
+    await cancelAndClose();
+    const other = add("Two");
+    await engine.tick();
+    await engine.tick();
+    expect(task(other).status).toBe("in_progress");
+    expect(close).toHaveBeenCalledTimes(1);
+    answer();
+    await engine.polled();
+    expect(service.pendingEffects()).toEqual([]);
+  });
+
+  it("is still done after the project was archived", async () => {
+    const { url } = await cancelAndClose();
+    service.archiveProject(person, projectId);
+    await tick();
+    expect(world.prs.get(url)!.state).toBe("closed");
+    expect([...world.spaces.values()].every((w) => w.archived)).toBe(true);
+  });
+
+  it("leaves the pull request of a task that was restored meanwhile", async () => {
+    const { id, url } = await cancelAndClose();
+    run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+    await tick();
+    expect(world.prs.get(url)!.state).toBe("open");
+    expect(service.pendingEffects()).toEqual([]);
+  });
+});
+
+describe("a person acting during the wait for a retry", () => {
+  /** An agent that failed three times, and is tried again only in ten minutes. */
+  const waiting = async () => {
+    const id = add("One");
+    await tick();
+    agentOf(id).state = "idle";
+    for (let i = 0; i < 3; i++) run((s, c) => recordFailure(s, c, id, "agent", "Crashed"));
+    await tick(1000);
+    expect(agentOf(id).inbox).toHaveLength(1);
+    return id;
+  };
+
+  it("resumes at once when a request for input is answered", async () => {
+    const id = await waiting();
+    run((s, c) => flag(s, c, id, "Look at this"));
+    run((s, c) => answer(s, c, id, "Go on"));
+    await tick(1000);
+    expect(agentOf(id).inbox).toHaveLength(2);
+  });
+
+  it("runs at once when asked by hand", async () => {
+    const id = await waiting();
+    engine.pause(projectId);
+    await engine.runNow(id);
+    expect(agentOf(id).inbox).toHaveLength(2);
   });
 });

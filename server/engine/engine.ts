@@ -30,7 +30,7 @@ import {
 } from "../../shared/core/engine";
 import { Unreachable, type AgentRuntime, type Forge, type PullRequest, type Workspaces } from "../../shared/core/engine-ports";
 import { requestInput, requestReview, submitReview } from "../../shared/core/agents";
-import { holdsTask, wantedRole } from "../../shared/core/lifecycle";
+import { holdsTask, isClosed, wantedRole } from "../../shared/core/lifecycle";
 import { setStatus } from "../../shared/core/manual";
 import type { Actor, Attachment, Finding, FindingResponse, PresetSnapshot, Role, SessionRecord, Task, Verdict } from "../../shared/core/model";
 import { waitingOn } from "../../shared/core/dependencies";
@@ -47,7 +47,8 @@ const PR_RETRY_MS = 10 * 60_000;
 /** How long a merge that was sent is waited for, looking at every pass, before it can be sent again. */
 const MERGE_SENT_MS = 5 * 60_000;
 const CHECK_FORGE_MS = 60_000;
-const ARCHIVE_RETRIES = [60_000, 300_000, 900_000];
+/** The waits before cleaning up is tried again, after which it is given up. */
+const CLEANUP_RETRIES = [60_000, 300_000, 900_000];
 const ENGINE: Actor = { kind: "engine" };
 type ErrorSource = "action" | "observe" | "effect" | "cleanup" | "pr";
 
@@ -119,7 +120,10 @@ export class Engine {
   private readonly merging = new Set<string>();
   /** Set on shutdown, after which storage may be closed at any time. */
   private closing = false;
-  private readonly archiveTries = new Map<number, { count: number; after: number }>();
+  /** Effects that failed, by id: how often, and when to try again. */
+  private readonly tries = new Map<number, { count: number; after: number }>();
+  /** Effects on the forge under way. Passes do not wait for them, as for polls. */
+  private readonly cleaning = new Map<number, Promise<void>>();
   /** So that a failure repeated every pass is logged once. */
   private readonly logged = new Map<string, string>();
   private readonly forgeChecked = new Map<string, { at: number; problem: string | null }>();
@@ -153,8 +157,8 @@ export class Engine {
   }
 
   /**
-   * For shutdown: resolves when no pass is running. Polls are not waited for, as one may hang; none
-   * is started any more, and those running leave their results alone.
+   * For shutdown: resolves when no pass is running. Polls and effects on the forge are not waited
+   * for, as one may hang; none is started any more, and those running leave their results alone.
    */
   async idle(): Promise<void> {
     this.closing = true;
@@ -162,9 +166,9 @@ export class Engine {
     await this.current?.catch(() => undefined);
   }
 
-  /** Resolves when no poll is running. */
+  /** Resolves when no poll and no effect on the forge is running. */
   async polled(): Promise<void> {
-    while (this.polls.size) await Promise.all(this.polls.values());
+    while (this.polls.size || this.cleaning.size) await Promise.all([...this.polls.values(), ...this.cleaning.values()]);
   }
 
   private async pass(): Promise<void> {
@@ -733,53 +737,93 @@ export class Engine {
   }
 
   private async runEffects(): Promise<void> {
-    const { service } = this.deps;
+    const { service, now } = this.deps;
     for (const pending of service.pendingEffects()) {
-      try {
-        if (await this.runEffect(pending)) service.completeEffect(pending.id);
-        this.clearErrors(pending.projectId, "effect", pending.effect.taskId);
-      } catch (error) {
-        this.setError(pending.projectId, "effect", pending.effect.taskId, message(error));
+      const tries = this.tries.get(pending.id);
+      if (this.cleaning.has(pending.id) || (tries && now() < tries.after)) continue;
+      const { type } = pending.effect;
+      if (type !== "close_pr" && type !== "delete_branch") {
+        await this.settle(pending);
+        continue;
       }
+      if (this.closing) return;
+      const work = this.settle(pending)
+        .catch((error) => console.error("Waypoint engine: cleaning up failed", error))
+        .finally(() => this.cleaning.delete(pending.id));
+      this.cleaning.set(pending.id, work);
     }
   }
 
-  /** Returns whether the effect is finished with. */
-  private async runEffect({ id, projectId, effect }: PendingEffect): Promise<boolean> {
-    const { service, runtime, workspaces, forge, now } = this.deps;
+  /** Carries out an effect, and forgets it once it is finished with or given up. */
+  private async settle(pending: PendingEffect): Promise<void> {
+    const { service, now } = this.deps;
+    const { id, projectId, effect } = pending;
+    let refusal: string | null = null;
+    let passing = false;
+    try {
+      const outcome = await this.runEffect(pending);
+      if (outcome === "later") return;
+      if (outcome !== "done") refusal = outcome.refused;
+    } catch (error) {
+      refusal = message(error);
+      passing = error instanceof Unreachable;
+    }
+    // Left for the next start: storage may be closed by now, and doing it twice does no harm.
+    if (this.closing && this.cleaning.has(id)) return;
+    if (refusal === null) {
+      service.completeEffect(id);
+      this.tries.delete(id);
+      this.clearErrors(projectId, "effect", effect.taskId);
+      return;
+    }
+    // A turn that should not run is not left running for a wait, nor is a later one cut off by it.
+    if (effect.type === "cancel_run") return this.setError(projectId, "effect", effect.taskId, refusal);
+    const before = this.tries.get(id)?.count ?? 0;
+    // Being offline says nothing about whether it can be done.
+    const count = passing ? before : before + 1;
+    if (count > CLEANUP_RETRIES.length) {
+      const left = { archive_workspace: "The workspace was left in place", close_pr: "The pull request was left open", delete_branch: "The branch was left in place" };
+      this.clearErrors(projectId, "effect", effect.taskId);
+      this.setError(projectId, "cleanup", effect.taskId, `${left[effect.type]}: ${refusal}`);
+      service.completeEffect(id);
+      this.tries.delete(id);
+      return;
+    }
+    this.tries.set(id, { count, after: now() + CLEANUP_RETRIES[Math.max(0, count - 1)] });
+    // An archive that is refused is often just early.
+    if (effect.type !== "archive_workspace") this.setError(projectId, "effect", effect.taskId, refusal);
+  }
+
+  /** Does what an effect asks for. "later" when its time has not come. */
+  private async runEffect({ projectId, effect }: PendingEffect): Promise<"done" | "later" | { refused: string }> {
+    const { service, runtime, workspaces, forge } = this.deps;
     if (effect.type === "cancel_run") {
       await runtime.cancel(effect.session);
-      return true;
+      return "done";
     }
-    const project = service.listProjects().find((p) => p.id === projectId);
-    if (!project) return true;
+    // Also of an archived project: what was asked for before is still carried out.
+    const project = [...service.listProjects(), ...service.listArchived()].find((p) => p.id === projectId);
+    if (!project) return "done";
+    const task = service.listTasks(projectId).find((t) => t.id === effect.taskId);
     if (effect.type === "close_pr") {
+      // Restored before it could be closed, and so in use again.
+      if (task && !isClosed(task.status) && task.execution?.prUrl === effect.prUrl) return "done";
       await forge.close(await this.repositoryOf(project), effect.prUrl);
-      return true;
+      return "done";
     }
     if (effect.type === "delete_branch") {
       const archiving = service
         .pendingEffects()
         .some((p) => p.effect.type === "archive_workspace" && p.effect.taskId === effect.taskId);
-      if (archiving) return false;
+      if (archiving) return "later";
       await forge.deleteBranch(await this.repositoryOf(project), effect.branch, effect.head);
-      return true;
+      return "done";
     }
-    const task = service.listTasks(projectId).find((t) => t.id === effect.taskId);
-    const tries = this.archiveTries.get(id);
-    if (tries && now() < tries.after) return false;
     // Let the agent finish its turn first.
     const session = task?.execution?.sessions.at(-1)?.session;
-    if (session && (await runtime.observe(session)).state === "working") return false;
-    const refusal = await workspaces.archive(effect.workspace);
-    if (!refusal) return true;
-    const count = (tries?.count ?? 0) + 1;
-    if (count > ARCHIVE_RETRIES.length) {
-      this.setError(projectId, "cleanup", effect.taskId, `The workspace was left in place: ${refusal}`);
-      return true;
-    }
-    this.archiveTries.set(id, { count, after: now() + ARCHIVE_RETRIES[count - 1] });
-    return false;
+    if (session && (await runtime.observe(session)).state === "working") return "later";
+    const refused = await workspaces.archive(effect.workspace);
+    return refused ? { refused } : "done";
   }
 
   /**
@@ -1214,11 +1258,17 @@ export class Engine {
     task = service.getTask(id);
     // Ask the rules what a running engine would do for this task alone. An agent that stopped
     // without reporting is resumed at once rather than reminded later.
-    const attachment = task.execution?.attachment;
-    const asked =
-      attachment?.awaiting && attachment.provisioned !== false
-        ? { ...task, execution: { ...task.execution!, attachment: { ...attachment, awaiting: false } } }
-        : task;
+    // Nor does a person who asks wait for the next retry.
+    const execution = task.execution!;
+    const { attachment } = execution;
+    const asked: Task = {
+      ...task,
+      execution: {
+        ...execution,
+        engine: { ...execution.engine, nextRetryAt: null },
+        attachment: attachment && attachment.provisioned !== false ? { ...attachment, awaiting: false } : attachment,
+      },
+    };
     const [action] = decide({
       project: { ...project, automation: "running" },
       tasks: new Map([[id, asked]]),

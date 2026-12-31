@@ -45,7 +45,7 @@ export function moveBlocker(
 export function setStatus(
   state: State,
   ctx: Context,
-  input: { id: string; to: Status; expectedFrom?: Status; surface: Surface; closePr?: boolean },
+  input: { id: string; to: Status; expectedFrom?: Status; surface: Surface; closePr?: boolean; comment?: string },
 ): Result {
   return apply(state, ctx, (draft) => {
     if (input.closePr && input.surface !== "ui") fail("not_allowed", "Only the app can close a pull request");
@@ -61,6 +61,7 @@ export function setStatus(
       waitingOn: waitingOn(task, (id) => draft.find(id)).map((t) => t.key),
     });
     if (blocker) fail("not_allowed", blocker);
+    remark(draft, task.id, input.comment);
     if (task.parentId) {
       const parent = find(draft, task.parentId);
       if (isClosed(parent.status)) fail("not_allowed", `${parent.key} is ${parent.status}`);
@@ -87,6 +88,11 @@ export function setStatus(
       if (isMergeFlag(draft.find(task.id)!)) clearAttention(draft, task.id);
     }
   });
+}
+
+/** Keeps what a person typed along with an action that does not need it. */
+function remark(draft: Draft, id: string, text?: string): void {
+  if (text?.trim()) draft.comment(id, { type: "comment", text });
 }
 
 function reopen(draft: Draft, id: string): void {
@@ -143,13 +149,14 @@ export function answer(state: State, ctx: Context, id: string, text: string): Re
 }
 
 /** Carry on without an answer: after a failure, or once it was settled in the agent's conversation. */
-export function retry(state: State, ctx: Context, id: string): Result {
+export function retry(state: State, ctx: Context, id: string, comment?: string): Result {
   return apply(state, ctx, (draft) => {
     const task = find(draft, id);
     const reason = task.attention?.reason ?? fail("not_allowed", `${task.key} does not need input`);
     if (reason === "awaiting_merge" || reason === "max_rounds") {
       fail("not_allowed", `Retrying does not resolve ${reason}`);
     }
+    remark(draft, id, comment);
     clearAttention(draft, id);
   });
 }
