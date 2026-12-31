@@ -214,7 +214,7 @@ describe("attention", () => {
     ["pr_closed", true],
     ["permission", true],
     ["max_rounds", false],
-    ["question", false],
+    ["question", true],
     ["awaiting_merge", false],
   ])("retry on %s: %s", (reason, allowed) => {
     const w = flagged(reason);
