@@ -199,6 +199,8 @@ export interface Settings {
   branchPattern: string;
   /** Empty means the repository's default branch. */
   baseBranch: string;
+  /** How long a done task stays on the board and in the list. */
+  doneDays: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -215,6 +217,7 @@ export const DEFAULT_SETTINGS: Settings = {
   archiveWorkspaceOnDone: true,
   branchPattern: "{key}-{slug}",
   baseBranch: "",
+  doneDays: 7,
 };
 
 /** Settings for the whole host, across projects. */

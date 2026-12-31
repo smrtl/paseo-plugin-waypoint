@@ -6,6 +6,7 @@ import { Animated, PanResponder, Pressable, ScrollView, Text, View } from "react
 import type { Status } from "../shared/core/model";
 import { Card } from "./card";
 import type { Act, Item } from "./data";
+import { recentlyDone } from "./done";
 import { compare, type Filters } from "./filters";
 import { confirmation } from "./moves";
 import { shade, statusColor } from "./colors";
@@ -27,7 +28,6 @@ interface Props {
 
 const COLUMNS: Status[] = ["todo", "in_progress", "in_review", "done"];
 const GAP = 12;
-const WEEK = 7 * 24 * 60 * 60 * 1000;
 
 /** Where a card is on the window. */
 interface Rect {
@@ -142,7 +142,7 @@ export function Board(props: Props) {
     let cards = arrange(tasks, status, filters).filter((t) => !t.parent);
     const total = cards.length;
     if (status === "done" && !allDone) {
-      cards = cards.filter((t) => Date.now() - Date.parse(t.updatedAt) < WEEK);
+      cards = cards.filter((t) => recentlyDone(t));
     }
     return (
       <View
@@ -288,6 +288,7 @@ function Draggable(props: {
 /** Every task grouped by status, including done and cancelled. */
 export function TaskList(props: Props) {
   const { theme, tasks, filters } = props;
+  const [allDone, setAllDone] = useState(false);
   const order: Status[] = ["in_review", "in_progress", "todo", "backlog", "done", "cancelled"];
   return (
     <View style={{ gap: 16 }}>
@@ -298,7 +299,7 @@ export function TaskList(props: Props) {
         return (
           <View key={status} style={{ gap: 8 }}>
             <ColumnTitle theme={theme} status={status} count={group.length} />
-            {group.map((task) => (
+            {(status === "done" && !allDone ? group.filter((t) => recentlyDone(t)) : group).map((task) => (
               <Card
                 key={task.id}
                 theme={theme}
@@ -308,6 +309,9 @@ export function TaskList(props: Props) {
                 onPress={() => props.onOpen(task.id)}
               />
             ))}
+            {status === "done" && !allDone && !group.every((t) => recentlyDone(t)) ? (
+              <Button theme={theme} label={`Show all ${group.length}`} onPress={() => setAllDone(true)} />
+            ) : null}
           </View>
         );
       })}

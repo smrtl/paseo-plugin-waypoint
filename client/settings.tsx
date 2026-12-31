@@ -124,6 +124,7 @@ export function ProjectSettings(props: {
           <FormRow theme={theme} label="Key prefix" hint="Old keys keep working after a change.">
             <Field theme={theme} label="Key prefix" initial={project.prefix} onChange={(t) => setPrefix(t.trim().toUpperCase())} />
           </FormRow>
+          {numbers([["doneDays", "Days to show done tasks", 1]])}
         </FormSection>
         <FormSection theme={theme} title="Automation">
           <FormRow theme={theme} label="Default developer preset">
