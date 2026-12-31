@@ -72,8 +72,8 @@ export function providerAnswers(
   metadata?: unknown,
 ): Record<string, string> {
   const entries = Object.entries(answers);
-  // OpenCode alone trims a header before looking it up.
-  if (provider === "opencode") return Object.fromEntries(entries.map(([key, answer]) => [key.trim(), answer]));
+  // OpenCode 1 alone trims a header before looking it up. Its version 2 forms, under the same provider, do not.
+  if (provider === "opencode" && record(metadata).source === "opencode_question") return Object.fromEntries(entries.map(([key, answer]) => [key.trim(), answer]));
   // An OMP form keeps a field's default only where there is no answer. Its other requests, and other
   // providers, take no answer at all for a refusal.
   const form = provider === "omp" && record(metadata).extensionUiMethod === "form";

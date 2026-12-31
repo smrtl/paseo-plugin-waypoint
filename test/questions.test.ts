@@ -53,10 +53,12 @@ describe("questions", () => {
     expect(providerAnswers(answers, "muse")).toEqual(answers);
   });
 
-  it("files an answer under the header as sent, but trimmed for OpenCode", () => {
+  it("files an answer under the header as sent, but trimmed for OpenCode 1", () => {
     const [q] = providerQuestions({ questions: [{ header: "Scope ", question: "a?" }] }, "codex")!;
     expect(q).toMatchObject({ key: "Scope ", header: "Scope" });
-    expect(providerAnswers({ [q!.key]: "x" }, "opencode")).toEqual({ Scope: "x" });
+    const answers = { [q!.key]: "x" };
+    expect(providerAnswers(answers, "opencode", { source: "opencode_question" })).toEqual({ Scope: "x" });
+    expect(providerAnswers(answers, "opencode")).toEqual(answers);
   });
 
   it("lets optional questions go unanswered", () => {
