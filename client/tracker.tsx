@@ -203,7 +203,8 @@ export function Tracker(props: {
     ) : null;
 
   const actions = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: narrow ? 4 : 8, paddingVertical: 4 }}>
+    // At the right end of its line, also when it has wrapped onto one of its own.
+    <View style={{ flexDirection: "row", alignItems: "center", gap: narrow ? 4 : 8, paddingVertical: 4, marginLeft: "auto" }}>
       {projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={narrow} act={act} /> : null}
       <FilterMenu theme={theme} tasks={tasks} counted={filterable} filters={filters} compact={narrow} onChange={setFilters} />
       <Dropdown
