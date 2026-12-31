@@ -660,7 +660,11 @@ export class Engine {
       let due = false;
       for (const task of service.listTasks(project.id)) {
         const url = task.execution?.prUrl;
-        if (!url || task.status === "done" || task.status === "cancelled" || task.status === "proposed") continue;
+        if (!url || task.status === "done" || task.status === "cancelled" || task.status === "proposed") {
+          // Nothing tries this one any more, so a failure to read it is no longer news.
+          this.clearErrors(project.id, "pr", task.id);
+          continue;
+        }
         // Looked at again at once when a verdict arrives.
         const verdict = task.execution!.currentReview?.verdict ?? "none";
         const last = this.prs.get(url);
@@ -679,8 +683,11 @@ export class Engine {
       // Those that are failing are asked about apart, so that one which makes GitHub give up does
       // not do so to the others' query again.
       const found = new Map<string, PullRequest | Error>();
-      for (const failing of [false, true]) {
-        const urls = asked.map((a) => a.url).filter((url) => (this.prs.get(url)?.retryIn !== undefined) === failing);
+      // Both groups are settled before the first wait, during which a merge by hand can read one.
+      const groups = [false, true].map((failing) =>
+        asked.map((a) => a.url).filter((url) => (this.prs.get(url)?.retryIn !== undefined) === failing),
+      );
+      for (const urls of groups) {
         if (!urls.length) continue;
         try {
           for (const [url, pr] of await forge.pullRequests(await this.repositoryOf(project), urls)) found.set(url, pr);
@@ -700,7 +707,6 @@ export class Engine {
         try {
           const pr = found.get(url) ?? new Error("The pull request was not looked up");
           if (pr instanceof Error) throw pr;
-          this.clearErrors(project.id, "pr", taskId);
           this.see(project.id, taskId, pr, url, verdict);
         } catch (error) {
           const last = this.prs.get(url);
@@ -717,6 +723,8 @@ export class Engine {
 
   /** Records what the forge said about a pull request, and acts on it. */
   private see(projectId: string, taskId: string, pr: PullRequest, url: string, verdict: string): void {
+    // It was read, whoever asked.
+    this.clearErrors(projectId, "pr", taskId);
     const before = this.prs.get(url)?.pr;
     this.prs.set(url, { pr, at: this.deps.now(), verdict });
     if (pr.state !== "open") this.sent.delete(url);

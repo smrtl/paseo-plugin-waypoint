@@ -1409,6 +1409,55 @@ describe("asking GitHub about many pull requests", () => {
     expect(isUnreachable(text)).toBe(lost);
   });
 
+  /** An approved task whose pull request could not be read the last time. */
+  const unread = async () => {
+    const id = add("a");
+    await tick();
+    const url = await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    await engine.submitReview(attached(id).session, "approved", []);
+    await finishTurn(id);
+    const pr = world.prs.get(url)!;
+    world.prs.delete(url);
+    await tick(MINUTE);
+    expect(engine.status(projectId).errors).toHaveLength(1);
+    world.prs.set(url, pr);
+    return { id, pr };
+  };
+
+  it("forgets the failure once a merge by hand reads the pull request", async () => {
+    const { id } = await unread();
+    await engine.mergeNow(id);
+    expect(task(id).status).toBe("done");
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("forgets the failure of a task that was finished by hand", async () => {
+    const { id } = await unread();
+    run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui" }));
+    await tick();
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("asks about every due one when a merge by hand reads a failing one meanwhile", async () => {
+    settings({ maxOpenTasks: 2, maxAgents: 2 });
+    const { id, pr } = await unread();
+    const other = add("b");
+    await tick();
+    await openPr(other);
+    pr.checks = "pending";
+    let refused: Promise<void> | undefined;
+    world.meanwhile = async () => {
+      refused = expect(engine.mergeNow(id)).rejects.toThrow(/pending/);
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    await tick(MINUTE);
+    await refused;
+    expect(refused).toBeDefined();
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
   const found = (patch: object = {}, checks: object[] | null = [], hasNextPage = false) => ({
     url: "https://github.com/o/r/pull/1",
     state: "OPEN" as const,
