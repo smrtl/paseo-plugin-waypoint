@@ -882,6 +882,9 @@ describe("review", () => {
     expect(task(id).attention).toMatchObject({ message: "Label it", questions: [{ key: "Which?", freeText: true }] });
     engine.requestInput(attached(id).session, JSON.stringify({ questions: [{ question: "And now?" }] }));
     expect(task(id).attention).toMatchObject({ message: "And now?", questions: [{ question: "And now?" }] });
+    const written = JSON.stringify({ questions: [{ question: "Written?" }] });
+    engine.requestInput(attached(id).session, written, [{ question: "Passed?" }]);
+    expect(task(id).attention).toMatchObject({ message: "Passed?" });
     engine.requestInput(attached(id).session, "Which greeting?");
     expect(task(id).attention!.questions).toBeUndefined();
   });

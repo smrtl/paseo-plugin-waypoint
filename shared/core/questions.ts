@@ -39,19 +39,35 @@ export function parseQuestions(input: unknown): Question[] | null {
       const label = record(option).label;
       return typeof label === "string" && label ? [{ label, description: string(record(option).description) }] : [];
     });
+    // An answer names its option by label, so two that read the same are one.
+    const distinct = options.filter((o, n) => options.findIndex((other) => other.label === o.label) === n);
     return {
       // Providers file answers by header. One that is shared or absent cannot tell two apart.
       key: header && headers.indexOf(header) === headers.lastIndexOf(header) ? header : question,
       header,
       question,
-      options,
+      options: distinct,
       multiSelect: one.multiSelect === true,
       freeText: !options.length || one.allowOther === true || one.isOther === true,
       optional: one.allowEmpty === true,
       secret: one.isSecret === true,
     };
   });
-  return questions.every((q) => q.question) ? questions : null;
+  const distinct = new Set(questions.map((q) => q.key)).size === questions.length;
+  return distinct && questions.every((q) => q.question) ? questions : null;
+}
+
+/** The questions of a permission request, or null where its provider could not be told the answers apart. */
+export function providerQuestions(input: unknown, provider: string): Question[] | null {
+  const questions = parseQuestions(input);
+  // Claude also takes an answer filed under the question's text. The others go by header alone, and
+  // Codex picks the first option of every question it finds no answer for.
+  return questions && (provider === "claude" || questions.every((q) => q.key === q.header)) ? questions : null;
+}
+
+export function providerAnswers(answers: Record<string, string>, provider: string): Record<string, string> {
+  // OMP keeps a field's default only where there is no answer. Others want every question named.
+  return provider === "omp" ? Object.fromEntries(Object.entries(answers).filter(([, answer]) => answer)) : answers;
 }
 
 /** One string per question, the choices of several joined the way Paseo's own question card joins them. */
@@ -67,24 +83,26 @@ export function toAnswers(questions: Question[], drafts: Record<string, Draft>):
 }
 
 export function isAnswered(questions: Question[], answers: Record<string, string>): boolean {
-  // Claude takes no reply that is empty throughout, whatever is optional.
-  return questions.every((q) => q.optional || !!answers[q.key]) && questions.some((q) => !!answers[q.key]);
+  return questions.every((q) => q.optional || !!answers[q.key]);
 }
 
 /**
  * What an agent asks with `request_input`, which a person may always answer in their own words.
- * Null unless every question can be read and told apart.
+ * Null unless every question can be read and told apart. The answers are one reply in the task's
+ * comments, so none can be left out or kept from the record.
  */
 export function inputQuestions(asked: unknown): Question[] | null {
-  const questions = parseQuestions({ questions: asked })?.map((q) => ({ ...q, freeText: true }));
-  return questions && new Set(questions.map((q) => q.key)).size === questions.length ? questions : null;
+  const questions = parseQuestions({ questions: asked });
+  return questions && questions.map((q) => ({ ...q, freeText: true, optional: false, secret: false }));
 }
 
 /** Questions written into the message as JSON, which agents do in place of passing them as such. */
 export function questionsInMessage(message: string): Question[] | null {
   if (!message.trimStart().startsWith("{")) return null;
   try {
-    return inputQuestions(record(JSON.parse(message)).questions);
+    const { questions, ...rest } = record(JSON.parse(message));
+    // With anything else beside them, a form would leave it out.
+    return Object.keys(rest).length ? null : inputQuestions(questions);
   } catch {
     return null;
   }

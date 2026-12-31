@@ -125,8 +125,9 @@ export function requestInput(state: State, ctx: Context, id: string, message: st
     const given = asked?.length
       ? (inputQuestions(asked) ?? fail("invalid", "Each question needs its own text and header"))
       : null;
-    const written = given ? null : questionsInMessage(message);
-    const text = written ? questionsAsMessage(written) : message;
+    const written = questionsInMessage(message);
+    // JSON is no message to read, also where the same was passed properly.
+    const text = written ? questionsAsMessage(given ?? written) : message;
     raiseAttention(draft, task.id, "question", text, undefined, given ?? written ?? undefined);
   });
 }

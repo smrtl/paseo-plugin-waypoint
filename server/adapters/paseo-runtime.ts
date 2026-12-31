@@ -1,7 +1,7 @@
 // Agents and workspaces through the Paseo SDK.
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { AgentRuntime, Workspaces } from "../../shared/core/engine-ports";
-import { parseQuestions } from "../../shared/core/questions";
+import { providerAnswers, providerQuestions } from "../../shared/core/questions";
 import { Failures, usageLimit, type TurnOutcome } from "./usage-limits";
 
 type Paseo = PluginHandlerContext["paseo"];
@@ -34,7 +34,7 @@ export function paseoRuntime(paseo: Paseo, tools: string[]): PaseoRuntime {
       const agent = await find(session);
       if (!agent) return { state: "missing", permission: null, error: null, lastActivityAt: null };
       const asked = agent.pendingPermissions[0];
-      const questions = asked?.kind === "question" ? parseQuestions(asked.input) : null;
+      const questions = asked?.kind === "question" ? providerQuestions(asked.input, asked.provider) : null;
       const working =
         agent.status === "initializing" || agent.status === "running" || (agent.waitingOn ?? 0) > 0;
       let lastActivityAt: number | null = null;
@@ -83,10 +83,12 @@ export function paseoRuntime(paseo: Paseo, tools: string[]): PaseoRuntime {
     },
 
     async answerPermission(session, requestId, allow, answers) {
+      const asked = answers && (await find(session))?.pendingPermissions.find((p) => p.id === requestId);
+      const sent = answers && asked ? providerAnswers(answers, asked.provider) : answers;
       await paseo.agents.ref(session).respondToPermission({
         requestId,
         response: allow
-          ? { behavior: "allow", ...(answers ? { updatedInput: { answers } } : {}) }
+          ? { behavior: "allow", ...(sent ? { updatedInput: { answers: sent } } : {}) }
           : { behavior: "deny", message: "Denied in Waypoint" },
         wait: true,
       });

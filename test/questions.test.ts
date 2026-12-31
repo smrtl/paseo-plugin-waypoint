@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { inputQuestions, isAnswered, parseQuestions, questionsInMessage, toAnswers, toReply } from "../shared/core/questions";
+import {
+  inputQuestions,
+  isAnswered,
+  parseQuestions,
+  providerAnswers,
+  providerQuestions,
+  questionsInMessage,
+  toAnswers,
+  toReply,
+} from "../shared/core/questions";
 
 const asked = {
   questions: [
@@ -30,9 +39,32 @@ describe("questions", () => {
     }
   });
 
-  it("files answers by question where headers do not tell them apart", () => {
-    const questions = parseQuestions({ questions: [{ header: "H", question: "a?" }, { header: "H", question: "b?" }] })!;
-    expect(questions.map((q) => q.key)).toEqual(["a?", "b?"]);
+  it("files answers by question where headers do not tell them apart, which only Claude takes", () => {
+    const input = { questions: [{ header: "H", question: "a?" }, { header: "H", question: "b?" }] };
+    expect(providerQuestions(input, "claude")!.map((q) => q.key)).toEqual(["a?", "b?"]);
+    expect(providerQuestions(input, "codex")).toBeNull();
+    expect(providerQuestions(asked, "codex")).toHaveLength(2);
+  });
+
+  it("leaves empty answers out for OMP alone", () => {
+    expect(providerAnswers({ tests: "", note: "x" }, "omp")).toEqual({ note: "x" });
+    expect(providerAnswers({ tests: "", note: "x" }, "muse")).toEqual({ tests: "", note: "x" });
+  });
+
+  it("lets optional questions go unanswered", () => {
+    const questions = parseQuestions({ questions: [{ header: "Note", question: "Anything?", allowEmpty: true }] })!;
+    expect(isAnswered(questions, toAnswers(questions, {}))).toBe(true);
+  });
+
+  it("offers each option once", () => {
+    const [q] = parseQuestions({ questions: [{ question: "a?", options: [{ label: "A" }, { label: "A" }] }] })!;
+    expect(q!.options).toHaveLength(1);
+  });
+
+  it("keeps what a reported question could not deliver out of the form", () => {
+    const [q] = inputQuestions([{ question: "token?", isSecret: true, allowEmpty: true }])!;
+    expect(q).toMatchObject({ secret: false, optional: false });
+    expect(questionsInMessage(JSON.stringify({ context: "important", ...asked }))).toBeNull();
   });
 
   it("joins choices in the order offered, and is complete once each question has an answer", () => {
