@@ -155,11 +155,13 @@ export function Field(props: {
   multiline?: boolean;
   /** A box of a few lines in which Enter still submits, and Shift+Enter starts a new line. */
   lines?: number;
+  /** An action inside the box, at its bottom right. */
+  trailing?: React.ReactNode;
 }) {
-  const { theme, lines } = props;
+  const { theme, lines, trailing } = props;
   const multiline = props.multiline || !!lines;
   const [value, setValue] = useState(props.initial ?? "");
-  return (
+  const input = (
     <TextInput
       accessibilityLabel={props.label}
       placeholder={props.label}
@@ -183,12 +185,21 @@ export function Field(props: {
         borderWidth: 1,
         borderRadius: 6,
         padding: 8,
+        // The same room whatever the action says, so that typing does not wrap anew.
+        paddingRight: trailing ? 88 : 8,
         // The lines, with the padding and border around them.
         minHeight: lines ? Math.round((theme.fontSize?.base ?? 14) * 1.45) * lines + 18 : multiline ? 96 : undefined,
         textAlignVertical: multiline ? "top" : "auto",
         alignSelf: "stretch",
       }}
     />
+  );
+  // Wrapped with or without an action, so that one coming or going does not empty the box.
+  return (
+    <View style={{ alignSelf: "stretch" }}>
+      {input}
+      {trailing ? <View style={{ position: "absolute", right: 8, bottom: 6 }}>{trailing}</View> : null}
+    </View>
   );
 }
 
@@ -235,18 +246,22 @@ export function IconButton(props: {
   label: string;
   onPress(): void;
   active?: boolean;
+  disabled?: boolean;
+  /** Filled with the accent, as the main button of a form is. */
+  primary?: boolean;
 }) {
-  const { theme, active } = props;
+  const { theme, active, primary } = props;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      accessibilityState={{ selected: active }}
+      accessibilityState={{ selected: active, disabled: !!props.disabled }}
+      disabled={props.disabled}
       onPress={props.onPress}
       hitSlop={6}
-      style={{ padding: 6, borderRadius: 6, backgroundColor: active ? theme.colors.surface2 : "transparent" }}
+      style={{ padding: 6, borderRadius: 6, opacity: props.disabled ? 0.5 : 1, backgroundColor: primary ? theme.colors.accent : active ? theme.colors.surface2 : "transparent" }}
     >
-      <Icon name={props.icon} size={16} color={active ? theme.colors.foreground : theme.colors.foregroundMuted} />
+      <Icon name={props.icon} size={16} color={primary ? theme.colors.accentForeground : active ? theme.colors.foreground : theme.colors.foregroundMuted} />
     </Pressable>
   );
 }

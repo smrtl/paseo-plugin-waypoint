@@ -18,30 +18,13 @@ export function GlobalSettings({ theme, onClose }: { theme: PluginTheme; onClose
   const { projects, archived, paseo } = useProjects();
   const settings = useGlobalSettings();
   const [managing, setManaging] = useState(false);
-  const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const { text, muted, error } = styles(theme);
   const all = projects.data ?? [];
-  const editing = all.find((p) => p.id === settingsFor);
   const failed = projects.error ?? archived.error ?? paseo.error ?? settings.error;
 
   return (
     <View style={{ width: "100%", maxWidth: FORM_WIDTH }}>
-      {managing ? (
-        editing ? (
-          <ProjectSettings
-            key={editing.id}
-            theme={theme}
-            project={editing}
-            onBack={() => setSettingsFor(null)}
-            onArchived={() => setSettingsFor(null)}
-          />
-        ) : (
-          <View style={{ gap: 16 }}>
-            <PageHeader theme={theme} title="Manage projects" backLabel="Back to global settings" onBack={() => setManaging(false)} />
-            <Projects theme={theme} projects={all} archived={archived.data ?? []} paseo={paseo.data ?? []} onSettings={setSettingsFor} />
-          </View>
-        )
-      ) : null}
+      {managing ? <ManageProjects theme={theme} backLabel="Back to global settings" onBack={() => setManaging(false)} /> : null}
       {/* Hidden rather than removed, so that unsaved changes survive the visit. */}
       <View style={{ gap: 28, display: managing ? "none" : "flex" }}>
         <PageHeader theme={theme} title="Global settings" backLabel="Back to tasks" onBack={onClose} />
@@ -56,10 +39,7 @@ export function GlobalSettings({ theme, onClose }: { theme: PluginTheme; onClose
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Manage projects"
-            onPress={() => {
-              setSettingsFor(null);
-              setManaging(true);
-            }}
+            onPress={() => setManaging(true)}
             style={{ flexDirection: "row", gap: 8, alignItems: "center", padding: 10, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border }}
           >
             <View style={{ flex: 1 }}>
@@ -73,6 +53,35 @@ export function GlobalSettings({ theme, onClose }: { theme: PluginTheme; onClose
           </Pressable>
         </FormSection>
       </View>
+    </View>
+  );
+}
+
+/** The list of projects, and the settings of the one chosen from it. */
+export function ManageProjects({ theme, backLabel, onBack }: { theme: PluginTheme; backLabel: string; onBack(): void }) {
+  const { projects, archived, paseo } = useProjects();
+  const [settingsFor, setSettingsFor] = useState<string | null>(null);
+  const { error } = styles(theme);
+  const all = projects.data ?? [];
+  const editing = all.find((p) => p.id === settingsFor);
+  const failed = projects.error ?? archived.error ?? paseo.error;
+  return (
+    <View style={{ width: "100%", maxWidth: FORM_WIDTH }}>
+      {editing ? (
+        <ProjectSettings
+          key={editing.id}
+          theme={theme}
+          project={editing}
+          onBack={() => setSettingsFor(null)}
+          onArchived={() => setSettingsFor(null)}
+        />
+      ) : (
+        <View style={{ gap: 16 }}>
+          <PageHeader theme={theme} title="Manage projects" backLabel={backLabel} onBack={onBack} />
+          {failed ? <Text style={error}>{failed.message}</Text> : null}
+          <Projects theme={theme} projects={all} archived={archived.data ?? []} paseo={paseo.data ?? []} onSettings={setSettingsFor} />
+        </View>
+      )}
     </View>
   );
 }

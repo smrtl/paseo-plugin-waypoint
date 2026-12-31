@@ -9,7 +9,7 @@ import type { Act } from "./data";
 import { PullRequestRow } from "./links";
 import { confirmation } from "./moves";
 import { attentionColors, shade } from "./colors";
-import { Button, Confirm, Field, styles } from "./ui";
+import { Button, Confirm, Field, IconButton, styles, TextButton } from "./ui";
 
 export function since(iso: string): string {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -72,7 +72,7 @@ export function AttentionBox(props: {
   navigation?: Navigation;
   /** Names the task, for a list of several. The panel of a task has no need to. */
   heading?: { title: string; onOpen(): void };
-  /** Shown at the far end of the actions. */
+  /** A link shown with the one to the session, under the title. */
   aside?: React.ReactNode;
 }) {
   const { theme, act, navigation } = props;
@@ -106,7 +106,10 @@ export function AttentionBox(props: {
     setSending(false);
   };
   const rework = () => used(resolve("rework"));
-  const answer = () => used(act("task.attention.answer", { key, text: reply }));
+  const carryOn = NOT_RETRYABLE.includes(attention.reason) ? null : RESUMABLE.includes(attention.reason) ? "Resume" : "Retry";
+  // What Enter does: send what is typed, or carry on without it where that is possible.
+  const answer = () =>
+    reply.trim() ? used(act("task.attention.answer", { key, text: reply })) : carryOn ? resolve("retry") : undefined;
   // The green button is always the one Enter presses, and in the reply box that is rework.
   const [replying, setReplying] = useState(false);
   const enterReworks = merging && replying && !underway;
@@ -114,12 +117,21 @@ export function AttentionBox(props: {
   const highlight = attentionColors(theme, attention).mark;
 
   return (
-    <View
-      style={{ gap: 12, padding: 12, borderRadius: 8, borderWidth: 2, ...shade(theme, highlight, "faint"), borderColor: highlight }}
-    >
+    // No border: the wash is enough to set this apart, in a list and in a task's panel alike.
+    <View style={{ gap: 12, padding: 12, borderRadius: 8, backgroundColor: shade(theme, highlight, "card").backgroundColor }}>
       {/* The panel of a task says the rest itself. */}
       {props.heading ? (
-        <Heading theme={theme} taskKey={key} age={`waiting ${since(attention.since)}`} {...props.heading} />
+        <View style={{ gap: 4 }}>
+          <Heading theme={theme} taskKey={key} age={`waiting ${since(attention.since)}`} {...props.heading} />
+          {(session && navigation) || props.aside ? (
+            <View style={[row, { gap: 16 }]}>
+              {session && navigation ? (
+                <TextButton theme={theme} muted icon="SquareArrowOutUpRight" label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
+              ) : null}
+              {props.aside}
+            </View>
+          ) : null}
+        </View>
       ) : null}
       <Text style={spaced(text)}>{attention.message}</Text>
       {/* Also under Git in the task's panel; here it is at hand where the merge is decided. */}
@@ -154,31 +166,33 @@ export function AttentionBox(props: {
       {asking ? null : <Field
           key={sent}
           theme={theme}
-          label="Reply or instructions"
+          // Where there is no carrying on without an answer, the empty box says why.
+          label={attention.reason === "max_rounds" ? "Out of review rounds: say how to continue" : "Reply or instructions"}
           lines={2}
           onChange={setReply}
           // Enter presses the green button. While a merge waits, what is typed sends the work back.
           onSubmit={merging ? (underway ? undefined : rework) : answer}
           onFocusChange={setReplying}
+          // One action: carry on as it is, or once something is typed, send that.
+          trailing={
+            merging ? undefined : reply.trim() || !carryOn ? (
+              <IconButton theme={theme} icon="SendHorizontal" label="Answer and resume" disabled={!reply.trim()} primary={!!reply.trim()} onPress={answer} />
+            ) : (
+              <TextButton theme={theme} muted icon="Play" label={carryOn} onPress={() => resolve("retry")} />
+            )
+          }
         />}
-      <View style={row}>
+      {(asking && permission?.answerable) || merging ? <View style={row}>
         {asking && permission?.answerable ? (
           <>
             <Button theme={theme} selected label="Allow" onPress={() => answerPermission(true)} />
             <Button theme={theme} label="Deny" onPress={() => answerPermission(false)} />
           </>
         ) : null}
-        {!merging && !asking ? (
-          <Button theme={theme} selected label="Answer and resume" onPress={answer} />
-        ) : null}
-        {NOT_RETRYABLE.includes(attention.reason) ? null : <Button theme={theme} label={RESUMABLE.includes(attention.reason) ? "Resume" : "Retry"} onPress={() => resolve("retry")} />}
+        {merging && carryOn ? <Button theme={theme} label={carryOn} onPress={() => resolve("retry")} /> : null}
         {merging ? <Button theme={theme} selected={!enterReworks} label="Merge now" busy={underway} onPress={mergeNow} /> : null}
         {merging ? <Button theme={theme} selected={enterReworks} label="Send back to rework" disabled={underway} onPress={rework} /> : null}
-        {session && navigation ? (
-          <Button theme={theme} label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
-        ) : null}
-        {props.aside ? <View style={{ marginLeft: "auto" }}>{props.aside}</View> : null}
-      </View>
+      </View> : null}
       <MoreActions theme={theme}>
         {cancelling && asked ? (
           <Confirm
