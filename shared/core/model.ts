@@ -201,6 +201,8 @@ export interface Settings {
   baseBranch: string;
   /** How long a done task stays on the board and in the list. */
   doneDays: number;
+  /** Tell agents that the worktree's setup script may not have finished. */
+  setupNotice: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -218,6 +220,7 @@ export const DEFAULT_SETTINGS: Settings = {
   branchPattern: "{key}-{slug}",
   baseBranch: "",
   doneDays: 7,
+  setupNotice: false,
 };
 
 /** Settings for the whole host, across projects. */

@@ -432,6 +432,7 @@ export class Engine {
         base,
         branch,
         instructions: preset.prompt,
+        setupNotice: project.settings.setupNotice,
       };
       const prompt =
         attachment.role === "reviewer"

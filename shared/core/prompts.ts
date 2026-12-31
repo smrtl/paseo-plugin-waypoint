@@ -15,6 +15,8 @@ function entry(c: Comment): string {
   return `- ${who(c)}: ${c.text.replace(/\n/g, "\n  ")}${responses}`;
 }
 
+const SETUP_NOTICE = `\n\nThe setup script of this worktree may still be running. If dependencies, local configuration or generated files are missing, wait a few minutes and try again. Do not install or create them yourself, and do not change code to work around it. If they are still missing, call \`request_input\`.`;
+
 function history(comments: Comment[]): string {
   if (!comments.length) return "";
   return `\n\n## Comments so far\n\n${comments.map(entry).join("\n")}`;
@@ -52,6 +54,7 @@ export function developerPrompt(input: {
   base: string;
   branch: string;
   instructions: string;
+  setupNotice?: boolean;
 }): string {
   const { task, subtasks, comments, base, branch } = input;
   const steps = subtasks.length
@@ -72,7 +75,7 @@ ${task.acceptance || "(none given; go by the description)"}${steps}${history(com
 
 ## Workspace
 
-This is a git worktree on branch \`${branch}\`, based on \`${base}\`. Work only here, on this branch. Some work may already be on it; check before starting over.
+This is a git worktree on branch \`${branch}\`, based on \`${base}\`. Work only here, on this branch. Some work may already be on it; check before starting over.${input.setupNotice ? SETUP_NOTICE : ""}
 
 1. Implement the task, with tests where the project has them.
 2. Commit, then \`git push -u origin ${branch}\`.
@@ -103,6 +106,7 @@ export function reviewerPrompt(input: {
   /** Null when it is too large to get. */
   diff: string | null;
   instructions: string;
+  setupNotice?: boolean;
 }): string {
   const { task, subtasks, base, branch, diff } = input;
   const steps = stepList(subtasks);
@@ -124,7 +128,7 @@ ${diffBlock(diff, base)}
 
 ## How to review
 
-The workspace has the branch checked out. Read the code around the changes and run the tests. To compare, use \`origin/${base}\`: the local \`${base}\` may be out of date. Do not edit, commit or push: the developer makes the changes.
+The workspace has the branch checked out. Read the code around the changes and run the tests. To compare, use \`origin/${base}\`: the local \`${base}\` may be out of date. Do not edit, commit or push: the developer makes the changes.${input.setupNotice ? SETUP_NOTICE : ""}
 
 Judge the work against the description and the acceptance criteria, including those of each step. A finding is \`blocking\` when the task is not done or something is broken without it; anything else is \`non_blocking\`. Where an earlier finding was disputed, weigh the reason and drop it if it holds.
 

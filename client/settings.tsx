@@ -32,6 +32,7 @@ const ADVANCED_KEYS: (keyof Settings)[] = [
   ...ADVANCED.map(([k]) => k),
   "mergeMethod",
   "archiveWorkspaceOnDone",
+  "setupNotice",
   "branchPattern",
   "baseBranch",
 ];
@@ -207,6 +208,14 @@ export function ProjectSettings(props: {
                   label="Archive the workspace when a task is done"
                   value={value.archiveWorkspaceOnDone}
                   onChange={(archiveWorkspaceOnDone) => set({ archiveWorkspaceOnDone })}
+                />
+              </FormRow>
+              <FormRow theme={theme} label="Warn agents about worktree setup" hint="Tells them to wait for a setup script that may still be running.">
+                <Toggle
+                  theme={theme}
+                  label="Warn agents about worktree setup"
+                  value={value.setupNotice}
+                  onChange={(setupNotice) => set({ setupNotice })}
                 />
               </FormRow>
               <FormRow theme={theme} label="Branch name pattern" hint={`Default ${DEFAULT_SETTINGS.branchPattern}`}>
