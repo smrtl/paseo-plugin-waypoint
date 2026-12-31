@@ -106,9 +106,10 @@ export function AttentionBox(props: {
     setSending(false);
   };
   const rework = () => used(resolve("rework"));
-  // Enter does nothing with an empty box: carrying on without an answer takes a press.
-  const answer = () => (reply.trim() ? used(act("task.attention.answer", { key, text: reply })) : undefined);
   const carryOn = NOT_RETRYABLE.includes(attention.reason) ? null : RESUMABLE.includes(attention.reason) ? "Resume" : "Retry";
+  // What Enter does: send what is typed, or carry on without it where that is possible.
+  const answer = () =>
+    reply.trim() ? used(act("task.attention.answer", { key, text: reply })) : carryOn ? resolve("retry") : undefined;
   // The green button is always the one Enter presses, and in the reply box that is rework.
   const [replying, setReplying] = useState(false);
   const enterReworks = merging && replying && !underway;
@@ -173,7 +174,8 @@ export function AttentionBox(props: {
       {asking ? null : <Field
           key={sent}
           theme={theme}
-          label="Reply or instructions"
+          // Where there is no carrying on without an answer, the empty box says why.
+          label={attention.reason === "max_rounds" ? "Out of review rounds: say how to continue" : "Reply or instructions"}
           lines={2}
           onChange={setReply}
           // Enter presses the green button. While a merge waits, what is typed sends the work back.
