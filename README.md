@@ -8,6 +8,7 @@ A [Paseo](https://paseo.sh) plugin that is a task manager with an autopilot. Pla
 - **A worktree for every task.** Agents work apart from each other and from your checkout, so a task that waits for you need not hold up the rest.
 - **Done means merged.** An agent cannot mark its own work finished.
 - **A fresh reviewer every round,** judging against your acceptance criteria.
+- **Full usage windows resume by themselves.** An agent that hits a Claude session or weekly limit waits for the reset, then carries on. Agents on other providers keep working.
 - **One inbox** for questions, permission requests, approvals and failures.
 
 See [what it does and what it needs](OVERVIEW.md).

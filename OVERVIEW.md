@@ -20,7 +20,9 @@ Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real
 
 **The queue dispatches itself.** The next task is chosen by dependencies and priority, within the limits you set on agents and open work.
 
-**Built for things going wrong.** State is recomputed on every pass, so a restart picks up where it left off. Failures are retried on a fixed schedule, an agent preset that reaches a Claude usage limit waits for the reset, idle agents are reminded, a lost session is replaced, and stalled work is escalated.
+**A full usage window is a pause, not a failure.** When an agent hits your Claude session or weekly limit, Waypoint reads when the window resets, holds that agent until then, and resumes its tasks by itself. This is per agent: if your developer is out of usage and your reviewer runs on another provider, reviews go on. The board shows who waits and until when, and **Try now** ends the wait early.
+
+**Built for things going wrong.** State is recomputed on every pass, so a restart picks up where it left off. Failures are retried on a fixed schedule, idle agents are reminded, a lost session is replaced, and stalled work is escalated.
 
 **One inbox for everything that needs you.** Questions, permission requests, approvals and failures. Answer, and work resumes.
 
@@ -49,5 +51,7 @@ Tasks, comments and activity are stored in a SQLite database in the plugin's dat
 Task text, comments, review findings and pull request diffs are sent in prompts to the agent provider you choose. Waypoint reaches GitHub through your own `gh` and `git` login: it reads pull requests, and can merge them, close them when you ask, and delete branches it merged. The agents push the code.
 
 Agents run with your user's permissions, in the mode their preset sets. Plugins are not sandboxed. The `waypoint` command and its MCP server talk to the plugin over a loopback port protected by a token.
+
+Usage limits are recognized for Claude. With other providers, a turn that fails on a limit is retried like any other failure, then comes to you.
 
 At most four agents run at once on a host, unless you change that in the global settings.
