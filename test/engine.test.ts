@@ -1354,7 +1354,8 @@ describe("asking GitHub about many pull requests", () => {
     await tick(30_000);
     expect(world.asked).toEqual([[b]]);
     await tick(30_000);
-    expect(world.asked.at(-1)).toEqual([a, b]);
+    // Due together, but asked apart.
+    expect(world.asked.slice(-2)).toEqual([[b], [a]]);
   });
 
   it("tries again soon when the forge could not be reached, however long that lasts", async () => {

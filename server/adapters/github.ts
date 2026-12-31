@@ -2,12 +2,18 @@
 import { execFile } from "node:child_process";
 import { Unreachable, type Forge, type PullRequest } from "../../shared/core/engine-ports";
 
+/** What GitHub says when a request took it too long. */
+const TIMEOUT = /HTTP 50[24]|respond to your request in time|something went wrong while executing your query/i;
+
 /** Whether `gh` or `git` failed to get an answer at all, as opposed to being told no. */
 export function isUnreachable(message: string): boolean {
-  return /error connecting to|dial tcp|i\/o timeout|TLS handshake timeout|connection (refused|reset)|network is unreachable|unexpected EOF|HTTP 50[234]|respond to your request in time/i.test(
-    message,
+  return (
+    TIMEOUT.test(message) ||
+    /error connecting to|dial tcp|i\/o timeout|TLS handshake timeout|connection (refused|reset)|network is unreachable|unexpected EOF|HTTP 503/i.test(message)
   );
 }
+
+const failure = (message: string) => (isUnreachable(message) ? new Unreachable(message) : new Error(message));
 
 /** Resolves with the trimmed output; rejects with what the command said. */
 function run(command: string, args: string[], cwd?: string): Promise<string> {
@@ -95,8 +101,11 @@ function toPullRequest(found: PrView, checks: Check[] | null): PullRequest {
 
 /** How many pull requests one query asks about. */
 const BATCH = 20;
-/** A query GitHub gives up on is asked again in halves, down to about this many. */
-const SPLIT_ABOVE = 5;
+/**
+ * A query GitHub gives up on is asked again in halves, down to the pull request it chokes on. After
+ * this many failures of one batch, what is left is not split further: GitHub itself is struggling.
+ */
+const SPLIT_FAILURES = 8;
 
 const BATCH_FIELDS = `... on PullRequest {
   url state headRefName headRefOid mergeable mergeStateStatus
@@ -130,14 +139,17 @@ interface BatchBody {
  */
 export function readBatch(body: BatchBody, count: number): (PullRequest | Error | "alone")[] {
   const data = body.data;
-  if (!data) throw new Error(body.errors?.map((e) => e.message).join("; ") || "GitHub gave no answer");
+  // An error without a path is about the query as a whole.
+  const general = (body.errors ?? []).filter((e) => !e.path?.length).map((e) => e.message).join("; ");
+  if (!data || TIMEOUT.test(general)) throw failure(general || body.errors?.map((e) => e.message).join("; ") || "GitHub gave no answer");
   return Array.from({ length: count }, (_, i) => {
     const found = data[`p${i}`];
     const errors = (body.errors ?? []).filter((e) => e.path?.[0] === `p${i}`);
     // A token may not be allowed to read checks; the merge state then has to do.
     const unreadable = errors.some((e) => e.path!.includes("statusCheckRollup"));
     const other = errors.find((e) => !e.path!.includes("statusCheckRollup"));
-    if (other) return new Error(other.message);
+    if (other) return failure(other.message);
+    if (!found && general) return failure(general);
     // `gh pr view` follows a renamed or transferred repository, which `resource` does not.
     if (found === null) return "alone";
     if (!found?.url) return new Error("GitHub has no pull request at this URL");
@@ -169,7 +181,12 @@ export function githubForge(): Forge {
     (await git(repo, "ls-remote", "origin", `refs/heads/${branch}`)).split(/\s+/)[0] || null;
 
   /** One query for pull requests of one host. */
-  async function query(repo: string, host: string, urls: string[]): Promise<(PullRequest | Error | "alone")[]> {
+  async function query(
+    repo: string,
+    host: string,
+    urls: string[],
+    failed = { count: 0 },
+  ): Promise<(PullRequest | Error | "alone")[]> {
     try {
       const args = ["api", "graphql", "--hostname", host, "-f", `query=${batchQuery(urls.length)}`];
       const output = await run("gh", [...args, ...urls.flatMap((url, i) => ["-f", `u${i}=${url}`])], repo).catch(
@@ -182,9 +199,11 @@ export function githubForge(): Forge {
       return readBatch(JSON.parse(output) as BatchBody, urls.length);
     } catch (error) {
       // GitHub gives up on a query that takes it too long, which fewer pull requests may not.
-      if (urls.length <= SPLIT_ABOVE || !/HTTP 50[24]|respond to your request in time/i.test((error as Error).message)) throw error;
+      if (urls.length === 1 || ++failed.count > SPLIT_FAILURES || !TIMEOUT.test((error as Error).message)) throw error;
       const half = Math.ceil(urls.length / 2);
-      return [...(await query(repo, host, urls.slice(0, half))), ...(await query(repo, host, urls.slice(half)))];
+      // A half that fails must not keep the other from being asked about.
+      const part = (some: string[]) => query(repo, host, some, failed).catch((e: Error) => some.map(() => e));
+      return [...(await part(urls.slice(0, half))), ...(await part(urls.slice(half)))];
     }
   }
 

@@ -676,11 +676,17 @@ export class Engine {
         if (dueNow || !failing) asked.push({ taskId: task.id, url, verdict });
       }
       if (!due) continue;
-      let found: Map<string, PullRequest | Error>;
-      try {
-        found = await forge.pullRequests(await this.repositoryOf(project), asked.map((a) => a.url));
-      } catch (error) {
-        found = new Map(asked.map((a) => [a.url, error as Error]));
+      // Those that are failing are asked about apart, so that one which makes GitHub give up does
+      // not do so to the others' query again.
+      const found = new Map<string, PullRequest | Error>();
+      for (const failing of [false, true]) {
+        const urls = asked.map((a) => a.url).filter((url) => (this.prs.get(url)?.retryIn !== undefined) === failing);
+        if (!urls.length) continue;
+        try {
+          for (const [url, pr] of await forge.pullRequests(await this.repositoryOf(project), urls)) found.set(url, pr);
+        } catch (error) {
+          for (const url of urls) found.set(url, error as Error);
+        }
       }
       for (const { taskId, url, verdict } of asked) {
         // The answer took a while: the task may have another pull request by now, or a verdict.
