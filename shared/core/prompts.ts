@@ -87,7 +87,7 @@ ${PROTOCOL}${input.instructions ? `\n\n## Project instructions\n\n${input.instru
 
 /** How a reviewer gets the commit under review into its workspace, and sees what it changes. */
 function commitToReview(commit: string, base: string): string {
-  return `Review commit \`${commit}\`. Run \`git fetch origin\`, then \`git merge --ff-only ${commit}\`, so that the workspace has it. If that fails, call \`request_input\` and say why.
+  return `Review commit \`${commit}\`. If \`git rev-parse HEAD\` shows another commit, run \`git fetch origin\`, then \`git merge --ff-only ${commit}\`. If that fails, call \`request_input\` and say why.
 
 See the changes with \`git diff origin/${base}...${commit}\`. Start with \`--stat\`, and skip generated files.`;
 }

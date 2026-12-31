@@ -715,6 +715,8 @@ describe("review", () => {
     expect(world.spaces.size).toBe(1);
     expect(agentOf(id).workspace).toBe(world.agents.get(developer)!.workspace);
     expect(agentOf(id).inbox[0]).toContain("Review commit `c1`");
+    // Only a workspace on another commit is updated, so that most reviews run nothing that writes.
+    expect(agentOf(id).inbox[0]).toContain("If `git rev-parse HEAD` shows another commit, run `git fetch origin`");
     expect(agentOf(id).inbox[0]).toContain("git merge --ff-only c1");
     expect(agentOf(id).inbox[0]).toContain("git diff origin/main...c1");
     expect(agentOf(id).inbox[0]).not.toContain("````diff");
