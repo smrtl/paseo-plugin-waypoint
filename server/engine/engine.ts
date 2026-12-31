@@ -16,6 +16,7 @@ import {
   recordCutOff,
   recordFailure,
   recordLimit,
+  recordReviewHead,
   releaseAgent,
   setPullRequest,
   startTask,
@@ -342,8 +343,10 @@ export class Engine {
       case "resume": {
         if (!attachment) return this.hire(project, task, "developer");
         await this.requireForge(project);
+        const commit = attachment.role === "reviewer" && task.execution?.currentReview?.head;
+        const base = commit ? await this.baseOf(project, await this.repositoryOf(project)) : undefined;
         if (!wants(attachment.role)) return;
-        const text = resumePrompt(task, service.comments(id), attachment.role);
+        const text = resumePrompt(service.getTask(id), service.comments(id), attachment.role, base);
         return this.prompt(project, id, "resume", text);
       }
       case "review":
@@ -588,6 +591,31 @@ export class Engine {
     return path;
   }
 
+  private async baseOf(project: ProjectRecord, repo: string): Promise<string> {
+    return project.settings.baseBranch || (await this.deps.forge.defaultBranch(repo));
+  }
+
+  /**
+   * The commit a review is of, fixed before its reviewer is started. Looked up for a review that
+   * began without one. Null when the task no longer wants this reviewer for this review.
+   */
+  private async commitUnderReview(project: ProjectRecord, task: Task, repo: string): Promise<string | null> {
+    const { service, forge } = this.deps;
+    const review = task.execution!.currentReview;
+    if (review?.head) return review.head;
+    const url = task.execution!.prUrl;
+    if (!url) throw new Error("There is no pull request to review");
+    const { sha } = await forge.pullRequest(repo, url);
+    const now = service.getTask(task.id);
+    const same =
+      now.execution?.prUrl === url &&
+      now.execution.currentReview?.requestedAt === review?.requestedAt &&
+      now.execution.currentReview?.round === review?.round;
+    if (!same || !this.stillWants(project.id, task, "reviewer")) return null;
+    this.run(project.id, (s, c) => recordReviewHead(s, c, task.id, sha));
+    return service.getTask(task.id).execution!.currentReview?.head ?? null;
+  }
+
   /** Makes the recorded workspace and session exist. Safe to repeat after any interruption. */
   private async provision(project: ProjectRecord, id: string): Promise<void> {
     const { service, runtime, workspaces, forge } = this.deps;
@@ -600,7 +628,7 @@ export class Engine {
     const stops = this.stops.get(project.id);
     try {
       const repo = await this.repositoryOf(project);
-      const base = project.settings.baseBranch || (await forge.defaultBranch(repo));
+      const base = await this.baseOf(project, repo);
       if (!(await workspaces.get(attachment.workspace))) {
         await workspaces.create({
           id: attachment.workspace,
@@ -611,8 +639,10 @@ export class Engine {
           title: `${task.key} ${task.title}`,
         });
       }
+      const commit = attachment.role === "reviewer" ? await this.commitUnderReview(project, task, repo) : undefined;
+      // Left for a later pass to decide again.
+      if (commit === null) return;
       const tasks = service.listTasks(project.id);
-      const url = task.execution!.prUrl;
       const brief = {
         task,
         subtasks: tasks.filter((t) => t.parentId === id && t.status !== "cancelled"),
@@ -622,10 +652,7 @@ export class Engine {
         instructions: preset.prompt,
         setupNotice: project.settings.setupNotice,
       };
-      const prompt =
-        attachment.role === "reviewer"
-          ? reviewerPrompt({ ...brief, diff: url ? await forge.diff(repo, url) : "" })
-          : developerPrompt(brief);
+      const prompt = commit ? reviewerPrompt({ ...brief, commit }) : developerPrompt(brief);
       // Left to be created later, if the task still needs it then.
       if (!this.stillWants(project.id, task, attachment.role)) return;
       await runtime.start({
@@ -853,7 +880,8 @@ export class Engine {
         const pr = last.pr;
         if (!pr || pr.state !== "open" || this.sent.has(execution!.prUrl!)) continue;
         const head = execution!.currentReview!.head;
-        if (head && pr.sha !== head) {
+        // Without a known commit nothing is merged: the approval is given again, for one.
+        if (!head || pr.sha !== head) {
           // After a failure the polls try again, not every pass.
           if (last.retryIn === undefined) await this.reviewIfPushed(project, task);
           continue;
@@ -878,7 +906,7 @@ export class Engine {
     }
   }
 
-  /** Sends a task back to review if commits really were pushed after its approval. */
+  /** Sends a task back to review if its approval really does not cover what would be merged. */
   private async reviewIfPushed(project: ProjectRecord, task: Task): Promise<void> {
     const { service, forge } = this.deps;
     const url = task.execution!.prUrl!;
@@ -891,8 +919,8 @@ export class Engine {
       if (!this.approved(fresh) || fresh.execution!.prUrl !== url || !current || !this.merges(current)) return;
       if (fresh.attention && fresh.attention.reason !== "awaiting_merge") return;
       const head = fresh.execution!.currentReview!.head;
-      if (pr.state !== "open" || !head || pr.sha === head) return;
-      this.run(project.id, (s, c) => reviewAgain(s, c, task.id));
+      if (pr.state !== "open" || pr.sha === head) return;
+      this.run(project.id, (s, c) => reviewAgain(s, c, task.id, pr.sha));
     } catch (error) {
       this.unread(project.id, task.id, url, "approved", error);
     }
@@ -944,6 +972,7 @@ export class Engine {
     if (pr.conflict) throw new Error("The pull request has a merge conflict");
     if (pr.checks !== "passed") throw new Error(`The checks are ${pr.checks}`);
     const head = fresh.execution!.currentReview!.head;
+    if (!byHand && !head) return;
     if (this.merges(project) && head && pr.sha !== head) return;
     // A poll answered while this is under way says nothing about what comes of it.
     this.merging.add(url);
@@ -1010,20 +1039,12 @@ export class Engine {
 
   async submitReview(session: string, verdict: Verdict, findings: Finding[]): Promise<string> {
     const { projectId, task } = this.taskOf(session);
-    // Known already unless a person put the task in review.
     const url = task.execution!.prUrl;
     if (verdict === "changes_requested" && url && this.sent.has(url)) {
       throw new Error("The merge has been sent, so the approval can no longer be withdrawn");
     }
-    const head =
-      task.execution!.currentReview?.head ??
-      (url
-        ? await this.repositoryOf(this.deps.service.getProject(projectId))
-            .then((repo) => this.deps.forge.pullRequest(repo, url))
-            .then((pr) => pr.sha, () => undefined)
-        : undefined);
     this.deps.service.execute(projectId, { kind: "agent", session }, (s, c) =>
-      submitReview(s, c, { id: task.id, verdict, findings, head }),
+      submitReview(s, c, { id: task.id, verdict, findings }),
     );
     return `The review of ${task.key} is recorded. End your turn now.`;
   }

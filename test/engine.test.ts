@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { batchQuery, diffTooLarge, isUnreachable, readBatch, readiness } from "../server/adapters/github";
+import { batchQuery, isUnreachable, readBatch, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { answer, detach, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
@@ -714,7 +714,12 @@ describe("review", () => {
     expect(attached(id)).toMatchObject({ role: "reviewer", awaiting: true, provisioned: true });
     expect(world.spaces.size).toBe(1);
     expect(agentOf(id).workspace).toBe(world.agents.get(developer)!.workspace);
-    expect(agentOf(id).inbox[0]).toContain(`diff of ${url}`);
+    expect(agentOf(id).inbox[0]).toContain("Review commit `c1`");
+    // Only a workspace on another commit is updated, so that most reviews run nothing that writes.
+    expect(agentOf(id).inbox[0]).toContain("If `git rev-parse HEAD` shows another commit, run `git fetch origin`");
+    expect(agentOf(id).inbox[0]).toContain("git merge --ff-only c1");
+    expect(agentOf(id).inbox[0]).toContain("git diff origin/main...c1");
+    expect(agentOf(id).inbox[0]).not.toContain("````diff");
     expect(agentOf(id).inbox[0]).toContain("submit_review");
 
     await engine.submitReview(reviewer, "changes_requested", [blocking]);
@@ -1243,50 +1248,193 @@ describe("the worktree setup notice", () => {
   });
 });
 
-describe("a pull request too large for a diff", () => {
-  const toReviewer = async () => {
+describe("the commit under review", () => {
+  const commitOf = (id: string) => task(id).execution!.currentReview?.head;
+  const rounds = (id: string) => task(id).execution!.sessions.filter((s) => s.role === "reviewer").length;
+  const note = (id: string) => service.comments(id).filter((c) => c.author.kind === "engine" || c.type === "system").at(-1)?.text;
+
+  /** A task with a pull request, put in review by a person, whose reviewer is not started yet. */
+  const byHand = async () => {
     const id = add("a");
     await tick();
-    await openPr(id);
-    await engine.requestReview(attached(id).session, "Done");
-    await finishTurn(id);
-    return id;
+    const url = await openPr(id);
+    // Only a paused project takes a move to review from a person.
+    engine.pause(projectId);
+    run((s, c) => setStatus(s, c, { id, to: "in_review", surface: "ui" }));
+    engine.start(projectId);
+    agentOf(id).state = "idle";
+    return { id, url, pr: world.prs.get(url)! };
   };
 
-  it("tells a size refusal from other failures", () => {
-    const refusals = [
-      "could not find pull request diff: HTTP 406: Not Acceptable (https://api.github.com/repos/o/r/pulls/1)",
-      "PullRequest.diff too_large",
-      "Sorry, the diff exceeded the maximum number of files (300).",
-      "stdout maxBuffer length exceeded",
-    ];
-    for (const text of refusals) expect(diffTooLarge(text), text).toBe(true);
-    for (const text of ["error connecting to api.github.com", "HTTP 401: Bad credentials", "HTTP 502: Bad Gateway"]) {
-      expect(diffTooLarge(text), text).toBe(false);
-    }
+  const inReview = async () => {
+    const id = add("a");
+    await tick();
+    const url = await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    return { id, url, pr: world.prs.get(url)! };
+  };
+
+  const approve = async (id: string) => {
+    await engine.submitReview(attached(id).session, "approved", []);
+    await finishTurn(id);
+  };
+
+  /** An approval as an older version could leave it: nothing says which commit it is of. */
+  const unknownCommit = async (mergeMode: "auto" | "manual") => {
+    settings({ mergeMode: "manual" });
+    const found = await inReview();
+    await approve(found.id);
+    const stored = task(found.id);
+    const { head: _, ...review } = stored.execution!.currentReview!;
+    storage.saveTask(projectId, { ...stored, execution: { ...stored.execution!, currentReview: review } });
+    settings({ mergeMode });
+    return found;
+  };
+
+  it("does not merge a push made while commits are being reviewed again", async () => {
+    settings({ mergeMode: "auto" });
+    const { id, pr } = await inReview();
+    pr.sha = "c2";
+    await approve(id);
+    await tick(MINUTE);
+    expect(commitOf(id)).toBe("c2");
+    expect(agentOf(id).inbox[0]).toContain("Review commit `c2`");
+
+    pr.sha = "c3";
+    await approve(id);
+    await tick(MINUTE);
+    expect(world.merged).toEqual([]);
+    expect(commitOf(id)).toBe("c3");
+    expect(rounds(id)).toBe(3);
+
+    await approve(id);
+    await tick(MINUTE);
+    expect(world.merged).toMatchObject([{ sha: "c3" }]);
   });
 
-  it("still starts the reviewer, telling it how to read the diff", async () => {
-    world.ports.forge.diff = async () => null;
-    const id = await toReviewer();
-    expect(attached(id)).toMatchObject({ role: "reviewer", provisioned: true });
-    const prompt = agentOf(id).inbox[0];
-    expect(prompt).toContain("too large to include");
-    expect(prompt).toContain("git diff origin/main...HEAD");
-    expect(prompt).not.toContain("````diff");
+  it("does not merge a push made while a task put in review by hand is reviewed", async () => {
+    settings({ mergeMode: "auto" });
+    const { id, pr } = await byHand();
+    await tick();
+    expect(commitOf(id)).toBe("c1");
+    expect(agentOf(id).inbox[0]).toContain("Review commit `c1`");
+
+    pr.sha = "c2";
+    await approve(id);
+    await tick(MINUTE);
+    expect(world.merged).toEqual([]);
+    expect(commitOf(id)).toBe("c2");
+    expect(rounds(id)).toBe(2);
   });
 
-  it("retries a diff that fails for another reason", async () => {
-    world.ports.forge.diff = async () => {
-      throw new Error("error connecting to api.github.com");
-    };
-    const id = await toReviewer();
+  it("starts no reviewer until the commit can be looked up", async () => {
+    const { id, url, pr } = await byHand();
+    const agents = live().length;
+    world.prs.delete(url);
+    await tick();
+    expect(live()).toHaveLength(agents);
+    expect(commitOf(id)).toBeUndefined();
     expect(task(id).execution!.engine.retries.agent).toBe(1);
-    expect(task(id).attention).toBeNull();
-    world.ports.forge.diff = async () => "the diff";
+
+    world.prs.set(url, pr);
+    await tick(MINUTE);
+    expect(commitOf(id)).toBe("c1");
+    expect(live()).toHaveLength(agents + 1);
+    expect(agentOf(id).inbox[0]).toContain("Review commit `c1`");
+  });
+
+  it("records nothing when the task leaves review during the lookup", async () => {
+    const { id } = await byHand();
+    const agents = live().length;
+    let moved = false;
+    const { pullRequest } = world.ports.forge;
+    world.ports.forge.pullRequest = async (repo, url) => {
+      if (task(id).execution!.attachment?.role === "reviewer" && !moved) {
+        moved = true;
+        run((s, c) => setStatus(s, c, { id, to: "backlog", surface: "ui" }));
+      }
+      return pullRequest(repo, url);
+    };
+    await tick();
+    expect(moved).toBe(true);
+    expect(task(id).status).toBe("backlog");
+    expect(commitOf(id)).toBeUndefined();
+    expect(live()).toHaveLength(agents);
+  });
+
+  it("gives an approval of an unknown commit one more review, then merges", async () => {
+    const { id } = await unknownCommit("auto");
+    await tick(MINUTE);
+    expect(world.merged).toEqual([]);
+    expect(commitOf(id)).toBe("c1");
+    expect(note(id)).toBe("The reviewed commit is not known, so it is reviewed again before the merge.");
+    expect(rounds(id)).toBe(2);
+
+    await approve(id);
+    await tick(MINUTE);
+    expect(world.merged).toMatchObject([{ sha: "c1" }]);
+    expect(task(id).status).toBe("done");
+    expect(rounds(id)).toBe(2);
+  });
+
+  it("leaves an approval of an unknown commit to a person in manual mode", async () => {
+    const { id } = await unknownCommit("manual");
+    await tick(MINUTE);
+    await tick(MINUTE);
+    expect(rounds(id)).toBe(1);
+    expect(task(id)).toMatchObject({ status: "in_review", execution: { currentReview: { verdict: "approved" } } });
+    await engine.mergeNow(id);
+    expect(world.merged).toMatchObject([{ sha: "c1" }]);
+    expect(task(id).status).toBe("done");
+  });
+
+  it("neither merges nor reviews again while the commit cannot be looked up", async () => {
+    const { id } = await unknownCommit("auto");
+    const { pullRequest } = world.ports.forge;
+    // The polls still answer; only the direct look fails.
+    const batched = world.ports.forge.pullRequests;
+    world.ports.forge.pullRequests = async (_, urls) => new Map(urls.map((url) => [url, { ...world.prs.get(url)! }]));
+    world.ports.forge.pullRequest = async () => {
+      throw new Error("lookup failed");
+    };
+    await tick(MINUTE);
+    expect(world.merged).toEqual([]);
+    expect(rounds(id)).toBe(1);
+    expect(task(id).execution!.currentReview).toMatchObject({ verdict: "approved" });
+    expect(commitOf(id)).toBeUndefined();
+    expect(engine.status(projectId).errors).toHaveLength(1);
+
+    world.ports.forge.pullRequest = pullRequest;
+    world.ports.forge.pullRequests = batched;
     await tick(MINUTE);
     await tick();
-    expect(agentOf(id).inbox[0]).toContain("the diff");
+    expect(commitOf(id)).toBe("c1");
+    expect(rounds(id)).toBe(2);
+    expect(world.merged).toEqual([]);
+  });
+
+  it("does not let a verdict set the commit", async () => {
+    const { id } = await inReview();
+    const stored = task(id);
+    const { head: _, ...review } = stored.execution!.currentReview!;
+    storage.saveTask(projectId, { ...stored, execution: { ...stored.execution!, currentReview: review } });
+    await engine.submitReview(attached(id).session, "approved", []);
+    expect(commitOf(id)).toBeUndefined();
+  });
+
+  it("tells a resumed reviewer the commit and how to compare it", async () => {
+    const { id } = await inReview();
+    world.limits.set(attached(id).session, { until: new Date(clock + MINUTE).toISOString(), reason: "Session limit" });
+    agentOf(id).state = "error";
+    await tick(1000);
+    await tick(2 * MINUTE);
+    await tick(MINUTE);
+    const prompt = agentOf(id).inbox.at(-1)!;
+    expect(prompt).toContain("Continue reviewing");
+    expect(prompt).toContain("git merge --ff-only c1");
+    expect(prompt).toContain("git diff origin/main...c1");
+    expect(prompt).not.toContain("````diff");
   });
 });
 

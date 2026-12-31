@@ -321,6 +321,14 @@ export function reconcileReview(state: State, ctx: Context, id: string): Result 
   });
 }
 
+/** Fixes the commit of a review that began without one, as when a person put the task in review. */
+export function recordReviewHead(state: State, ctx: Context, id: string, head: string): Result {
+  return apply(state, ctx, (draft) => {
+    const review = draft.edit(id).execution?.currentReview;
+    if (review) review.head ??= head;
+  });
+}
+
 export function recordCutOff(state: State, ctx: Context, id: string): Result {
   return apply(state, ctx, (draft) => {
     draft.edit(id);

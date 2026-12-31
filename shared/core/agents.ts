@@ -53,7 +53,7 @@ export function requestReview(
 export function submitReview(
   state: State,
   ctx: Context,
-  input: { id: string; verdict: Verdict; findings: Finding[]; head?: string },
+  input: { id: string; verdict: Verdict; findings: Finding[] },
 ): Result {
   return apply(state, ctx, (draft) => {
     // A reviewer may withdraw its approval until the merge, such as after talking with a person.
@@ -107,7 +107,6 @@ export function submitReview(
     }
     const approved = draft.edit(task.id).execution!.currentReview!;
     approved.verdict = "approved";
-    approved.head ??= input.head;
     if (draft.settings.mergeMode === "manual") {
       raiseAttention(draft, task.id, "awaiting_merge", "Approved. Merge the PR.", {
         kind: "engine",
