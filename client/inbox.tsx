@@ -31,7 +31,8 @@ export function Inbox(props: { theme: PluginTheme; tasks: Item[]; act: Act; navi
             act={act}
             navigation={props.navigation}
             heading={{ title: task.title, onOpen: () => onOpen(task.id) }}
-            aside={task.prUrl ? <TextLink theme={theme} url={task.prUrl} label="Pull request" /> : null}
+            // A merge approval has the link in its box already.
+            aside={task.prUrl && task.attention!.reason !== "awaiting_merge" ? <TextLink theme={theme} url={task.prUrl} label="Pull request" /> : null}
           />
         ))}
         {waiting.length ? null : <Text style={muted}>Nothing is waiting on you.</Text>}

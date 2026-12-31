@@ -76,7 +76,11 @@ export function setStatus(
       draft.effect({ type: "close_pr", taskId: task.id, prUrl: task.execution.prUrl });
     }
     const leavingReview = task.status === "in_review" && to === "in_progress";
+    const queuing = task.status === "todo" && to === "in_progress";
     moveTo(draft, task.id, to);
+    // An agent that was never created waits for a free slot, like any other yet to be started.
+    const unmade = queuing ? draft.edit(task.id).execution?.attachment : null;
+    if (unmade?.provisioned === false) unmade.parked = true;
     if (leavingReview) {
       // The approval goes with the review, and so does everything asked because of it.
       draft.edit(task.id).execution!.currentReview = null;

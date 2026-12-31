@@ -2005,6 +2005,25 @@ describe("running past the agent limit", () => {
     expect(live()).toHaveLength(2);
   });
 
+  it("makes an agent that was never created wait for a slot like any other", async () => {
+    const a = add("a");
+    world.failures.set("start", "before");
+    await tick();
+    world.failures.clear();
+    const move = (to: "backlog" | "todo") => run((s, c) => setStatus(s, c, { id: a, to, surface: "ui" }));
+    move("backlog");
+    add("b");
+    await tick(MINUTE);
+    move("todo");
+    queue(a);
+    await tick();
+    expect(live()).toHaveLength(1);
+    expect(engine.queued(projectId).has(a)).toBe(true);
+    await engine.runNow(a);
+    expect(attached(a)).toMatchObject({ provisioned: true });
+    expect(live()).toHaveLength(2);
+  });
+
   it("refuses a task that waits for no agent slot", async () => {
     const [, b] = [add("a"), add("b")];
     await tick();

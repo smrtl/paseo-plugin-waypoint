@@ -29,7 +29,7 @@ Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Global se
 - **Running agents.** Each task gets its own worktree and branch. A developer agent opens a pull request, then a reviewer approves it or sends it back. By default, minor findings from the first review are fixed before merging; change this in the project settings. **Pause** stops new work, **Stop now** also cancels running turns.
 - **Usage limits.** When Claude or Codex reaches its session or weekly limit, the preset waits until the limit resets, and then its tasks carry on. Presets on other models keep working. **Try now**, in the automation panel, under **Agent presets** and in a task's panel, ends the wait early. If a preset was given another model since, an agent still on the old one waits by itself, and only its task's panel can end that.
 - **By hand.** While paused, **Run** in a task's panel (under **Agent**) starts its developer or reviewer, one step at a time.
-- **Jumping the queue.** While running, drag a task from To Do to In Progress to queue it. **Run now** in its panel starts it past the agent limit, for one step.
+- **Jumping the queue.** While running, drag a task from To Do to In Progress to queue it. **Run now** in its panel starts it past the agent limit, for one step. Queuing a task by hand also goes past the limit on open tasks.
 - **Merging.** By default you merge, on GitHub or with **Merge now**. In the project settings, `auto` mode merges once the review is approved and checks pass, while automation is running.
 - **Inbox.** Questions, permission requests, approvals and failures that need you.
 

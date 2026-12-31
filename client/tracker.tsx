@@ -74,19 +74,19 @@ export function Tracker(props: {
     : projects;
   const { tasks, loading, error: failed } = useTasks(scoped);
   const visible = applyFilters(tasks, filters);
+  const asList = view === "list" || (view === "auto" && narrow);
   // What the current tab has to filter, for the figures in the filter menu.
-  const filterable = tasks.filter((t) =>
-    tab === "backlog"
-      ? t.status === "backlog"
-      : !t.parent &&
-        (t.status === "todo" || t.status === "in_progress" || t.status === "in_review" ||
-          (t.status === "done" && recentlyDone(t)) || (t.status === "cancelled" && cancelled)),
-  );
+  // The list also shows the backlog and sub-tasks, which the columns do not.
+  const filterable = tasks.filter((t) => {
+    if (tab === "backlog") return t.status === "backlog";
+    if (!asList && (t.parent || t.status === "backlog")) return false;
+    if (t.status === "done") return recentlyDone(t);
+    return t.status !== "proposed" && (t.status !== "cancelled" || cancelled);
+  });
   const proposals = tasks.filter((t) => t.status === "proposed").length;
   const waiting = tasks.filter((t) => t.attention).length;
   const urgent = mostUrgentColors(theme, tasks);
   const statuses = useEngineStatuses(scoped);
-  const asList = view === "list" || (view === "auto" && narrow);
   const onOpen = (id: string) => setOpen({ id, edit: false });
   const chooseView = (next: View_) => {
     display.view = next;
