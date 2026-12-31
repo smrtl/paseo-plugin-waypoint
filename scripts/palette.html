@@ -1,0 +1,293 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Waypoint palettes</title>
+<!--
+  Compares status and highlight colors on a mock of the board, in Paseo's default dark or light
+  theme. A development aid, not part of the plugin. Theme values are those of Paseo 0.23.1, with its black theme for dark; the
+  wash strengths and priority colors copy client/colors.ts.
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font: 14px -apple-system, system-ui, sans-serif; background: var(--s0); color: var(--fg); }
+  .bar, .edit { padding: 0 12px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--s1); color: var(--fg); cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--fg); color: var(--s0); border-color: var(--fg); }
+  .edit { display: none; }
+  .edit.open { display: block; }
+  table { border-collapse: collapse; }
+  td, th { padding: 2px 10px 2px 0; text-align: left; white-space: nowrap; }
+  input[type=color] { width: 44px; height: 24px; padding: 0; border: 0; background: none; vertical-align: middle; }
+  input.hex { width: 76px; margin: 0 4px; padding: 2px 4px; font: 12px ui-monospace, monospace; border: 1px solid var(--border); border-radius: 4px; background: var(--s1); color: var(--fg); }
+  input.hex:invalid { border-color: #c00; }
+  td button { font-size: 11px; padding: 1px 6px; }
+  td .ratio { font-size: 11px; color: var(--muted); }
+  textarea { width: 100%; height: 160px; margin-top: 8px; font: 12px ui-monospace, monospace; border: 1px solid var(--border); background: var(--s1); color: var(--fg); }
+  .pane { padding: 4px 12px; }
+  .pane h2 { margin: 0 0 10px; font-size: 16px; }
+  .tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--border); margin-bottom: 12px; color: var(--muted); }
+  .tabs span { padding: 6px 0; }
+  .tabs .on { color: var(--fg); border-bottom: 2px solid var(--fg); font-weight: 600; }
+  .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .col { border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+  .title { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+  .title small { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 2px; }
+  .card { position: relative; border-radius: 8px; background: var(--s1); border: 1px solid transparent; }
+  .fill { border-radius: 8px; padding: 9px; display: flex; flex-direction: column; gap: 4px; }
+  .glow { position: absolute; inset: -2px; border: 2px solid; border-radius: 9px; animation: glow 1.2s ease-in-out infinite alternate; pointer-events: none; }
+  @keyframes glow { to { opacity: .35; } }
+  .line { display: flex; gap: 6px; align-items: center; height: 20px; overflow: hidden; white-space: nowrap; font-size: 12px; }
+  .line.head { font-size: 14px; }
+  .head span { overflow: hidden; text-overflow: ellipsis; }
+  .meta { opacity: .78; }
+  .chip { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+  .prio { border-radius: 4px; padding: 0 6px; }
+  svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .lower { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  .block { border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+  .box { border: 2px solid; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .btn { border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; background: var(--s1); font-size: 13px; }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .counts { display: flex; flex-direction: column; gap: 6px; }
+  .statuses { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 4px; }
+</style>
+
+<div class="bar">
+  <strong>Palette</strong>
+  <span id="picks"></span>
+  <span style="flex:1"></span>
+  <span id="modes"><button data-mode="dark">Dark</button> <button data-mode="light">Light</button></span>
+  <button id="toggle" aria-pressed="false">Edit colors</button>
+  <button id="reset">Reset this palette</button>
+  <button id="copy">Copy values</button>
+</div>
+<div class="edit" id="edit"></div>
+<div id="panes"></div>
+
+<script>
+const THEMES = {
+  dark: { s0: "#000000", s1: "#0a0a0a", s2: "#181818", fg: "#fafafa", muted: "#a1a1aa", accent: "#20744A",
+          success: "#6cb17b", danger: "#d8847b", warning: "#c09664", contrast: 1.09 },
+  light: { s0: "#ffffff", s1: "#fafafa", s2: "#f4f4f5", fg: "#1a1a1e", muted: "#71717a", accent: "#20744A",
+           success: "#3e704a", danger: "#9d433b", warning: "#7b5d39", contrast: 1.12 },
+};
+
+// Key, label, the theme color used when a palette leaves it out.
+const ROLES = [
+  ["proposed", "Proposed", "muted"], ["backlog", "Backlog", "muted"], ["todo", "To Do", "muted"],
+  ["in_progress", "In Progress", "muted"], ["in_review", "In Review", "muted"],
+  ["done", "Done", "muted"], ["cancelled", "Cancelled", "muted"],
+  ["needsInput", "Needs input", "warning"], ["needsInputText", "Needs input, text", "warning"],
+  ["readyToMerge", "Ready to merge", "success"], ["readyToMergeText", "Ready to merge, text", "success"],
+];
+
+const palette = (p, r, n, nt, extra = {}) => ({ in_progress: p, in_review: r, needsInput: n, needsInputText: nt, ...extra });
+const ready = (mark, text) => ({ readyToMerge: mark, readyToMergeText: text });
+const PALETTES = {
+  "Today": {
+    dark: palette("#a78bfa", "#4c9ee8", "#ffd726", "#ffe36b", { done: "#6cb17b" }),
+    light: palette("#6d4fd0", "#1f6fc4", "#dba900", "#8a6700", { done: "#3e704a" }),
+  },
+  "Readable, gray done": {
+    dark: palette("#c084fc", "#38bdf8", "#ffb020", "#ffc97e", { ...ready("#4ade80", "#5eef90") }),
+    light: palette("#9333ea", "#0284c7", "#f59e0b", "#8b5701", { ...ready("#16a34a", "#016a2b") }),
+  },
+  "Blue work": {
+    dark: palette("#60a5fa", "#818cf8", "#ffd21f", "#ffe286", { ...ready("#4ade80", "#5eef90"), done: "#8b9cc7" }),
+    light: palette("#2563eb", "#4f46e5", "#eab308", "#806102", { ...ready("#16a34a", "#016a2b"), done: "#5b6b95" }),
+  },
+  "Blue work, gray done": {
+    dark: palette("#60a5fa", "#818cf8", "#ffd21f", "#ffe286", { ...ready("#4ade80", "#5eef90") }),
+    light: palette("#2563eb", "#4f46e5", "#eab308", "#806102", { ...ready("#16a34a", "#016a2b") }),
+  },
+};
+
+const STORE = "waypoint-palettes";
+let edits = {}, current = "Readable, gray done";
+let shown = localStorage.getItem(STORE + "-mode") === "light" ? "light" : "dark";
+try { edits = JSON.parse(localStorage.getItem(STORE)) || {}; } catch {}
+
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const toHex = (c) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+const mix = (under, over, a) => toHex(rgb(under).map((v, i) => v + (rgb(over)[i] - v) * a));
+const luminance = (hex) => rgb(hex).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+// Paseo derives its border: the least foreground over the background that reaches a set contrast.
+function border(t) {
+  let low = 0, high = 1;
+  for (let i = 0; i < 8; i++) {
+    const mid = (low + high) / 2;
+    if (contrast(t.s0, mix(t.s0, t.fg, mid)) < t.contrast) low = mid; else high = mid;
+  }
+  return mix(t.s0, t.fg, high);
+}
+
+const chosen = (mode, key) => edits[current]?.[mode]?.[key] ?? PALETTES[current][mode][key];
+const color = (mode, key) => (chosen(mode, key) ?? THEMES[mode][ROLES.find((r) => r[0] === key)[2]]).toLowerCase();
+
+function shade(mode, hex, strength) {
+  const dark = mode === "dark";
+  const [fill, edge] = {
+    faint: dark ? ["17", "24"] : ["0f", "1f"],
+    card: dark ? ["3d", "70"] : ["26", "59"],
+    strong: dark ? ["57", "99"] : ["38", "80"],
+    alert: dark ? ["70", "99"] : ["4d", "80"],
+  }[strength];
+  return { fill: hex + fill, edge: hex + edge, alpha: parseInt(fill, 16) / 255 };
+}
+
+const PATHS = {
+  proposed: '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.300A7 7 0 0 0 12 2z"/>',
+  backlog: '<circle cx="12" cy="12" r="10" stroke-dasharray="4 4"/>',
+  todo: '<circle cx="12" cy="12" r="10"/>',
+  in_progress: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/>',
+  in_review: '<path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  done: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  cancelled: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+  alert: '<path d="m12 3 10 18H2zM12 9v5M12 17.500v0"/>',
+};
+const icon = (name, hex) => `<svg viewBox="0 0 24 24" style="color:${hex}">${PATHS[name]}</svg>`;
+const label = (key) => ROLES.find((r) => r[0] === key)[1];
+
+function card(mode, { status, title, key, prio = "medium", state, alert, tag }) {
+  const t = THEMES[mode];
+  const mark = alert && color(mode, alert);
+  const fill = shade(mode, mark || color(mode, status), alert ? "alert" : "card").fill;
+  const prioColor = { high: t.danger, medium: t.warning, low: t.muted }[prio].toLowerCase();
+  const p = shade(mode, prioColor, "strong");
+  const line = alert
+    ? `${icon("alert", color(mode, alert + "Text"))}<b style="color:${color(mode, alert + "Text")};font-weight:600">${alert === "readyToMerge" ? "Ready to merge" : "Needs input"} · 12m</b>`
+    : state === "Next" ? `<b style="color:${t.accent};font-weight:600">Next</b>` : state ? `<span class="meta">${state}</span>` : "";
+  return `<div class="card">${mark ? `<div class="glow" style="border-color:${mark}"></div>` : ""}<div class="fill" style="background:${fill}">
+    <div class="line head">${icon(status, color(mode, status))}<span>${title}</span></div>
+    <div class="line">${line}${tag ? `<span class="chip meta">${tag}</span>` : ""}</div>
+    <div class="line"><span class="meta">${key}</span><span class="prio" style="background:${p.fill}">${prio}</span></div>
+  </div></div>`;
+}
+
+const COLUMNS = [
+  ["todo", [{ title: "Export tasks as CSV", key: "WP-14", state: "Next", tag: "api" }, { title: "Keyboard shortcuts", key: "WP-15", prio: "low", state: "Waits on WP-14" }]],
+  ["in_progress", [{ title: "Sync labels from GitHub", key: "WP-11", prio: "high", alert: "needsInput" }, { title: "Retry failed merges", key: "WP-12", state: "working (1/3)", tag: "engine" }]],
+  ["in_review", [{ title: "Dark theme for diffs", key: "WP-9", alert: "readyToMerge" }, { title: "Faster board loading", key: "WP-10", prio: "low", state: "reviewing (2/3)" }]],
+  ["done", [{ title: "Preset instructions", key: "WP-7", tag: "ui" }]],
+];
+
+function block(mode, hex, iconName, title, body) {
+  return `<div class="block" style="background:${shade(mode, hex, "faint").fill}"><div class="title">${icon(iconName, hex)}${title}</div>${body}</div>`;
+}
+
+function box(mode, role, title, message, button) {
+  const mark = color(mode, role);
+  return `<div class="box" style="background:${shade(mode, mark, "faint").fill};border-color:${mark}">
+    <b>${title}</b><span>${message}</span><div><span class="btn primary">${button}</span></div></div>`;
+}
+
+function pane(mode) {
+  const t = THEMES[mode];
+  const count = (hex, text) => `<span>Inbox <b style="color:${hex}">3</b> <span style="color:${t.muted}">— ${text}</span></span>`;
+  return `<section class="pane">
+    <h2>${mode === "dark" ? "Dark" : "Light"}</h2>
+    <div class="tabs"><span class="on">Board</span><span>Backlog</span><span>Inbox <b style="color:${color(mode, "needsInputText")}">3</b></span></div>
+    <div class="board">${COLUMNS.map(([status, cards]) => `<div class="col" style="background:${shade(mode, color(mode, status), "faint").fill}">
+      <div class="title">${icon(status, color(mode, status))}${label(status)}<small>${cards.length}</small></div>
+      ${cards.map((c) => card(mode, { ...c, status })).join("")}</div>`).join("")}</div>
+    <div class="lower">
+      ${block(mode, color(mode, "needsInput"), "alert", "Needs input",
+        box(mode, "needsInput", "Sync labels from GitHub", "Which labels should win when both sides changed?", "Answer and resume") +
+        box(mode, "readyToMerge", "Dark theme for diffs", "The reviewer approved the pull request.", "Merge now"))}
+      <div class="counts">
+        <b>Tab count</b>
+        ${count(color(mode, "needsInputText"), "something needs input")}
+        ${count(color(mode, "readyToMergeText"), "only ready to merge")}
+        ${count(t.muted, "only proposals")}
+        <b style="margin-top:8px">All statuses</b>
+        <div class="statuses">${ROLES.slice(0, 7).map(([key, name]) => `<span class="title">${icon(key, color(mode, key))}${name}</span>`).join("")}</div>
+      </div>
+    </div>
+  </section>`;
+}
+
+// How well highlight text reads on its own card.
+function ratio(mode, key) {
+  if (!key.endsWith("Text")) return "";
+  const under = mix(THEMES[mode].s1, color(mode, key.slice(0, -4)), shade(mode, "#000000", "alert").alpha);
+  const value = contrast(color(mode, key), under);
+  return `<span class="ratio">${value.toFixed(1)}:1${value < 4.5 ? " ⚠ faint" : ""}</span>`;
+}
+
+function editor() {
+  const cell = (mode, key) => `<td><input type="color" aria-label="${mode} ${label(key)}" value="${color(mode, key)}" data-mode="${mode}" data-key="${key}">
+    <input type="text" class="hex" aria-label="${mode} ${label(key)} hex" value="${color(mode, key)}" pattern="\s*#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\s*" spellcheck="false" data-mode="${mode}" data-key="${key}">${chosen(mode, key) ? "" : '<span class="ratio">theme</span>'} ${ratio(mode, key)}</td>`;
+  return `<table><tr><th></th><th>Dark</th><th>Light</th></tr>${ROLES.map(([key, name]) => `<tr><td>${name}</td>${cell("dark", key)}${cell("light", key)}</tr>`).join("")}</table>`;
+}
+
+function values() {
+  return [current, ...["dark", "light"].map((mode) => `${mode}:\n` + ROLES.map(([key, , theme]) =>
+    `  ${key}: ${chosen(mode, key) ?? `theme ${theme}`}`).join("\n"))].join("\n");
+}
+
+const $ = (id) => document.getElementById(id);
+function paint() {
+  const t = THEMES[shown];
+  const vars = { s0: t.s0, s1: t.s1, fg: t.fg, muted: t.muted, accent: t.accent, border: border(t) };
+  for (const [name, value] of Object.entries(vars)) document.documentElement.style.setProperty("--" + name, value);
+  // Keeps the scrollbars and the browser's own controls in step.
+  document.documentElement.style.colorScheme = shown;
+}
+
+function render(withEditor = true) {
+  paint();
+  $("picks").innerHTML = Object.keys(PALETTES).map((name) =>
+    `<button data-name="${name}" aria-pressed="${name === current}">${name}${edits[name] ? " *" : ""}</button>`).join(" ");
+  for (const button of $("modes").children) button.setAttribute("aria-pressed", button.dataset.mode === shown);
+  $("panes").innerHTML = pane(shown);
+  if (withEditor) $("edit").innerHTML = editor();
+}
+
+$("picks").onclick = (e) => { const name = e.target.dataset.name; if (name) { current = name; render(); } };
+// What was typed or pasted as #rrggbb, or null while it is not a color yet.
+function parse(text) {
+  const hex = text.trim().replace(/^#/, "").toLowerCase();
+  if (!/^([0-9a-f]{3}|[0-9a-f]{6})$/.test(hex)) return null;
+  return "#" + (hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex);
+}
+
+// The table is only redrawn once an edit is done, so that the picker stays open while dragging
+// and the text field keeps the cursor.
+$("edit").oninput = (e) => {
+  const { mode, key } = e.target.dataset;
+  const value = key && parse(e.target.value);
+  if (!value) return;
+  ((edits[current] ??= {})[mode] ??= {})[key] = value;
+  localStorage.setItem(STORE, JSON.stringify(edits));
+  for (const other of e.target.parentElement.querySelectorAll("input")) if (other !== e.target) other.value = value;
+  render(false);
+};
+// Waits a moment, so that a click on another field is not lost to the redraw.
+$("edit").onchange = () => setTimeout(() => {
+  if (!$("edit").contains(document.activeElement) || document.activeElement.tagName !== "INPUT") render();
+}, 100);
+// A click selects the whole value, ready to copy or to paste over.
+$("edit").addEventListener("focusin", (e) => e.target.matches(".hex") && setTimeout(() => e.target.select()));
+const show = (mode) => { shown = mode; localStorage.setItem(STORE + "-mode", mode); render(false); };
+$("modes").onclick = (e) => { if (e.target.dataset.mode) show(e.target.dataset.mode); };
+// D switches too, to flip back and forth without moving the mouse.
+document.onkeydown = (e) => {
+  if (e.key.toLowerCase() === "d" && !e.metaKey && !e.ctrlKey && !e.target.matches("input, textarea")) show(shown === "dark" ? "light" : "dark");
+};
+$("toggle").onclick = () => $("toggle").setAttribute("aria-pressed", $("edit").classList.toggle("open"));
+$("reset").onclick = () => { delete edits[current]; localStorage.setItem(STORE, JSON.stringify(edits)); render(); };
+$("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(values());
+    $("copy").textContent = "Copied";
+    setTimeout(() => ($("copy").textContent = "Copy values"), 1500);
+  } catch {
+    $("edit").classList.add("open");
+    $("edit").insertAdjacentHTML("beforeend", `<textarea>${values()}</textarea>`);
+  }
+};
+render();
+</script>

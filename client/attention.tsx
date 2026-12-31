@@ -7,7 +7,8 @@ import { Pressable, Text, View } from "react-native";
 import type { TaskSummary } from "../shared/views";
 import type { Act } from "./data";
 import { confirmation } from "./moves";
-import { Button, Confirm, Field, goldColor, shade, styles } from "./ui";
+import { attentionColors, shade } from "./colors";
+import { Button, Confirm, Field, styles } from "./ui";
 
 export function since(iso: string): string {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -105,10 +106,11 @@ export function AttentionBox(props: {
   const [replying, setReplying] = useState(false);
   const enterReworks = merging && replying && !underway;
   const asking = attention.reason === "permission";
+  const highlight = attentionColors(theme, attention).mark;
 
   return (
     <View
-      style={{ gap: 12, padding: 12, borderRadius: 8, borderWidth: 2, ...shade(theme, goldColor(theme), "faint"), borderColor: goldColor(theme) }}
+      style={{ gap: 12, padding: 12, borderRadius: 8, borderWidth: 2, ...shade(theme, highlight, "faint"), borderColor: highlight }}
     >
       {/* The panel of a task says the rest itself. */}
       {props.heading ? (

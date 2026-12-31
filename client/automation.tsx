@@ -11,7 +11,8 @@ import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import type { EngineStatus } from "../shared/views";
 import type { Act } from "./data";
-import { MenuItem, Popover, shade, styles } from "./ui";
+import { automationColor, shade } from "./colors";
+import { MenuItem, Popover, styles } from "./ui";
 
 /** Wide enough for project names. */
 const PANEL = 300;
@@ -48,11 +49,7 @@ export function Automation(props: {
   const running = known.filter((s) => s.automation === "running").length;
   const troubled = known.some((s) => s.errors.length);
   const { text } = styles(theme);
-  const color = troubled
-    ? theme.colors.statusWarning
-    : running
-      ? theme.colors.statusSuccess
-      : theme.colors.foregroundMuted;
+  const color = automationColor(theme, troubled ? "troubled" : running ? "running" : "paused");
   const label = !running ? "Paused" : running === known.length ? "Running" : `${running}/${known.length} running`;
   const single = projects.length === 1;
   const pill = {
@@ -238,7 +235,7 @@ function ProjectAutomation(props: {
   const { text, muted, row } = styles(theme);
   if (!status) return <Text style={[muted, { padding: 8 }]}>{project.name}…</Text>;
   const running = status.automation === "running";
-  const { statusSuccess, statusDanger, foregroundMuted } = theme.colors;
+  const { statusDanger } = theme.colors;
   return (
     <View style={{ gap: 6, padding: 8 }}>
       <Text style={[text, { fontWeight: "700" }]}>
@@ -249,14 +246,14 @@ function ProjectAutomation(props: {
       <View style={row}>
         {running ? (
           <>
-            <Badge theme={theme} icon="Pause" label="Pause" color={foregroundMuted} onPress={() => act("engine.pause", { project: project.id })} />
+            <Badge theme={theme} icon="Pause" label="Pause" color={automationColor(theme, "paused")} onPress={() => act("engine.pause", { project: project.id })} />
             {/* With no agent working it would do nothing that Pause does not. */}
             {status.working.length ? (
               <Badge theme={theme} icon="Square" label="Stop now" color={statusDanger} onPress={() => act("engine.stop", { project: project.id })} />
             ) : null}
           </>
         ) : (
-          <Badge theme={theme} icon="Play" label="Start" color={statusSuccess} onPress={() => act("engine.start", { project: project.id })} />
+          <Badge theme={theme} icon="Play" label="Start" color={automationColor(theme, "running")} onPress={() => act("engine.start", { project: project.id })} />
         )}
       </View>
     </View>

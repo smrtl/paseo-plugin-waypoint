@@ -8,7 +8,8 @@ import { Card } from "./card";
 import type { Act, Item } from "./data";
 import { compare, type Filters } from "./filters";
 import { confirmation } from "./moves";
-import { Button, Confirm, GroupTitle, shade, STATUS, statusColor, styles } from "./ui";
+import { shade, statusColor } from "./colors";
+import { Button, Confirm, GroupTitle, STATUS, styles } from "./ui";
 
 interface Props {
   theme: PluginTheme;

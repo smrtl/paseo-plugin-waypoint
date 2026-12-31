@@ -2,7 +2,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
-import type { Priority, Status } from "../shared/core/model";
+import type { Status } from "../shared/core/model";
+import { SHADOW } from "./colors";
 
 export const STATUS: Record<Status, { label: string; icon: string }> = {
   proposed: { label: "Proposed", icon: "Lightbulb" },
@@ -13,50 +14,6 @@ export const STATUS: Record<Status, { label: string; icon: string }> = {
   done: { label: "Done", icon: "CircleCheck" },
   cancelled: { label: "Cancelled", icon: "CircleX" },
 };
-
-export function statusColor(theme: PluginTheme, status: Status): string {
-  const { statusSuccess, foregroundMuted } = theme.colors;
-  // Violet keeps work in progress clearly apart from the gold of "needs input".
-  if (status === "in_progress") return theme.appearance === "light" ? "#6d4fd0" : "#a78bfa";
-  // Themes have no blue, and the accent is often the same green as success.
-  if (status === "in_review") return theme.appearance === "light" ? "#1f6fc4" : "#4c9ee8";
-  if (status === "done") return statusSuccess;
-  return foregroundMuted;
-}
-
-/** For what waits on a person. Themes only have an orange-brown warning color. */
-export function goldColor(theme: PluginTheme): string {
-  return theme.appearance === "light" ? "#dba900" : "#ffd726";
-}
-
-/** Gold that stays readable as text, which on light themes has to be much darker. */
-export function goldText(theme: PluginTheme): string {
-  return theme.appearance === "light" ? "#8a6700" : "#ffe36b";
-}
-
-export function priorityColor(theme: PluginTheme, priority: Priority): string {
-  if (priority === "highest" || priority === "high") return theme.colors.statusDanger;
-  return priority === "medium" ? theme.colors.statusWarning : theme.colors.foregroundMuted;
-}
-
-/** A faint wash of a theme color. Falls back to nothing for a color that is not `#rrggbb`. */
-export function tint(color: string, alpha = "1f"): string | undefined {
-  return /^#[0-9a-f]{6}$/i.test(color) ? color + alpha : undefined;
-}
-
-/**
- * Background and border for something that belongs to a status or a warning. Dark themes need
- * more color than light ones for the same separation.
- */
-export function shade(theme: PluginTheme, color: string, strength: "faint" | "card" | "strong") {
-  const dark = theme.appearance !== "light";
-  const [fill, edge] = {
-    faint: dark ? ["17", "24"] : ["0f", "1f"],
-    card: dark ? ["3d", "70"] : ["26", "59"],
-    strong: dark ? ["57", "99"] : ["38", "80"],
-  }[strength];
-  return { backgroundColor: tint(color, fill), borderColor: tint(color, edge) ?? theme.colors.border };
-}
 
 export function styles(theme: PluginTheme) {
   return {
@@ -335,7 +292,7 @@ export function Popover(props: {
               borderColor: theme.colors.border,
               borderWidth: 1,
               borderRadius: 8,
-              shadowColor: "#000",
+              shadowColor: SHADOW,
               shadowOpacity: 0.35,
               shadowRadius: 12,
               elevation: 8,

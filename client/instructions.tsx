@@ -4,6 +4,7 @@ import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { builtInPrompt } from "../shared/core/prompts";
+import { BACKDROP } from "./colors";
 import { Button, IconButton, styles } from "./ui";
 
 /** Most of the window, up to a comfortable line length. All of it when the window is narrow. */
@@ -21,7 +22,7 @@ function Dialog(props: {
   return (
     <Modal transparent visible onRequestClose={props.onClose}>
       {/* A press beside the dialog does nothing, so that it cannot throw text away. */}
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#00000080" }}>
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: BACKDROP }}>
         <View
           style={{
             width: narrow ? window.width : Math.min(820, window.width - 48),

@@ -5,7 +5,8 @@ import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, Pressable, Text, View } from "react-native";
 import { since } from "./attention";
 import type { Item } from "./data";
-import { goldColor, goldText, priorityColor, shade, STATUS, statusColor, styles, tint } from "./ui";
+import { attentionColors, nextColor, priorityColor, shade, statusColor } from "./colors";
+import { STATUS, styles } from "./ui";
 
 /** A slow pulse behind tasks that need a person. Still when motion is reduced. */
 function Glow({ color, still }: { color: string; still: boolean }) {
@@ -53,23 +54,21 @@ export function Card(props: {
 }) {
   const { theme, task } = props;
   const { text, muted } = styles(theme);
-  const approved = task.phase?.name === "approved";
-  const alert = approved ? theme.colors.statusSuccess : goldColor(theme);
-  const alertText = approved ? theme.colors.statusSuccess : goldText(theme);
-  // What waits on a person gets more color than any status.
-  const fill = task.attention
-    ? tint(alert, theme.appearance === "light" ? "4d" : "70")
+  const approved = task.attention?.reason === "awaiting_merge";
+  const alert = task.attention ? attentionColors(theme, task.attention) : null;
+  const fill = alert
+    ? shade(theme, alert.mark, "alert").backgroundColor
     : shade(theme, statusColor(theme, task.status), "card").backgroundColor;
   // Muted theme text is too faint on a tinted card.
   const meta = [muted, { color: theme.colors.foreground, opacity: 0.78, flexShrink: 0 }];
 
   // One line that says where the task stands. The message itself is read in the task or the Inbox.
   const state = task.attention
-    ? { text: `${approved ? "Ready to merge" : "Needs input"} · ${since(task.attention.since)}`, color: alertText, icon: "TriangleAlert" }
+    ? { text: `${approved ? "Ready to merge" : "Needs input"} · ${since(task.attention.since)}`, color: alert!.text, icon: "TriangleAlert" }
     : task.waitingOn.length
       ? { text: `Waits on ${task.waitingOn.join(", ")}` }
       : task.next
-        ? { text: "Next", color: theme.colors.accent }
+        ? { text: "Next", color: nextColor(theme) }
         : task.phase
           ? { text: `${task.phase.name.replace(/_/g, " ")} (${task.phase.round}/${task.phase.maxRounds})` }
           : null;
@@ -96,7 +95,7 @@ export function Card(props: {
       <View
         style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: 8, backgroundColor: fill }}
       />
-      {task.attention ? <Glow color={alert} still={props.compact} /> : null}
+      {alert ? <Glow color={alert.mark} still={props.compact} /> : null}
       <View style={{ flexDirection: "row", gap: 6, height: titleLine, alignItems: "center" }}>
         <Icon name={STATUS[task.status].icon} size={16} color={statusColor(theme, task.status)} />
         <Text style={[text, { flex: 1, lineHeight: titleLine }]} numberOfLines={1}>
