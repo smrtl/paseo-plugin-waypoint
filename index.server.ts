@@ -62,6 +62,7 @@ export default async function contribute(server: PluginServerContext) {
   };
   const wake = () => loop(250);
   const unwake = service.subscribe(wake);
+  server.addHook("agent.turn.before", async ({ agent }) => runtime.turnStarted(agent.id));
   server.addHook("agent.turn.after", async ({ agent, outcome }) => {
     runtime.turnEnded(agent.id, outcome);
     wake();

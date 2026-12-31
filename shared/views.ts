@@ -19,6 +19,8 @@ export interface MergeState {
 /** What a task waits for when its agent has reached a usage limit. */
 export interface TaskHold extends PresetHold {
   preset: string;
+  /** Only this agent waits: its preset is on another model by now. */
+  own: boolean;
 }
 
 /** An agent preset a project uses now. */

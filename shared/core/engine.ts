@@ -1,7 +1,7 @@
 // The engine's rules (spec 7 and 8): what to do next, and how to record it. Pure.
 import { apply, fail, type Context, type Draft, type Project, type Result, type State } from "./change";
 import { attach, cancelRun, clearAttention, holdsTask, isMergeFlag, moveTo, raiseAttention, wantedRole } from "./lifecycle";
-import type { PresetSnapshot, Role, Task } from "./model";
+import type { Attachment, PresetSnapshot, Role, Task } from "./model";
 import { compareReady, readyTasks } from "./ordering";
 
 export interface PermissionRequest {
@@ -34,6 +34,7 @@ export type Action = {
     | "crashed"
     | "lost"
     | "stalled"
+    | "park"
     | "permission"
     | "permission_cleared"
     | "review"
@@ -59,7 +60,7 @@ export function isActive(task: Task, observed: Observation | undefined): boolean
   // A finishing turn still counts, even after the task moved on. So does one a person started on a
   // task that needs input.
   if (observed?.state === "working" && !suspended(task, observed)) return true;
-  return !task.attention && holdsTask(task) && !!(attachment.awaiting || attachment.provisioned === false);
+  return !task.attention && holdsTask(task) && !attachment.parked && !!(attachment.awaiting || attachment.provisioned === false);
 }
 
 /** A turn that is under way for the agent system, with nothing running in it. */
@@ -160,7 +161,9 @@ export function decide(input: {
     // Pausing starts nothing new, but a run a person asked for is seen through to its report.
     const supervised = running || (!!attachment.byHand && !attachment.reportedAt);
     if (attachment.provisioned === false) {
-      if (supervised && due(task, now) && !held?.has(task.id)) act("provision", task);
+      if (attachment.parked) fill("provision", task, supervised);
+      else if (held?.has(task.id)) act("park", task);
+      else if (supervised && due(task, now)) act("provision", task);
       continue;
     }
     if (!seen) continue;
@@ -170,7 +173,10 @@ export function decide(input: {
       if (seen.lastActivityAt !== null && now - seen.lastActivityAt >= settings.stalledAfterMs) act("stalled", task);
     } else if (attachment.awaiting) {
       if (seen.state === "error") act("crashed", task);
-      else if (supervised && !held?.has(task.id) && seen.idleSince !== null && now - seen.idleSince >= settings.idleNudgeAfterMs) {
+      else if (seen.idleSince === null || now - seen.idleSince < settings.idleNudgeAfterMs) continue;
+      // It would hold up agents that can work. Once released it is resumed instead of reminded.
+      else if (held?.has(task.id)) act("park", task);
+      else if (supervised) {
         act(attachment.nudges < settings.maxNudges ? "nudge" : "no_report", task);
       }
     } else fill("resume", task, supervised);
@@ -345,6 +351,7 @@ export function markPrompted(state: State, ctx: Context, id: string, kind: "resu
     const attachment = attachmentOf(draft, id);
     attachment.awaiting = true;
     delete attachment.reportedAt;
+    delete attachment.hold;
     if (kind === "nudge") attachment.nudges += 1;
     draft.edit(id).execution!.engine.nextRetryAt = null;
     draft.log(id, kind === "nudge" ? "agent_nudged" : "agent_resumed");
@@ -389,16 +396,40 @@ export function recordFailure(
 }
 
 /**
- * The turn was cut off by a usage limit. That is no fault of the agent, so it costs no retry. With
- * `until` the task itself waits; otherwise its preset does.
+ * The turn was cut off by a usage limit. That is no fault of the agent, so it costs no retry. Its
+ * preset waits, or with `own` only this agent.
  */
-export function recordLimit(state: State, ctx: Context, id: string, reason: string, until: string | null): Result {
+export function recordLimit(state: State, ctx: Context, id: string, reason: string, own: Attachment["hold"] | null): Result {
   return apply(state, ctx, (draft) => {
-    const execution = draft.edit(id).execution!;
-    if (execution.attachment) execution.attachment.awaiting = false;
-    execution.engine.nextRetryAt = until;
-    execution.engine.lastFailure = { kind: "limit", message: reason, time: ctx.now };
+    const attachment = attachmentOf(draft, id);
+    attachment.awaiting = false;
+    if (own) attachment.hold = own;
+    else delete attachment.hold;
     draft.log(id, "usage_limit", reason);
+  });
+}
+
+/** Lets an agent that waits for a limit of its own be tried again. */
+export function releaseAgent(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    if (!draft.find(id)?.execution?.attachment?.hold) return;
+    delete attachmentOf(draft, id).hold;
+    draft.log(id, "usage_limit_released");
+  });
+}
+
+/** An agent that does nothing while it is on hold gives up its slot, and takes one again later. */
+export function park(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    const attachment = attachmentOf(draft, id);
+    if (attachment.provisioned === false) attachment.parked = true;
+    else attachment.awaiting = false;
+  });
+}
+
+export function unpark(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    if (draft.find(id)?.execution?.attachment?.parked) delete attachmentOf(draft, id).parked;
   });
 }
 

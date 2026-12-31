@@ -175,9 +175,18 @@ function Body(props: {
         />
         {attention ? <Text style={muted}>waiting {since(attention.since)}</Text> : null}
         {task.hold ? (
-          <Text style={muted}>
-            Waiting for {task.hold.preset} · {task.hold.reason} until {resetTime(task.hold.until)}
-          </Text>
+          <>
+            <Text style={muted}>
+              Waiting for {task.hold.preset} · {task.hold.reason} until {resetTime(task.hold.until)}
+            </Text>
+            <TextButton
+              theme={theme}
+              muted
+              icon="Play"
+              label="Try now"
+              onPress={() => (task.hold!.own ? act("task.release", { key }) : act("preset.release", { name: task.hold!.preset }))}
+            />
+          </>
         ) : task.phase && !attention ? (
           <Text style={muted}>
             {task.phase.name.replace(/_/g, " ")}

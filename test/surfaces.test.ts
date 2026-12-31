@@ -48,7 +48,7 @@ describe("the operation table", () => {
       "all",
       ["task.attention.flag", "task.attention.answer", "task.attention.resolve"],
     ],
-    ["Permission approve or deny", "ui", ["task.permission", "task.run", "task.merge", "task.force-done"]],
+    ["Permission approve or deny", "ui", ["task.permission", "task.release", "task.run", "task.merge", "task.force-done"]],
     ["Global settings", "ui", ["settings.update"]],
     ["Agent reporting tools", "none", []],
     ["Agent tool `propose_task", "all", []],
@@ -176,6 +176,12 @@ describe("surfaces", () => {
     const reads = vi.spyOn(storage, "tasks");
     await expect(call("task.list", {}, app)).resolves.toHaveLength(5);
     expect(reads).toHaveBeenCalledTimes(1);
+    // Nor while they wait for a usage limit.
+    service.holdPreset(person, "Developer", { until: "2999-01-01T00:00:00.000Z", reason: "Session limit" });
+    reads.mockClear();
+    const presets = vi.spyOn(storage, "presets");
+    await call("task.list", {}, app);
+    expect([reads.mock.calls.length, presets.mock.calls.length]).toEqual([1, 1]);
   });
 
   it("refuses a save over text that changed since the edit started", async () => {

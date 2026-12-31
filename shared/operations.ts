@@ -200,6 +200,7 @@ export const OPERATIONS = {
     requestId: z.string(),
     allow: z.boolean(),
   }),
+  "task.release": write(APP, "Try a task's agent again before the usage limit it waits for resets", { key }),
   "task.run": write(APP, "Start a task's next agent while automation is paused", { key }),
   "task.merge": write(APP, "Merge the approved pull request now", { key }),
   "task.execution.set_pr": write(ALL, "Record a task's pull request", {
