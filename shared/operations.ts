@@ -95,6 +95,10 @@ export const OPERATIONS = {
   "project.delete": write(APP, "Permanently delete an archived project and its tasks", {
     project: z.string().describe("Id"),
   }),
+  "settings.get": read(ALL, "Show the settings that apply to all projects", {}),
+  "settings.update": write(APP, "Change the settings that apply to all projects", {
+    maxAgents: z.number().optional().describe("Agents working at once, over all projects"),
+  }),
   "preset.list": read(ALL, "List agent presets", {}),
   "preset.get": read(ALL, "Show one agent preset", { name: z.string() }),
   "preset.create": write(APP, "Create an agent preset", { name: z.string(), ...preset }),

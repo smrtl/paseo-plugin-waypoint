@@ -19,7 +19,7 @@ Needs Paseo 0.23.0 or later (checked on 0.23.0 and 0.23.1) with plugins enabled,
 paseo plugin install github:smrtl/paseo-plugin-waypoint
 ```
 
-Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Agent presets**, choose a model for both the **Developer** and the **Reviewer** preset. Put a small task in **To Do**, open **Paused** in the top bar and press **Start**.
+Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Global settings**, in **Agent presets**, choose a model for both the **Developer** and the **Reviewer** preset. Put a small task in **To Do**, open **Paused** in the top bar and press **Start**.
 
 ## Using it
 

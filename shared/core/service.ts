@@ -1,9 +1,16 @@
 // The only writer. Every surface and the engine go through it (spec 12).
 import { DomainError, fail, type Changes, type Context, type Result, type State } from "./change";
-import { DEFAULT_SETTINGS, type Actor, type Settings, type Task } from "./model";
+import {
+  DEFAULT_GLOBAL_SETTINGS,
+  DEFAULT_SETTINGS,
+  type Actor,
+  type GlobalSettings,
+  type Settings,
+  type Task,
+} from "./model";
 import type { PendingEffect, Preset, ProjectRecord, Storage } from "./ports";
 import { suggestPrefix } from "./prefix";
-import { mergeSettings } from "./settings";
+import { mergeGlobalSettings, mergeSettings } from "./settings";
 
 export interface ChangeEvent {
   projectId: string;
@@ -165,6 +172,19 @@ export class Service {
     });
   }
 
+  // Global settings
+
+  globalSettings = (): GlobalSettings => ({ ...DEFAULT_GLOBAL_SETTINGS, ...this.storage.globalSettings() });
+
+  updateGlobalSettings(actor: Actor, patch: Partial<GlobalSettings>): GlobalSettings {
+    return this.write((touch) => {
+      const settings = mergeGlobalSettings(this.globalSettings(), patch);
+      this.storage.saveGlobalSettings(settings);
+      this.noteEverywhere(actor, "global_settings_updated", Object.keys(patch).join(", "), touch);
+      return settings;
+    });
+  }
+
   // Presets
 
   listPresets = (): Preset[] => this.storage.presets();
@@ -174,7 +194,7 @@ export class Service {
       this.requireFreeName(input.name, null);
       const preset = this.newPreset(input);
       this.storage.savePreset(preset);
-      this.notePreset(actor, "preset_created", preset.name, touch);
+      this.noteEverywhere(actor, "preset_created", preset.name, touch);
       return preset;
     });
   }
@@ -189,7 +209,7 @@ export class Service {
         this.renamePresetReferences(name, preset.name, touch);
       }
       this.storage.savePreset(preset);
-      this.notePreset(actor, "preset_updated", `${name}: ${Object.keys(patch).join(", ")}`, touch);
+      this.noteEverywhere(actor, "preset_updated", `${name}: ${Object.keys(patch).join(", ")}`, touch);
       return preset;
     });
   }
@@ -218,14 +238,14 @@ export class Service {
         }
       }
       this.storage.deletePreset(preset.id);
-      this.notePreset(actor, "preset_deleted", name, touch);
+      this.noteEverywhere(actor, "preset_deleted", name, touch);
     });
   }
 
-  /** Every project records it, since any of them may run the preset. */
-  private notePreset(
+  /** For what applies to all projects, such as presets: every one records it. */
+  private noteEverywhere(
     actor: Actor,
-    kind: "preset_created" | "preset_updated" | "preset_deleted",
+    kind: "preset_created" | "preset_updated" | "preset_deleted" | "global_settings_updated",
     detail: string,
     touch: (projectId: string, taskId?: string) => void,
   ): void {

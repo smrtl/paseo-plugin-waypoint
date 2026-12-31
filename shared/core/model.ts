@@ -217,6 +217,14 @@ export const DEFAULT_SETTINGS: Settings = {
   baseBranch: "",
 };
 
+/** Settings for the whole host, across projects. */
+export interface GlobalSettings {
+  /** Agents working at once, over all projects. */
+  maxAgents: number;
+}
+
+export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = { maxAgents: 4 };
+
 /** Work outside the data that a change calls for. Carried out by the engine. */
 export type Effect =
   | { type: "cancel_run"; taskId: string; session: string }

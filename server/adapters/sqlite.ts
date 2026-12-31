@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import type { Activity, Comment, Effect, Task } from "../../shared/core/model";
+import type { Activity, Comment, Effect, GlobalSettings, Task } from "../../shared/core/model";
 import type { PendingEffect, Preset, ProjectRecord, Storage } from "../../shared/core/ports";
 
 // Databases in use must keep opening (spec 12). Append only: released migrations are never edited.
@@ -19,6 +19,7 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
    CREATE TABLE presets (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, data TEXT NOT NULL);
    CREATE TABLE effects (id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, data TEXT NOT NULL);`,
   sharePresets,
+  `CREATE TABLE settings (id TEXT PRIMARY KEY, data TEXT NOT NULL);`,
 ];
 
 /**
@@ -178,6 +179,15 @@ export function openSqlite(path: string): Storage {
     },
     deletePreset(id) {
       run("DELETE FROM presets WHERE id = ?", id);
+    },
+
+    globalSettings: () =>
+      documents<Partial<GlobalSettings>>("SELECT data FROM settings WHERE id = 'global'")[0] ?? {},
+    saveGlobalSettings(settings) {
+      run(
+        "INSERT INTO settings VALUES ('global', ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data",
+        JSON.stringify(settings),
+      );
     },
 
     addEffect(projectId, effect) {

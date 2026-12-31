@@ -1,5 +1,5 @@
 import { fail } from "./change";
-import { DEFAULT_SETTINGS, type Settings } from "./model";
+import { DEFAULT_GLOBAL_SETTINGS, DEFAULT_SETTINGS, type GlobalSettings, type Settings } from "./model";
 
 const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = {
   fixFindings: ["never", "first_review", "while_rounds_left"],
@@ -22,6 +22,14 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
       valid = typeof value === "string" && value.includes("{key}");
     } else valid = typeof value === typeof DEFAULT_SETTINGS[key];
     if (!valid) fail("invalid", `${name} cannot be ${JSON.stringify(value)}`);
+  }
+  return { ...current, ...patch };
+}
+
+export function mergeGlobalSettings(current: GlobalSettings, patch: Partial<GlobalSettings>): GlobalSettings {
+  for (const [name, value] of Object.entries(patch)) {
+    if (!(name in DEFAULT_GLOBAL_SETTINGS)) fail("invalid", `Unknown setting ${name}`);
+    if (!Number.isInteger(value) || value < 1) fail("invalid", `${name} cannot be ${JSON.stringify(value)}`);
   }
   return { ...current, ...patch };
 }

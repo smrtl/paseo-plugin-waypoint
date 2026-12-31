@@ -12,8 +12,10 @@ import { useAct, useTasks, type Act } from "./data";
 import type { Navigation } from "./attention";
 import { Detail } from "./detail";
 import { activeOf, applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
+import { GlobalSettings } from "./global-settings";
 import { Inbox } from "./inbox";
 import { mostUrgentColors, priorityColor } from "./colors";
+import { ProjectSettings } from "./settings";
 import { Button, Dropdown, Field, IconButton, MenuItem, Popover, styles } from "./ui";
 import { onEscape } from "./web";
 
@@ -39,14 +41,7 @@ const display: { view: View_; cancelled: boolean; drawer: number } = {
 };
 
 /** A page opened from the menu, in place of the tasks. */
-export interface Page {
-  label: string;
-  icon: string;
-  /** Draws the whole page, header included; `close` returns to the tasks. */
-  content(close: () => void): React.ReactNode;
-  /** Chosen from the menu: the page should start at its beginning. */
-  onOpen?(): void;
-}
+type Page = "project" | "global";
 
 export function Tracker(props: {
   theme: PluginTheme;
@@ -54,13 +49,14 @@ export function Tracker(props: {
   scope: string;
   projects: ProjectRecord[];
   navigation?: Navigation;
-  pages: Page[];
 }) {
   const { theme, projects } = props;
   const { muted, error, text } = styles(theme);
   const act = useAct();
   const [tab, setTab] = useState<Tab>("board");
-  const [page, setPage] = useState<string | null>(null);
+  const [page, setPage] = useState<Page | null>(null);
+  // Counts the choices from the menu, so that a page chosen again starts at its beginning.
+  const [visit, setVisit] = useState(0);
   const [filters, setFilters] = useFilters(props.scope);
   const [view, setView] = useState(display.view);
   const [cancelled, setCancelled] = useState(display.cancelled);
@@ -88,7 +84,13 @@ export function Tracker(props: {
     setView(next);
   };
   const search = (value: string) => setFilters({ ...filters, search: value });
-  const shownPage = props.pages.find((p) => p.label === page);
+  const selected = scoped.length === 1 ? scoped[0] : null;
+  const shownPage = page === "project" && !selected ? null : page;
+  const openPage = (next: Page) => {
+    setOpen(null);
+    setPage(next);
+    setVisit((n) => n + 1);
+  };
   const margin = narrow ? 12 : 20;
   const drawerWidth = Math.min(drawer, Math.max(DRAWER.min, width - DRAWER.rest));
   const [resizing, setResizing] = useState(false);
@@ -168,7 +170,11 @@ export function Tracker(props: {
           { value: "all", label: "All projects" },
           ...projects.map((p) => ({ value: p.id, label: p.name })),
         ]}
-        onChange={setFilterProject}
+        onChange={(id) => {
+          setFilterProject(id);
+          // There is no one project whose settings could be shown.
+          if (id === "all" && page === "project") setPage(null);
+        }}
       />
     ) : null;
 
@@ -229,20 +235,26 @@ export function Tracker(props: {
               }}
             />
             <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 4 }} />
-            {props.pages.map((p) => (
+            {selected ? (
               <MenuItem
-                key={p.label}
                 theme={theme}
-                label={p.label}
-                icon={p.icon}
+                label="Project settings"
+                icon="Settings"
                 onPress={() => {
-                  p.onOpen?.();
-                  setOpen(null);
-                  setPage(p.label);
+                  openPage("project");
                   close();
                 }}
               />
-            ))}
+            ) : null}
+            <MenuItem
+              theme={theme}
+              label="Global settings"
+              icon="SlidersHorizontal"
+              onPress={() => {
+                openPage("global");
+                close();
+              }}
+            />
           </>
         )}
       </Popover>
@@ -309,8 +321,18 @@ export function Tracker(props: {
       onResponderRelease={() => setOpen(null)}
     >
       {shownPage ? (
-        <ScrollView key={shownPage.label} style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 16 }}>
-          {shownPage.content(() => setPage(null))}
+        <ScrollView key={`${shownPage}-${visit}`} style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 16 }}>
+          {shownPage === "project" && selected ? (
+            <ProjectSettings
+              key={selected.id}
+              theme={theme}
+              project={selected}
+              onBack={() => setPage(null)}
+              onArchived={() => setPage(null)}
+            />
+          ) : (
+            <GlobalSettings theme={theme} onClose={() => setPage(null)} />
+          )}
         </ScrollView>
       ) : tab === "board" && !asList ? (
         // Columns fill the height and scroll on their own.

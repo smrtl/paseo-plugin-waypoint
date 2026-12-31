@@ -1,5 +1,5 @@
-// Databases in use must keep working (spec 12). Each file in fixtures/ is one as a released version
-// left it: never edit them, and add one when a release changes what is stored.
+// Databases in use must keep working (spec 12). Each file in fixtures/ is one as a version of the
+// schema left it: add one with every migration, and never edit one that is on master.
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +45,8 @@ describe.each(readdirSync(fixtures))("a database from %s", (name) => {
     const call = createDispatcher(service, engine);
     const app: Caller = { surface: "ui", actor: person, host: { projects: async () => [], projectOfAgent: async () => null, checkProvider: async () => {} } };
     const [project] = service.listProjects();
+    // Saved from schema 3 on; before that, the default.
+    expect(service.globalSettings()).toEqual({ maxAgents: name === "schema-2.sql" ? 4 : 6 });
     const all = () => Promise.all(service.listTasks(project.id).map((t) => call("task.get", { key: t.key }, app) as Promise<TaskDetail>));
 
     const before = await all();

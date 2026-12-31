@@ -143,6 +143,27 @@ describe("starting work", () => {
     expect(live()).toHaveLength(4);
   });
 
+  it("follows the host cap set in the global settings", async () => {
+    service.updateGlobalSettings(person, { maxAgents: 2 });
+    settings({ maxAgents: 6, maxOpenTasks: 10 });
+    for (let i = 0; i < 6; i++) add(`t${i}`);
+    await tick();
+    expect(live()).toHaveLength(2);
+    expect(engine.status(projectId).maxAgents).toBe(2);
+    service.updateGlobalSettings(person, { maxAgents: 5 });
+    await tick();
+    expect(live()).toHaveLength(5);
+  });
+
+  it("lets running agents finish when the host cap is lowered", async () => {
+    settings({ maxAgents: 3, maxOpenTasks: 10 });
+    for (let i = 0; i < 4; i++) add(`t${i}`);
+    await tick();
+    service.updateGlobalSettings(person, { maxAgents: 1 });
+    await tick(1000);
+    expect(live()).toHaveLength(3);
+  });
+
   it("forgets an error once nothing tries the step any more", async () => {
     const id = add("a");
     world.forgeProblem = "no access";

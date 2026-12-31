@@ -7,7 +7,7 @@ import { Pressable, Text, View } from "react-native";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
-import { usePresets, useRefresh } from "./data";
+import { useGlobalSettings, usePresets, useRefresh } from "./data";
 import { DangerZone, FORM_WIDTH, FormRow, FormSection, Select, sectionTitle, Toggle } from "./form";
 import { Presets } from "./presets";
 import { Button, Field, PageHeader, styles } from "./ui";
@@ -48,6 +48,7 @@ export function ProjectSettings(props: {
   const remove = useRpc(RPC["project.archive"]);
   const refresh = useRefresh();
   const presets = usePresets();
+  const cap = useGlobalSettings().data?.maxAgents;
   const [name, setName] = useState(project.name);
   const [prefix, setPrefix] = useState(project.prefix);
   const [draft, setDraft] = useState<Partial<Settings>>({});
@@ -85,7 +86,16 @@ export function ProjectSettings(props: {
 
   const numbers = (fields: typeof MAIN) =>
     fields.map(([key, label, unit]) => (
-      <FormRow key={`${key}-${resets}`} theme={theme} label={label} hint={`Default ${DEFAULT_SETTINGS[key] / unit}`}>
+      <FormRow
+        key={`${key}-${resets}`}
+        theme={theme}
+        label={label}
+        hint={
+          key === "maxAgents" && cap !== undefined && value.maxAgents > cap
+            ? `Limited to ${cap} by the global settings`
+            : `Default ${DEFAULT_SETTINGS[key] / unit}`
+        }
+      >
         <Field
           theme={theme}
           label={label}
