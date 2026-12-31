@@ -9,7 +9,7 @@ import type { Act, Item } from "./data";
 import { recentlyDone } from "./done";
 import { compare, type Filters } from "./filters";
 import { confirmation } from "./moves";
-import { shade, statusColor } from "./colors";
+import { mostUrgentColors, shade, statusColor } from "./colors";
 import { Button, Confirm, GroupTitle, STATUS, styles } from "./ui";
 
 interface Props {
@@ -294,7 +294,9 @@ export function TaskList(props: Props) {
   const [allDone, setAllDone] = useState(false);
   const [closed, setClosed] = useState(closedGroups);
   const toggle = (status: Status) => {
-    closedGroups = closed.includes(status) ? closed.filter((s) => s !== status) : [...closed, status];
+    // From the shared choice: another list on screen may have changed it since this one read it.
+    const others = closedGroups.filter((s) => s !== status);
+    closedGroups = closed.includes(status) ? others : [...others, status];
     setClosed(closedGroups);
   };
   const order: Status[] = ["in_review", "in_progress", "todo", "backlog", "done", "cancelled"];
@@ -305,10 +307,13 @@ export function TaskList(props: Props) {
         if (!group.length) return null;
         if (status === "cancelled" && !props.cancelled && !filters.chosen.status.includes("cancelled")) return null;
         const open = !closed.includes(status);
+        // A closed group hides its cards' highlights, so its title carries the most urgent one.
+        const urgent = open ? null : mostUrgentColors(theme, group);
+        const waiting = urgent ? group.filter((t) => t.attention).length : 0;
         const title = (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${STATUS[status].label}, ${group.length}`}
+            accessibilityLabel={`${STATUS[status].label}, ${group.length}${waiting ? `, ${waiting} waiting for you` : ""}`}
             accessibilityState={{ expanded: open }}
             onPress={() => toggle(status)}
             hitSlop={6}
@@ -316,6 +321,7 @@ export function TaskList(props: Props) {
           >
             <ColumnTitle theme={theme} status={status} count={group.length} />
             <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />
+            {urgent ? <Icon name="TriangleAlert" size={14} color={urgent.mark} /> : null}
           </Pressable>
         );
         if (!open) return <View key={status}>{title}</View>;
