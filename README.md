@@ -33,7 +33,7 @@ Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Global se
 - **By hand.** While paused, **Run** in a task's panel (under **Agent**) starts its developer or reviewer, one step at a time.
 - **Jumping the queue.** While running, drag a task from To Do to In Progress to queue it. **Run now** in its panel starts it past the agent limit, for one step. Queuing a task by hand also goes past the limit on open tasks.
 - **Merging.** By default you merge, on GitHub or with **Merge now**. In the project settings, `auto` mode merges once the review is approved and checks pass, while automation is running.
-- **Inbox.** Questions, permission requests, approvals and failures that need you.
+- **Inbox.** Questions, permission requests, approvals and failures that need you. All but permission requests send a Waypoint notification; mute them under Paseo's **Settings** → **Notifications**.
 
 ## Development
 

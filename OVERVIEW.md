@@ -32,7 +32,7 @@ Keep talking while it runs. Spec the next feature, add tasks, change priorities.
 
 **Built for things going wrong.** State is recomputed on every pass, so a restart picks up where it left off. Failures are retried on a fixed schedule, idle agents are reminded, a lost session is replaced, and stalled work is escalated.
 
-**One inbox for everything that needs you.** Questions, permission requests, approvals and failures. Answer, and work resumes.
+**One inbox for everything that needs you.** Questions, permission requests, approvals and failures, with a notification for questions, approvals and failures. Answer, and work resumes.
 
 ## How it works
 

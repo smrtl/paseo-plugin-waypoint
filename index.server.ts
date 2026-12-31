@@ -9,6 +9,7 @@ import { Engine } from "./server/engine/engine";
 import { agentTools, reportingTools, toolNames } from "./server/surfaces/agent-tools";
 import { startBridge } from "./server/surfaces/bridge";
 import { createDispatcher } from "./server/surfaces/handlers";
+import { announceAttention } from "./server/surfaces/notifications";
 import { Service } from "./shared/core/service";
 import { OPERATIONS, type OperationName } from "./shared/operations";
 import { changes, RPC } from "./shared/rpc";
@@ -62,6 +63,7 @@ export default async function contribute(server: PluginServerContext) {
   };
   const wake = () => loop(250);
   const unwake = service.subscribe(wake);
+  const unannounce = announceAttention(service, server.notifications);
   server.addHook("agent.turn.before", async ({ agent }) => runtime.turnStarted(agent.id));
   server.addHook("agent.turn.after", async ({ agent, outcome }) => {
     runtime.turnEnded(agent.id, outcome);
@@ -90,6 +92,7 @@ export default async function contribute(server: PluginServerContext) {
     stopped = true;
     clearTimeout(timer);
     unwake();
+    unannounce();
     await engine.idle();
     await bridge.close();
     storage.close();
