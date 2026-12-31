@@ -77,6 +77,7 @@ describe("surfaces", () => {
   let storage: ReturnType<typeof openSqlite>;
   let service: Service;
   let call: Dispatch;
+  let now: string;
   let bridge: Awaited<ReturnType<typeof startBridge>>;
 
   const host: Host = {
@@ -95,7 +96,8 @@ describe("surfaces", () => {
     dir = mkdtempSync(join(tmpdir(), "waypoint-"));
     storage = openSqlite(join(dir, "waypoint.db"));
     let ids = 0;
-    service = new Service(storage, () => "2026-01-01T00:00:00Z", () => `id${++ids}`);
+    now = "2026-01-01T00:00:00Z";
+    service = new Service(storage, () => now, () => `id${++ids}`);
     const engine = new Engine({ service, ...new FakeWorld().ports, now: () => 0, newSessionId: randomUUID, newWorkspaceId: randomUUID });
     call = createDispatcher(service, engine);
     bridge = await startBridge(dir, call, host);
@@ -198,19 +200,51 @@ describe("surfaces", () => {
     await expect(call("task.list", { project: "TWO" }, app)).resolves.toEqual([]);
   });
 
+  /** Attaches a developer session to a task, or releases the task's session. */
+  function hold(key: string, session: string | null) {
+    const { projectId, id } = service.resolve(key);
+    service.execute(projectId, person, (s, c) =>
+      apply(s, c, (draft) => {
+        if (!session) return clearAttachment(draft, id, "released");
+        attach(draft, id, { workspace: `ws-${key}`, session, role: "developer", preset: null, attachedAt: c.now, adopted: false, nudges: 0 });
+      }),
+    );
+  }
+  const taskOf = (session: string) => call("task.of_session", { session }, app);
+
   it("finds the task of a session, attached or past", async () => {
     await call("task.create", { title: "First", status: "todo" }, app);
-    await call("task.create", { title: "Second", status: "todo" }, app);
-    const find = (session: string) => call("task.of_session", { session }, app);
-    await expect(find("dev-9")).resolves.toBeNull();
+    await expect(taskOf("dev-9")).resolves.toBeNull();
+    hold("ONE-1", "dev-9");
+    await expect(taskOf("dev-9")).resolves.toMatchObject({ key: "ONE-1", title: "First" });
+    hold("ONE-1", null);
+    await expect(taskOf("dev-9")).resolves.toMatchObject({ key: "ONE-1" });
+  });
 
-    const attachment = { workspace: "w1", session: "dev-9", role: "developer" as const, preset: null, attachedAt: "2026-01-01T00:00:00Z", adopted: false, nudges: 0 };
-    const { projectId, id } = service.resolve("ONE-1");
-    service.execute(projectId, person, (s, c) => apply(s, c, (draft) => attach(draft, id, attachment)));
-    await expect(find("dev-9")).resolves.toMatchObject({ key: "ONE-1", title: "First" });
+  it("prefers the task a session is attached to, then the one it worked on last", async () => {
+    for (const title of ["a", "b", "c"]) await call("task.create", { title, status: "todo" }, app);
+    const work = (key: string, day: number) => {
+      now = `2026-01-0${day}T00:00:00Z`;
+      hold(key, "dev-9");
+      hold(key, null);
+    };
+    // The latest is neither the first nor the last to be looked at.
+    work("ONE-1", 2);
+    work("ONE-2", 4);
+    work("ONE-3", 3);
+    await expect(taskOf("dev-9")).resolves.toMatchObject({ key: "ONE-2" });
 
-    service.execute(projectId, person, (s, c) => apply(s, c, (draft) => clearAttachment(draft, id, "released")));
-    await expect(find("dev-9")).resolves.toMatchObject({ key: "ONE-1" });
+    now = "2026-01-01T00:00:00Z";
+    hold("ONE-3", "dev-9");
+    await expect(taskOf("dev-9")).resolves.toMatchObject({ key: "ONE-3" });
+  });
+
+  it("leaves the tasks of archived projects out of the session lookup", async () => {
+    await call("task.create", { title: "x", status: "todo" }, app);
+    hold("ONE-1", "dev-9");
+    hold("ONE-1", null);
+    await call("project.archive", { project: "ONE" }, app);
+    await expect(taskOf("dev-9")).resolves.toBeNull();
   });
 
   it("lists tasks without reading the task table for each one", async () => {
