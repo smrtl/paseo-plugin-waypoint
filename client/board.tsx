@@ -8,8 +8,8 @@ import { Card } from "./card";
 import type { Act, Item } from "./data";
 import { recentlyDone } from "./done";
 import { compare, type Filters, type Sort } from "./filters";
-import { confirmation } from "./moves";
-import { mostUrgentColors, shade, statusColor } from "./colors";
+import { confirmation, dropZone, type DropZone } from "./moves";
+import { mostUrgentColors, needsInput, shade, statusColor } from "./colors";
 import { Button, Confirm, GroupTitle, STATUS, styles } from "./ui";
 
 interface Props {
@@ -55,6 +55,54 @@ function ColumnTitle({ theme, status, count, sort }: { theme: PluginTheme; statu
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       {title}
       <Text style={styles(theme).muted}>· latest first</Text>
+    </View>
+  );
+}
+
+/**
+ * Lies over a column while a card is dragged, saying what a drop there would do. A refused column
+ * is faded and red, one with a move that is asked about is in the warning color. The words
+ * stand `low` or high, clear of the height the card is being carried at.
+ */
+function Zone(props: { theme: PluginTheme; status: Status; zone: DropZone; over: boolean; low: boolean }) {
+  const { theme, status, zone, over, low } = props;
+  const { text, muted } = styles(theme);
+  const { kind } = zone;
+  const color =
+    kind === "blocked" ? theme.colors.statusDanger : kind === "effects" ? needsInput(theme).mark : theme.colors.accent;
+  const icon = kind === "blocked" ? "Ban" : kind === "effects" ? "TriangleAlert" : STATUS[status].icon;
+  const title = kind === "blocked" ? "Not allowed" : `${over ? "Release to move" : "Move"} to ${STATUS[status].label}`;
+  const fill = { position: "absolute" as const, top: 0, left: 0, right: 0, bottom: 0, borderRadius: 10 };
+  return (
+    <View style={[fill, { pointerEvents: "none" }]}>
+      {/* Pushes the cards back, so that the words can be read over them. */}
+      <View style={[fill, { backgroundColor: theme.colors.surface0, opacity: 0.94 }]} />
+      {/* A refused column takes no more color under the pointer. */}
+      <View style={[fill, shade(theme, color, over && kind !== "blocked" ? "card" : "faint"), { borderWidth: 0 }]} />
+      <View
+        style={[
+          fill,
+          {
+            borderWidth: 2,
+            borderStyle: over && kind !== "blocked" ? "solid" : "dashed",
+            borderColor: color,
+            opacity: over ? 1 : 0.6,
+            alignItems: "center",
+            gap: 8,
+            padding: 12,
+          },
+        ]}
+      >
+        <View style={{ flex: low ? 2 : 1 }} />
+        <Icon name={icon} size={24} color={color} />
+        <Text style={[text, { fontWeight: "600", textAlign: "center" }]}>{title}</Text>
+        {zone.lines.map((line) => (
+          <Text key={line} style={[muted, { color: theme.colors.foreground, textAlign: "center" }]}>
+            {line}
+          </Text>
+        ))}
+        <View style={{ flex: low ? 1 : 2 }} />
+      </View>
     </View>
   );
 }
@@ -109,16 +157,22 @@ export function Board(props: Props) {
   // A column clips what it scrolls, so the card being dragged is a copy floating over the board.
   const board = useRef<View>(null);
   const offset = useRef(new Animated.ValueXY()).current;
-  const [ghost, setGhost] = useState<(Rect & { task: Item }) | null>(null);
+  const [ghost, setGhost] = useState<(Rect & { task: Item; high: boolean }) | null>(null);
   const held = useRef(false);
+  // The column under the dragged card.
+  const [over, setOver] = useState<Status | null>(null);
+  const columnAt = (x: number) =>
+    x < edge.current ? bounds.current.find(([, left, right]) => x >= left && x <= right)?.[0] : undefined;
+  const dragged = ghost ? (tasks.find((t) => t.id === ghost.task.id) ?? ghost.task) : null;
 
   function start(task: Item, card: View | null) {
     held.current = true;
     offset.setValue({ x: 0, y: 0 });
-    card?.measureInWindow((x, y, width) =>
-      board.current?.measureInWindow((left, top) => {
+    card?.measureInWindow((x, y, width, height) =>
+      board.current?.measureInWindow((left, top, _, boardHeight) => {
         edge.current = covered ? left + visible : Infinity;
-        if (held.current) setGhost({ task, x: x - left, y: y - top, width });
+        const high = y - top + height / 2 < boardHeight / 2;
+        if (held.current) setGhost({ task, x: x - left, y: y - top, width, high });
       }),
     );
     bounds.current = [];
@@ -132,7 +186,8 @@ export function Board(props: Props) {
     droppedAt.current = Date.now();
     held.current = false;
     setGhost(null);
-    const to = x < edge.current ? bounds.current.find(([, left, right]) => x >= left && x <= right)?.[0] : undefined;
+    setOver(null);
+    const to = columnAt(x);
     if (!to || to === task.status) return;
     const why = task.blocked[to];
     if (why) toast.show(why);
@@ -182,6 +237,7 @@ export function Board(props: Props) {
               enabled={!compact}
               offset={offset}
               onStart={(card) => start(task, card)}
+              onMove={(x) => setOver(columnAt(x) ?? null)}
               onEnd={(x) => drop(task, x)}
             >
               <Card
@@ -198,6 +254,15 @@ export function Board(props: Props) {
           ) : null}
           {!total ? <Text style={muted}>Nothing here</Text> : null}
         </ColumnScroll>
+        {dragged && dragged.status !== status ? (
+          <Zone
+            theme={theme}
+            status={status}
+            zone={dropZone(dragged, status, dragged.project.automation === "running")}
+            over={over === status}
+            low={ghost!.high}
+          />
+        ) : null}
       </View>
     );
   };
@@ -210,8 +275,8 @@ export function Board(props: Props) {
         <Confirm
           theme={theme}
           {...asked}
+          title={`Move ${confirm.task.key} to ${STATUS[confirm.to].label}?`}
           action="Move"
-          style={{ paddingRight: covered }}
           onConfirm={(closePr) => {
             void move(confirm.task, confirm.to, closePr);
             setConfirm(null);
@@ -256,6 +321,7 @@ function Draggable(props: {
   /** Follows the drag, for the floating copy. */
   offset: Animated.ValueXY;
   onStart(card: View | null): void;
+  onMove(x: number): void;
   onEnd(x: number): void;
   children: React.ReactNode;
 }) {
@@ -278,7 +344,10 @@ function Draggable(props: {
           setActive(true);
           latest.current.onStart(card.current);
         },
-        onPanResponderMove: (_, g) => latest.current.offset.setValue({ x: g.dx, y: g.dy }),
+        onPanResponderMove: (_, g) => {
+          latest.current.offset.setValue({ x: g.dx, y: g.dy });
+          latest.current.onMove(g.moveX);
+        },
         onPanResponderRelease: (_, g) => finish(g.moveX),
         onPanResponderTerminate: () => finish(null),
         onPanResponderTerminationRequest: () => false,

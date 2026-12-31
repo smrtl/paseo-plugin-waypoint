@@ -3,6 +3,7 @@ import { apply, fail, type Context, type Draft, type Result, type State } from "
 import { setDependencies } from "./dependencies";
 import { isClosed, isStarted } from "./lifecycle";
 import type { Priority, Status, Task } from "./model";
+import { statusName } from "./model";
 
 export interface NewTask {
   title: string;
@@ -41,7 +42,7 @@ export function insertTask(draft: Draft, input: NewTask & { status: Status }): T
   if (parentId) {
     const parent = draft.find(parentId) ?? fail("not_found", `No task ${parentId}`);
     if (parent.parentId) fail("invalid", "Only one level of sub-tasks is supported");
-    if (isClosed(parent.status)) fail("not_allowed", `${parent.key} is ${parent.status}`);
+    if (isClosed(parent.status)) fail("not_allowed", `${parent.key} is ${statusName(parent.status)}`);
     if (input.labels?.length || input.developerPreset || input.reviewerPreset) {
       fail("invalid", "Sub-tasks have no labels or preset overrides");
     }
@@ -77,7 +78,7 @@ export function createTask(state: State, ctx: Context, input: NewTask): Result<{
   return apply(state, ctx, (draft) => {
     const status = input.status ?? (input.parentId ? "todo" : "backlog");
     const allowed: Status[] = input.parentId ? ["todo"] : ["backlog", "todo"];
-    if (!allowed.includes(status)) fail("not_allowed", `A task cannot be created as ${status}`);
+    if (!allowed.includes(status)) fail("not_allowed", `A task cannot be created as ${statusName(status)}`);
     return { id: insertTask(draft, { ...input, status }).id };
   });
 }
@@ -103,7 +104,7 @@ export function editTask(draft: Draft, id: string, edit: TaskEdit): void {
   const touchesFrozen = FROZEN_FIELDS.some((field) => edit[field] !== undefined);
   // The criteria a reviewer judges against must not move under a working agent.
   if (touchesFrozen && !task.parentId && isStarted(task.status) && draft.running && !task.attention) {
-    fail("frozen", `${task.key} is ${task.status}; pause automation or flag it to edit it`);
+    fail("frozen", `${task.key} is ${statusName(task.status)}; pause automation or flag it to edit it`);
   }
   if (task.parentId && (edit.labels?.length || edit.developerPreset || edit.reviewerPreset)) {
     fail("invalid", "Sub-tasks have no labels or preset overrides");
