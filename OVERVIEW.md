@@ -12,6 +12,8 @@ Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real
 
 **Code runs the show, not a chatbot.** The orchestrator is a deterministic state machine. It picks the next ready task, starts a developer, starts a separate reviewer, handles the review rounds and gets the pull request merged. Agents do the work and report through validated tools; no model decides what happens next.
 
+**A worktree for every task.** Each task has its own branch in its own Git worktree, so agents work apart from each other and from your checkout. A task that waits for you keeps its work where it is, while others carry on within your limits.
+
 **Done means merged.** A task with a pull request is done when the pull request is merged. An agent cannot mark its own work finished.
 
 **A second pair of eyes, every round.** Each review is a fresh agent session that judges the work against your acceptance criteria and returns a structured verdict. After too many rounds, it comes to you.
@@ -38,7 +40,7 @@ Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real
 
 ## What you can set
 
-For each project: how many agents work at once, how many review rounds run before you are asked, when non-blocking findings are fixed (never, in the first review, or while rounds are left), manual or automatic merging and the merge method, the base branch and branch names, whether finished workspaces are archived, and how many days done tasks stay in view. Agent presets (model, mode, thinking level and instructions) are shared by all projects, and are in the global settings.
+For each project: how many agents work at once, how many review rounds run before you are asked, when non-blocking findings are fixed (never, in the first review, or while rounds are left), manual or automatic merging and the merge method, the base branch and branch names, whether finished workspaces are archived, whether agents are warned that worktree setup may still be running, and how many days done tasks stay in view. Agent presets (model, mode, thinking level and instructions) are shared by all projects, and are in the global settings.
 
 ## Data, permissions and limits
 

@@ -929,6 +929,21 @@ describe("sub-tasks in prompts", () => {
   });
 });
 
+describe("the worktree setup notice", () => {
+  const NOTICE = "The setup script of this worktree may still be running";
+
+  it.each([false, true])("is given to developer and reviewer only when turned on: %s", async (setupNotice) => {
+    settings({ setupNotice });
+    const id = add("a");
+    await tick();
+    const developer = agentOf(id).inbox[0];
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    for (const prompt of [developer, agentOf(id).inbox[0]]) expect(prompt.includes(NOTICE)).toBe(setupNotice);
+  });
+});
+
 describe("a pull request too large for a diff", () => {
   const toReviewer = async () => {
     const id = add("a");
