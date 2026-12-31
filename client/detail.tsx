@@ -1,7 +1,7 @@
 // Everything about one task (spec 11.5). A side panel when wide, a full page when narrow.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, Markdown, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -13,6 +13,7 @@ import type { TaskDetail } from "../shared/views";
 import { AttentionBox, since, type Navigation } from "./attention";
 import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
+import { FormScroll } from "./keyboard";
 import { resetTime } from "./limits";
 import { PullRequestRow } from "./links";
 import { canForceDone, confirmation, forceDoneConfirmation } from "./moves";
@@ -58,14 +59,14 @@ export function Detail(props: {
         <IconButton theme={theme} icon="X" label="Close task" onPress={props.onClose} />
       </View>
       {/* Less above: the title box has room of its own over its text. */}
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, paddingTop: margin - EDITABLE - 3, gap: 18 }}>
+      <FormScroll contentContainerStyle={{ padding: margin, paddingTop: margin - EDITABLE - 3, gap: 18 }}>
         {query.error ? <Text style={error}>{query.error.message}</Text> : null}
         {query.data ? (
           <Body key={query.data.id} {...props} task={query.data} act={act} />
         ) : query.isPending ? (
           <Text style={muted}>Loading…</Text>
         ) : null}
-      </ScrollView>
+      </FormScroll>
     </View>
   );
 }
@@ -452,7 +453,7 @@ function PhaseLine(props: {
   const { text, muted } = styles(theme);
   const { name, round, maxRounds } = task.phase!;
   const full = name === "queued" ? task.run?.full : undefined;
-  const session = name === "working" || name === "reviewing" ? task.session : null;
+  const session = task.session;
   return (
     <>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4 }}>

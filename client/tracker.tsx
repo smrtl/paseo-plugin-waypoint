@@ -1,6 +1,6 @@
 // The task manager for one or several projects, used by the screen and the workspace tab.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { PanResponder, Pressable, Text, View } from "react-native";
 import { PRIORITIES, type Priority } from "../shared/core/model";
@@ -13,8 +13,9 @@ import type { Navigation } from "./attention";
 import { Detail } from "./detail";
 import { recentlyDone } from "./done";
 import { activeOf, applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
-import { GlobalSettings } from "./global-settings";
+import { GlobalSettings, ManageProjects } from "./global-settings";
 import { Inbox } from "./inbox";
+import { FormScroll, useKeyboardOverlap } from "./keyboard";
 import { mostUrgentColors, priorityColor } from "./colors";
 import { ProjectSettings } from "./settings";
 import { Button, Dropdown, Field, IconButton, MenuItem, Popover, PRIORITY_ICON, styles } from "./ui";
@@ -35,14 +36,15 @@ const NARROW = 720;
 const DRAWER = { min: 340, start: 540, rest: 320 };
 
 /** Display choices, remembered while the app is open. */
-const display: { view: View_; cancelled: boolean; drawer: number } = {
+const display: { view: View_; cancelled: boolean; drawer: number; project: string } = {
   view: "auto",
   cancelled: false,
   drawer: DRAWER.start,
+  project: "all",
 };
 
 /** A page opened from the menu, in place of the tasks. */
-type Page = "project" | "global";
+type Page = "project" | "projects" | "global";
 
 export function Tracker(props: {
   theme: PluginTheme;
@@ -64,7 +66,7 @@ export function Tracker(props: {
   const [view, setView] = useState(display.view);
   const [cancelled, setCancelled] = useState(display.cancelled);
   const [searching, setSearching] = useState(!!filters.search);
-  const [filterProject, setFilterProject] = useState("all");
+  const [filterProject, setFilterProject] = useState(display.project);
   const [open, setOpen] = useState<{ id: string; edit: boolean } | null>(null);
   const [creating, setCreating] = useState<"backlog" | "todo" | null>(null);
   const [width, setWidth] = useState(0);
@@ -106,6 +108,7 @@ export function Tracker(props: {
   const drawerWidth = Math.min(drawer, Math.max(DRAWER.min, width - DRAWER.rest));
   const [resizing, setResizing] = useState(false);
   const root = useRef<View>(null);
+  const keyboard = useKeyboardOverlap(root);
   const requested = props.request?.id;
   const requestedAt = props.request?.at;
   useEffect(() => {
@@ -187,9 +190,11 @@ export function Tracker(props: {
         value={scoped === projects ? "all" : filterProject}
         options={[
           { value: "all", label: "All projects" },
-          ...projects.map((p) => ({ value: p.id, label: p.name })),
+          // The key alone stands in the bar; the list says which project it is.
+          ...projects.map((p) => ({ value: p.id, label: p.prefix, hint: p.name })),
         ]}
         onChange={(id) => {
+          display.project = id;
           setFilterProject(id);
           // There is no one project whose settings could be shown.
           if (id === "all" && page === "project") setPage(null);
@@ -254,17 +259,16 @@ export function Tracker(props: {
               }}
             />
             <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 4 }} />
-            {selected ? (
-              <MenuItem
-                theme={theme}
-                label="Project settings"
-                icon="Settings"
-                onPress={() => {
-                  openPage("project");
-                  close();
-                }}
-              />
-            ) : null}
+            {/* With several projects shown there is no one whose settings to open. */}
+            <MenuItem
+              theme={theme}
+              label={selected ? "Project settings" : "Manage projects"}
+              icon="Settings"
+              onPress={() => {
+                openPage(selected ? "project" : "projects");
+                close();
+              }}
+            />
             <MenuItem
               theme={theme}
               label="Global settings"
@@ -340,7 +344,7 @@ export function Tracker(props: {
       onResponderRelease={() => setOpen(null)}
     >
       {shownPage ? (
-        <ScrollView key={`${shownPage}-${visit}`} style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 16 }}>
+        <FormScroll key={`${shownPage}-${visit}`} contentContainerStyle={{ padding: margin, gap: 16 }}>
           {shownPage === "project" && selected ? (
             <ProjectSettings
               key={selected.id}
@@ -349,10 +353,12 @@ export function Tracker(props: {
               onBack={() => setPage(null)}
               onArchived={() => setPage(null)}
             />
+          ) : shownPage === "projects" ? (
+            <ManageProjects theme={theme} backLabel="Back to tasks" onBack={() => setPage(null)} />
           ) : (
             <GlobalSettings theme={theme} onClose={() => setPage(null)} />
           )}
-        </ScrollView>
+        </FormScroll>
       ) : tab === "board" && !asList ? (
         // Columns fill the height and scroll on their own.
         <View style={{ flex: 1, minHeight: 0, padding: margin, gap: 12 }}>
@@ -365,7 +371,7 @@ export function Tracker(props: {
           <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
         </View>
       ) : (
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: margin, gap: 12 }}>
+        <FormScroll contentContainerStyle={{ padding: margin, gap: 12 }}>
           {above}
           {tab === "board" ? (
             <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
@@ -374,7 +380,7 @@ export function Tracker(props: {
           ) : (
             <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} onOpen={onOpen} />
           )}
-        </ScrollView>
+        </FormScroll>
       )}
     </View>
   );
@@ -400,7 +406,7 @@ export function Tracker(props: {
       collapsable={false}
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       // Dragging the drawer's edge must not select the text it passes over.
-      style={[{ flex: 1, backgroundColor: theme.colors.surface0 }, resizing ? ({ userSelect: "none" } as object) : null]}
+      style={[{ flex: 1, backgroundColor: theme.colors.surface0, paddingBottom: keyboard }, resizing ? ({ userSelect: "none" } as object) : null]}
     >
       {narrow && detail ? (
         detail
