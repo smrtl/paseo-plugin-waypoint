@@ -56,7 +56,9 @@ export function priorityColor(theme: PluginTheme, priority: Priority): string {
   return priority === "medium" ? theme.colors.statusWarning : theme.colors.foregroundMuted;
 }
 
-export function automationColor(theme: PluginTheme, state: "running" | "paused" | "troubled"): string {
+export function automationColor(theme: PluginTheme, state: "running" | "limited" | "paused" | "troubled"): string {
+  // Runs, with agents waiting for a usage limit. Nothing is broken, so apart from the warning color.
+  if (state === "limited") return theme.appearance === "light" ? "#c2570c" : "#fb923c";
   if (state === "troubled") return theme.colors.statusWarning;
   return state === "running" ? theme.colors.statusSuccess : theme.colors.foregroundMuted;
 }

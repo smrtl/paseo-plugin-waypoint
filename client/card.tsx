@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, Pressable, Text, View } from "react-native";
 import { since } from "./attention";
 import type { Item } from "./data";
+import { resetTime } from "./limits";
 import { attentionColors, nextColor, priorityColor, shade, statusColor } from "./colors";
 import { STATUS, styles } from "./ui";
 
@@ -67,11 +68,13 @@ export function Card(props: {
     ? { text: `${approved ? "Ready to merge" : "Needs input"} · ${since(task.attention.since)}`, color: alert!.text, icon: "TriangleAlert" }
     : task.waitingOn.length
       ? { text: `Waits on ${task.waitingOn.join(", ")}` }
-      : task.next
-        ? { text: "Next", color: nextColor(theme) }
-        : task.phase
-          ? { text: `${task.phase.name.replace(/_/g, " ")} (${task.phase.round}/${task.phase.maxRounds})` }
-          : null;
+      : task.hold
+        ? { text: `Waiting for ${task.hold.preset} · ${resetTime(task.hold.until)}` }
+        : task.next
+          ? { text: "Next", color: nextColor(theme) }
+          : task.phase
+            ? { text: `${task.phase.name.replace(/_/g, " ")} (${task.phase.round}/${task.phase.maxRounds})` }
+            : null;
 
   // Every card has the same three rows at the same height, whatever it has to say.
   const line = { flexDirection: "row" as const, gap: 8, alignItems: "center" as const, height: 20, overflow: "hidden" as const };

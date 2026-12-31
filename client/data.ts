@@ -91,6 +91,7 @@ export function useAct() {
     "preset.create": useRpc(RPC["preset.create"]),
     "preset.update": useRpc(RPC["preset.update"]),
     "preset.delete": useRpc(RPC["preset.delete"]),
+    "preset.release": useRpc(RPC["preset.release"]),
   };
   const refresh = useRefresh();
   const toast = useToast();

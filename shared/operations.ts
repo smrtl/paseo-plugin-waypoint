@@ -108,6 +108,7 @@ export const OPERATIONS = {
     ...preset,
   }),
   "preset.delete": write(APP, "Delete an unused preset", { name: z.string() }),
+  "preset.release": write(APP, "Use a preset again before its usage limit resets", { name: z.string() }),
   "preset.set-default": write(APP, "Choose the default preset for a role", {
     project: z.string(),
     name: z.string(),

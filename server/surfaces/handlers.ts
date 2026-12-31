@@ -3,7 +3,7 @@ import { blocks, waitingOn } from "../../shared/core/dependencies";
 import { handRun } from "../../shared/core/engine";
 import { answer, detach, flag, forceDone, moveBlocker, retry, sendBackToRework, setStatus } from "../../shared/core/manual";
 import { STATUSES, type Actor, type Settings, type Task } from "../../shared/core/model";
-import { nextReady } from "../../shared/core/ordering";
+import { nextReady, readyTasks } from "../../shared/core/ordering";
 import { phase } from "../../shared/core/phase";
 import type { ProjectRecord } from "../../shared/core/ports";
 import { accept, dismiss, propose, similarTasks } from "../../shared/core/proposals";
@@ -23,7 +23,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "runNow">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "runNow" | "hold">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -85,7 +85,8 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         task.attention?.reason === "awaiting_merge"
           ? ([...service.comments(task.id)].reverse().find((c) => c.review)?.text ?? null)
           : null,
-      next: task.status === "todo" && nextReady(byId)?.id === task.id,
+      next: task.status === "todo" && readyTasks(byId).find((t) => !engine.hold(projectId, t))?.id === task.id,
+      hold: engine.hold(projectId, task),
       blocked,
       proposal:
         task.status === "proposed" && task.proposal
@@ -192,6 +193,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       service.deletePreset(caller.actor, input.name);
       return {};
     },
+    "preset.release": async (input, caller) => service.releasePreset(caller.actor, input.name),
     "preset.set-default": async (input, caller) => {
       const { id } = await findProject(input.project, caller);
       const field = input.role === "developer" ? "defaultDeveloperPreset" : "defaultReviewerPreset";

@@ -13,6 +13,13 @@ export interface ProjectRecord extends Project {
   archivedAt?: string | null;
 }
 
+/** A preset whose model has reached a usage limit. No agent is put to work with it until then. */
+export interface PresetHold {
+  until: string;
+  /** Such as "Session limit". */
+  reason: string;
+}
+
 /** Shared by all projects; each project names its defaults. */
 export interface Preset {
   id: string;
@@ -23,6 +30,8 @@ export interface Preset {
   prompt: string;
   mode: string | null;
   thinking: string | null;
+  /** Absent unless it waits for a usage limit to reset. */
+  hold?: PresetHold;
 }
 
 /** An effect that was committed with its change and still has to be carried out. */

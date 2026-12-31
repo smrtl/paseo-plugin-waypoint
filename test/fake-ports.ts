@@ -1,6 +1,6 @@
 // A host, forge and agents that live in memory, with a switch to fail any step.
 import type { Observation } from "../shared/core/engine";
-import type { AgentRuntime, Forge, PullRequest, Workspaces } from "../shared/core/engine-ports";
+import type { AgentRuntime, Forge, PullRequest, UsageLimit, Workspaces } from "../shared/core/engine-ports";
 
 type Seen = Omit<Observation, "idleSince">;
 
@@ -20,6 +20,8 @@ export class FakeWorld {
   /** Steps that throw: before doing anything, or after the effect happened. */
   failures = new Map<string, "before" | "after">();
   archiveRefusal: string | null = null;
+  /** Sessions whose turn failed on a usage limit. */
+  limits = new Map<string, UsageLimit>();
 
   private step(name: string, effect: () => void): void {
     const when = this.failures.get(name);
@@ -56,6 +58,7 @@ export class FakeWorld {
       this.answered.push({ session, requestId, allow });
       this.agents.get(session)!.permission = null;
     },
+    limit: async (session) => this.limits.get(session) ?? null,
     cancel: async (session) => {
       this.cancelled.push(session);
       const agent = this.agents.get(session);

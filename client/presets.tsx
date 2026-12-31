@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import type { Preset, ProjectRecord } from "../shared/core/ports";
+import { agentState, useEngineStatuses } from "./automation";
+import { automationColor } from "./colors";
 import { useAct, usePresets, useProjects } from "./data";
 import { FORM_WIDTH, FormRow, ListCard, Select } from "./form";
 import { BuiltInInstructions, Instructions } from "./instructions";
@@ -13,6 +15,8 @@ import { Button, Field, styles, TextButton } from "./ui";
 export function Presets({ theme }: { theme: PluginTheme }) {
   const presets = usePresets();
   const projects = useProjects().projects.data ?? [];
+  const statuses = useEngineStatuses(projects);
+  const act = useAct();
   const [editing, setEditing] = useState<string | null>(null);
   const [builtIn, setBuiltIn] = useState(false);
   const { text, muted, row } = styles(theme);
@@ -33,13 +37,19 @@ export function Presets({ theme }: { theme: PluginTheme }) {
           ["developer", usedBy(preset.name, "defaultDeveloperPreset")] as const,
           ["reviewer", usedBy(preset.name, "defaultReviewerPreset")] as const,
         ].flatMap(([role, where]) => (where.length ? [`Default ${role} in ${where.join(", ")}`] : []));
+        const hold = preset.hold ?? null;
+        const working = statuses.flatMap((s) => s?.agents.find((a) => a.preset === preset.name)?.working ?? []);
         return (
           <ListCard key={preset.id} theme={theme}>
             <View style={{ flex: 1 }}>
               <Text style={[text, { fontWeight: "600" }]}>{preset.name}</Text>
               <Text style={muted}>{preset.provider || "No model chosen yet"}</Text>
               {uses.length ? <Text style={muted}>{uses.join(" · ")}</Text> : null}
+              {preset.provider ? (
+                <Text style={[muted, hold ? { color: automationColor(theme, "limited") } : null]}>{agentState({ hold, working })}</Text>
+              ) : null}
             </View>
+            {hold ? <Button theme={theme} label="Try now" onPress={() => act("preset.release", { name: preset.name })} /> : null}
             <Button theme={theme} label="Edit" onPress={() => setEditing(preset.id)} />
           </ListCard>
         );

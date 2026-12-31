@@ -25,7 +25,7 @@ describe("the operation table", () => {
     [
       "`project` create, update, archive, delete, `preset`",
       "ui",
-      ["project.create", "project.update", "project.archive", "project.unarchive", "project.delete", "preset.create", "preset.update", "preset.delete", "preset.set-default"],
+      ["project.create", "project.update", "project.archive", "project.unarchive", "project.delete", "preset.create", "preset.update", "preset.delete", "preset.release", "preset.set-default"],
     ],
     [
       "`task` create",

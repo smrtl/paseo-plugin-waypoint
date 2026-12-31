@@ -13,6 +13,7 @@ import type { TaskDetail } from "../shared/views";
 import { AttentionBox, since, type Navigation } from "./attention";
 import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
+import { resetTime } from "./limits";
 import { PullRequestLink } from "./links";
 import { canForceDone, confirmation, forceDoneConfirmation } from "./moves";
 import { priorityColor, statusColor } from "./colors";
@@ -173,7 +174,11 @@ function Body(props: {
           onChange={(priority) => act("task.update", { key, priority })}
         />
         {attention ? <Text style={muted}>waiting {since(attention.since)}</Text> : null}
-        {task.phase && !attention ? (
+        {task.hold ? (
+          <Text style={muted}>
+            Waiting for {task.hold.preset} · {task.hold.reason} until {resetTime(task.hold.until)}
+          </Text>
+        ) : task.phase && !attention ? (
           <Text style={muted}>
             {task.phase.name.replace(/_/g, " ")}
             {task.phase.name === "reviewing" ? ` (${task.phase.round}/${task.phase.maxRounds})` : ""}

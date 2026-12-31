@@ -20,7 +20,7 @@ Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real
 
 **The queue dispatches itself.** The next task is chosen by dependencies and priority, within the limits you set on agents and open work.
 
-**Built for things going wrong.** State is recomputed on every pass, so a restart picks up where it left off. Failures are retried on a fixed schedule, idle agents are reminded, a lost session is replaced, and stalled work is escalated.
+**Built for things going wrong.** State is recomputed on every pass, so a restart picks up where it left off. Failures are retried on a fixed schedule, an agent preset that reaches a Claude usage limit waits for the reset, idle agents are reminded, a lost session is replaced, and stalled work is escalated.
 
 **One inbox for everything that needs you.** Questions, permission requests, approvals and failures. Answer, and work resumes.
 

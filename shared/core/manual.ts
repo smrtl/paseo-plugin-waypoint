@@ -169,6 +169,8 @@ export function detach(state: State, ctx: Context, id: string): Result {
     if (!task.execution?.attachment) fail("not_allowed", `${task.key} has no agent attached`);
     cancelRun(draft, task);
     clearAttachment(draft, id, "detached");
+    // Its waits were for that agent; the next one may have another model.
+    draft.edit(id).execution!.engine.nextRetryAt = null;
     if (isStarted(task.status)) {
       const by = ctx.actor.kind === "person" ? ctx.actor.name : ctx.actor.kind;
       raiseAttention(draft, id, "other", `Agent detached by ${by}`);

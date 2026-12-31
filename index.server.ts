@@ -17,9 +17,10 @@ export default async function contribute(server: PluginServerContext) {
   const storage = openSqlite(join(server.dataDir, "waypoint.db"));
   const service = new Service(storage, () => new Date().toISOString(), randomUUID);
   const host = paseoHost(server.paseo);
+  const runtime = paseoRuntime(server.paseo, toolNames());
   const engine = new Engine({
     service,
-    runtime: paseoRuntime(server.paseo, toolNames()),
+    runtime,
     workspaces: paseoWorkspaces(server.paseo),
     forge: githubForge(),
     repository: async (id) => (await host.projects()).find((p) => p.id === id)?.path ?? null,
@@ -61,7 +62,10 @@ export default async function contribute(server: PluginServerContext) {
   };
   const wake = () => loop(250);
   const unwake = service.subscribe(wake);
-  server.addHook("agent.turn.after", async () => wake());
+  server.addHook("agent.turn.after", async ({ agent, outcome }) => {
+    runtime.turnEnded(agent.id, outcome);
+    wake();
+  });
   server.addHook("agent.permission.before", async () => {
     wake();
     return undefined;

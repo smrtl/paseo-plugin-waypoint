@@ -8,7 +8,7 @@ import {
   type Settings,
   type Task,
 } from "./model";
-import type { PendingEffect, Preset, ProjectRecord, Storage } from "./ports";
+import type { PendingEffect, Preset, PresetHold, ProjectRecord, Storage } from "./ports";
 import { suggestPrefix } from "./prefix";
 import { mergeGlobalSettings, mergeSettings } from "./settings";
 
@@ -27,7 +27,7 @@ export interface ProjectPatch {
   defaultReviewerPreset?: string;
 }
 
-export type PresetInput = Partial<Omit<Preset, "id">> & { name: string };
+export type PresetInput = Partial<Omit<Preset, "id" | "hold">> & { name: string };
 
 const PREFIX = /^[A-Z][A-Z0-9]{0,9}$/;
 const KEY = /^([A-Za-z][A-Za-z0-9]*)-(\d+)$/;
@@ -204,6 +204,8 @@ export class Service {
       const current = this.requirePreset(name);
       const preset: Preset = { ...current, ...patch };
       preset.name = requireName(preset.name);
+      // Another model has limits of its own.
+      if (preset.provider !== current.provider) delete preset.hold;
       if (preset.name !== name) {
         this.requireFreeName(preset.name, current.id);
         this.renamePresetReferences(name, preset.name, touch);
@@ -242,10 +244,30 @@ export class Service {
     });
   }
 
+  /** Puts no agent to work with a preset until its usage limit resets. */
+  holdPreset(actor: Actor, name: string, hold: PresetHold): void {
+    this.write((touch) => {
+      const preset = this.requirePreset(name);
+      if (preset.hold?.until === hold.until && preset.hold.reason === hold.reason) return;
+      this.storage.savePreset({ ...preset, hold });
+      this.noteEverywhere(actor, "preset_held", `${name}: ${hold.reason}, until ${hold.until}`, touch);
+    });
+  }
+
+  releasePreset(actor: Actor, name: string): Preset {
+    return this.write((touch) => {
+      const { hold, ...preset } = this.requirePreset(name);
+      if (!hold) return preset;
+      this.storage.savePreset(preset);
+      this.noteEverywhere(actor, "preset_released", name, touch);
+      return preset;
+    });
+  }
+
   /** For what applies to all projects, such as presets: every one records it. */
   private noteEverywhere(
     actor: Actor,
-    kind: "preset_created" | "preset_updated" | "preset_deleted" | "global_settings_updated",
+    kind: "preset_created" | "preset_updated" | "preset_deleted" | "preset_held" | "preset_released" | "global_settings_updated",
     detail: string,
     touch: (projectId: string, taskId?: string) => void,
   ): void {

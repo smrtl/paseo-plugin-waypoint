@@ -14,6 +14,7 @@ import {
   reconcileReview,
   recordCutOff,
   recordFailure,
+  recordLimit,
   setPullRequest,
   startTask,
   stopRun,
@@ -33,7 +34,7 @@ import type { PendingEffect, ProjectRecord } from "../../shared/core/ports";
 import { developerPrompt, nudgePrompt, resumePrompt, reviewerPrompt } from "../../shared/core/prompts";
 import { pullRequestEvent, reviewAgain, startMerge } from "../../shared/core/pull-requests";
 import type { Command, Service } from "../../shared/core/service";
-import type { EngineStatus, MergeState } from "../../shared/views";
+import type { AgentStatus, EngineStatus, MergeState, TaskHold } from "../../shared/views";
 
 const PR_POLL_MS = 30_000;
 /** How long a merge that was sent is waited for, looking at every pass, before it can be sent again. */
@@ -56,6 +57,9 @@ export interface EngineDeps {
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** What puts an agent to work, and so waits while its preset is on hold. */
+const WORK = new Set<Action["type"]>(["start", "resume", "review", "rework", "nudge", "provision", "lost"]);
 
 /** No agent can be hired for one task, as its preset is unusable. Others are not affected. */
 class PresetProblem extends Error {}
@@ -111,6 +115,7 @@ export class Engine {
 
   private async pass(): Promise<void> {
     const { service } = this.deps;
+    this.releasePresets();
     await this.runEffects();
     await this.pollPullRequests();
     await this.observe();
@@ -133,9 +138,11 @@ export class Engine {
     if (!project) return false;
     const active = (id: string) => service.listTasks(id).filter((t) => isActive(t, this.observed.get(t.id))).length;
     const hostActive = service.listProjects().reduce((sum, p) => sum + active(p.id), 0);
+    const tasks = service.listTasks(projectId);
     const actions = decide({
       project,
-      tasks: new Map(service.listTasks(projectId).map((t) => [t.id, t])),
+      tasks: new Map(tasks.map((t) => [t.id, t])),
+      held: new Set(tasks.filter((t) => this.presetHold(project, t)).map((t) => t.id)),
       observed: this.observed,
       now: this.deps.now(),
       free: Math.max(0, Math.min(project.settings.maxAgents - active(projectId), service.globalSettings().maxAgents - hostActive)),
@@ -147,6 +154,9 @@ export class Engine {
       // The state may have changed while an earlier action was awaiting.
       const fresh = this.projectNow(projectId);
       if (!fresh) return false;
+      // An earlier action may have found the preset's limit.
+      const task = WORK.has(action.type) && service.listTasks(projectId).find((t) => t.id === action.taskId);
+      if (task && this.presetHold(fresh, task)) continue;
       try {
         await this.perform(fresh, action);
       } catch (error) {
@@ -281,7 +291,7 @@ export class Engine {
           escalate(s, c, id, "stalled", "The agent showed no activity for too long, so its turn was cancelled"),
         );
       case "crashed":
-        return this.fail(project.id, id, "agent", seen?.error ?? "The agent session failed");
+        return this.crashed(project.id, task, seen?.error ?? "The agent session failed");
       case "lost":
         if (!attachment || !wants(attachment.role)) return;
         return this.replace(project, task);
@@ -298,6 +308,73 @@ export class Engine {
 
   private fail(projectId: string, id: string, kind: "agent" | "lost" | "merge", text: string): void {
     this.run(projectId, (s, c) => recordFailure(s, c, id, kind, text, Math.random() * 0.2));
+  }
+
+  /** A turn failed. For a usage limit the preset waits until it resets; anything else is retried. */
+  private async crashed(projectId: string, task: Task, text: string): Promise<void> {
+    const { service, runtime } = this.deps;
+    const attachment = task.execution!.attachment!;
+    const limit = await runtime.limit(attachment.session).catch((error) => {
+      console.error(`Waypoint engine: cannot read the usage of ${task.key}: ${message(error)}`);
+      return null;
+    });
+    // Someone may have taken over the task, or stopped it, while the usage was read.
+    const now = service.getTask(task.id);
+    if (now.attention || !this.holds(task.id, attachment) || !now.execution!.attachment!.awaiting) return;
+    if (!limit) return this.fail(projectId, task.id, "agent", text);
+    const used = attachment.preset;
+    const preset = service.listPresets().find((p) => p.name === used?.name && p.provider === used.provider);
+    if (preset) service.holdPreset(ENGINE, preset.name, limit);
+    // Without its preset, or with that on another model by now, only this agent has to wait.
+    this.run(projectId, (s, c) => recordLimit(s, c, task.id, limit.reason, preset ? null : limit.until));
+  }
+
+  private releasePresets(): void {
+    const { service, now } = this.deps;
+    for (const { name, hold } of service.listPresets()) {
+      if (hold && Date.parse(hold.until) <= now()) service.releasePreset(ENGINE, name);
+    }
+  }
+
+  /** The preset, and its model, of the agent that would work on a task next. */
+  private nextPreset(project: ProjectRecord, task: Task): { name: string; provider?: string } | null {
+    const role = task.status === "todo" ? "developer" : wantedRole(task);
+    if (!role || task.parentId) return null;
+    const attachment = task.execution?.attachment;
+    if (attachment && holdsTask(task)) return attachment.preset;
+    // Rework goes back to the developer that worked on it before.
+    const before = attachment && role === "developer" && [...task.execution!.sessions].reverse().find((r) => r.role === role);
+    if (before) return before.preset;
+    return {
+      name:
+        role === "reviewer"
+          ? (task.reviewerPreset ?? project.defaultReviewerPreset)
+          : (task.developerPreset ?? project.defaultDeveloperPreset),
+    };
+  }
+
+  /** Why no agent can be put to work on a task now, if its preset has reached a usage limit. */
+  private presetHold(project: ProjectRecord, task: Task): TaskHold | null {
+    const next = this.nextPreset(project, task);
+    const preset = next && this.deps.service.listPresets().find((p) => p.name === next.name);
+    if (!preset?.hold || Date.parse(preset.hold.until) <= this.deps.now()) return null;
+    // An agent started before the preset was given another model keeps its own.
+    if (next!.provider && next!.provider !== preset.provider) return null;
+    return { ...preset.hold, preset: preset.name };
+  }
+
+  /** The usage limit a task waits for, if that is all that keeps it from going on. */
+  hold(projectId: string, task: Task): TaskHold | null {
+    if (task.attention || this.observed.get(task.id)?.state === "working" || !this.mayRun(projectId, task)) return null;
+    if (task.status === "todo") {
+      const tasks = new Map(this.deps.service.listTasks(projectId).map((t) => [t.id, t]));
+      if (waitingOn(task, (id) => tasks.get(id)).length) return null;
+    }
+    const { nextRetryAt: until, lastFailure } = task.execution?.engine ?? {};
+    if (until && lastFailure?.kind === "limit" && Date.parse(until) > this.deps.now() && wantedRole(task)) {
+      return { until, reason: lastFailure.message, preset: task.execution!.attachment?.preset?.name ?? "its agent" };
+    }
+    return this.presetHold(this.deps.service.getProject(projectId), task);
   }
 
   private async prompt(project: ProjectRecord, id: string, kind: "resume" | "nudge", text: string) {
@@ -908,7 +985,12 @@ export class Engine {
       maxOpenTasks: project.settings.maxOpenTasks,
       working: keys(all.filter((t) => this.observed.get(t.id)?.state === "working")),
       // Unfinished work resumes before anything new starts.
-      queue: keys([...all.filter((t) => this.waitsToResume(t)).sort(compareReady), ...readyTasks(tasks)]),
+      queue: keys(
+        [...all.filter((t) => this.waitsToResume(t)).sort(compareReady), ...readyTasks(tasks)].filter(
+          (t) => !this.presetHold(project, t),
+        ),
+      ),
+      agents: this.agents(project, all),
       waiting: all.flatMap((t) => {
         const pr = this.approved(t) && !t.attention ? this.prs.get(t.execution!.prUrl!)?.pr : null;
         if (!pr || (pr.checks !== "pending" && !pr.blocked)) return [];
@@ -921,6 +1003,31 @@ export class Engine {
         message: text,
       })),
     };
+  }
+
+  /** The presets a project uses now, with what each is doing. */
+  private agents(project: ProjectRecord, tasks: Task[]): AgentStatus[] {
+    const now = this.deps.now();
+    const presets = new Map(this.deps.service.listPresets().map((p) => [p.name, p]));
+    const agents = new Map<string | null, AgentStatus>();
+    const agent = (preset: string | null) => {
+      const hold = (preset !== null && presets.get(preset)?.hold) || null;
+      const found = agents.get(preset) ?? { preset, hold: hold && Date.parse(hold.until) > now ? hold : null, working: [] };
+      agents.set(preset, found);
+      return found;
+    };
+    agent(project.defaultDeveloperPreset);
+    agent(project.defaultReviewerPreset);
+    for (const task of tasks) {
+      if (task.parentId || !["todo", "in_progress", "in_review"].includes(task.status)) continue;
+      if (task.developerPreset) agent(task.developerPreset);
+      if (task.reviewerPreset) agent(task.reviewerPreset);
+    }
+    for (const task of tasks) {
+      if (this.observed.get(task.id)?.state !== "working") continue;
+      agent(task.execution?.attachment?.preset?.name ?? null).working.push(task.key);
+    }
+    return [...agents.values()];
   }
 
   private waitsToResume(task: Task): boolean {

@@ -1,6 +1,7 @@
 // Agents and workspaces through the Paseo SDK.
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { AgentRuntime, Workspaces } from "../../shared/core/engine-ports";
+import { hitLimit, usageLimit, type TurnOutcome } from "./usage-limits";
 
 type Paseo = PluginHandlerContext["paseo"];
 
@@ -14,7 +15,14 @@ function describe(request: { description?: string; input?: unknown }): string {
   return shorten(command || request.description || "", 2000);
 }
 
-export function paseoRuntime(paseo: Paseo, tools: string[]): AgentRuntime {
+export interface PaseoRuntime extends AgentRuntime {
+  /** To be told how each turn ended: the agent itself keeps only the text of an error. */
+  turnEnded(session: string, outcome: TurnOutcome): void;
+}
+
+export function paseoRuntime(paseo: Paseo, tools: string[]): PaseoRuntime {
+  /** Sessions whose last turn failed on a limit. After a restart, the next try finds out again. */
+  const limited = new Set<string>();
   const find = async (session: string) => {
     const agent = (await paseo.agents.ref(session).refresh())?.agent;
     return agent && !agent.archivedAt ? agent : null;
@@ -81,6 +89,18 @@ export function paseoRuntime(paseo: Paseo, tools: string[]): AgentRuntime {
 
     async cancel(session) {
       if (await find(session)) await paseo.agents.ref(session).cancel();
+    },
+
+    turnEnded(session, outcome) {
+      if (hitLimit(outcome)) limited.add(session);
+      else limited.delete(session);
+    },
+
+    async limit(session) {
+      if (!limited.has(session)) return null;
+      const agent = await find(session);
+      const { reports } = await paseo.usage.list({ agentId: session, forceRefresh: true });
+      return usageLimit(reports, agent?.runtimeInfo?.model ?? agent?.model ?? null, Date.now());
     },
   };
 }

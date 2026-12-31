@@ -84,8 +84,10 @@ export function decide(input: {
   free: number;
   /** Tasks already dealt with, which get nothing more for now. */
   skip?: ReadonlySet<string>;
+  /** Tasks whose next agent waits for a usage limit. They take no slot. */
+  held?: ReadonlySet<string>;
 }): Action[] {
-  const { project, tasks, observed, now, skip } = input;
+  const { project, tasks, observed, now, skip, held } = input;
   const running = project.automation === "running";
   const { settings } = project;
   const actions: Action[] = [];
@@ -98,7 +100,7 @@ export function decide(input: {
     Number(a.status !== "in_review") - Number(b.status !== "in_review") || compareReady(a, b);
   const auto = settings.mergeMode === "auto";
   const fill = (type: Action["type"], task: Task, allowed = running) => {
-    if (!allowed || free <= 0 || !due(task, now)) return;
+    if (!allowed || free <= 0 || !due(task, now) || held?.has(task.id)) return;
     act(type, task);
     free -= 1;
   };
@@ -158,7 +160,7 @@ export function decide(input: {
     // Pausing starts nothing new, but a run a person asked for is seen through to its report.
     const supervised = running || (!!attachment.byHand && !attachment.reportedAt);
     if (attachment.provisioned === false) {
-      if (supervised && due(task, now)) act("provision", task);
+      if (supervised && due(task, now) && !held?.has(task.id)) act("provision", task);
       continue;
     }
     if (!seen) continue;
@@ -168,7 +170,7 @@ export function decide(input: {
       if (seen.lastActivityAt !== null && now - seen.lastActivityAt >= settings.stalledAfterMs) act("stalled", task);
     } else if (attachment.awaiting) {
       if (seen.state === "error") act("crashed", task);
-      else if (supervised && seen.idleSince !== null && now - seen.idleSince >= settings.idleNudgeAfterMs) {
+      else if (supervised && !held?.has(task.id) && seen.idleSince !== null && now - seen.idleSince >= settings.idleNudgeAfterMs) {
         act(attachment.nudges < settings.maxNudges ? "nudge" : "no_report", task);
       }
     } else fill("resume", task, supervised);
@@ -177,7 +179,7 @@ export function decide(input: {
   if (running) {
     let open = all.filter(started).length;
     for (const task of readyTasks(tasks)) {
-      if (skip?.has(task.id)) continue;
+      if (skip?.has(task.id) || held?.has(task.id)) continue;
       if (free <= 0 || open >= settings.maxOpenTasks) break;
       act("start", task);
       free -= 1;
@@ -383,6 +385,20 @@ export function recordFailure(
       return;
     }
     engine.nextRetryAt = new Date(Date.parse(ctx.now) + Math.round(wait * (1 + jitter))).toISOString();
+  });
+}
+
+/**
+ * The turn was cut off by a usage limit. That is no fault of the agent, so it costs no retry. With
+ * `until` the task itself waits; otherwise its preset does.
+ */
+export function recordLimit(state: State, ctx: Context, id: string, reason: string, until: string | null): Result {
+  return apply(state, ctx, (draft) => {
+    const execution = draft.edit(id).execution!;
+    if (execution.attachment) execution.attachment.awaiting = false;
+    execution.engine.nextRetryAt = until;
+    execution.engine.lastFailure = { kind: "limit", message: reason, time: ctx.now };
+    draft.log(id, "usage_limit", reason);
   });
 }
 

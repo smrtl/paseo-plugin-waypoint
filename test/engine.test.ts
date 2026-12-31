@@ -357,6 +357,112 @@ describe("agents that do not report", () => {
   });
 });
 
+describe("usage limits", () => {
+  const until = "2026-01-01T05:00:00.000Z";
+  const limit = { until, reason: "Session limit" };
+  const cutOff = async (id: string) => {
+    world.limits.set(attached(id).session, limit);
+    agentOf(id).state = "error";
+    await tick(1000);
+  };
+  const developer = () => service.listPresets().find((p) => p.name === "Developer")!;
+  const holdOf = (id: string) => engine.hold(projectId, task(id));
+  const agent = (name: string) => engine.status(projectId).agents.find((a) => a.preset === name)!;
+
+  it("hold the preset at no cost, start nothing new with it, and carry on after the reset", async () => {
+    settings({ maxAgents: 3 });
+    const a = add("a");
+    await tick();
+    const b = add("b");
+    await cutOff(a);
+    await tick(20 * MINUTE);
+    expect(developer().hold).toEqual(limit);
+    expect(task(a)).toMatchObject({ attention: null, execution: { engine: { retries: {}, nextRetryAt: null } } });
+    expect(agentOf(a).inbox).toHaveLength(1);
+    expect(task(b).status).toBe("todo");
+    expect(holdOf(a)).toEqual({ ...limit, preset: "Developer" });
+    expect(holdOf(b)).toEqual({ ...limit, preset: "Developer" });
+    expect(engine.status(projectId).queue).toEqual([]);
+    expect([agent("Developer").hold, agent("Reviewer").hold]).toEqual([limit, null]);
+
+    // A restart changes nothing.
+    engine = build();
+    await tick(MINUTE);
+    expect(agentOf(a).inbox).toHaveLength(1);
+
+    clock = Date.parse(until);
+    await tick();
+    expect(developer()).not.toHaveProperty("hold");
+    expect(agentOf(a).inbox).toHaveLength(2);
+    expect(task(b).status).toBe("in_progress");
+    expect(holdOf(a)).toBeNull();
+  });
+
+  it("leave the other presets working, with the slot", async () => {
+    service.createPreset(person, { name: "Other", provider: "codex/m" });
+    const a = add("a");
+    await tick();
+    const [b, c] = [add("b"), add("c")];
+    run((s, ctx) => updateTask(s, ctx, c, { developerPreset: "Other" }));
+    await cutOff(a);
+    await tick();
+    expect([b, c].map((id) => task(id).status)).toEqual(["todo", "in_progress"]);
+    await tick(1000);
+    expect(agent("Other").working).toEqual(["PRJ-3"]);
+  });
+
+  it("let a review go on while the developer is held", async () => {
+    const id = add("a");
+    await tick();
+    service.holdPreset(person, "Developer", limit);
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    expect(attached(id).role).toBe("reviewer");
+    await engine.submitReview(attached(id).session, "changes_requested", [
+      { id: "f1", severity: "blocking", location: "a", text: "b" },
+    ]);
+    const sessions = task(id).execution!.sessions.length;
+    await finishTurn(id);
+    await tick();
+    // The rework is the developer's.
+    expect(task(id).execution!.sessions).toHaveLength(sessions);
+    expect(holdOf(id)?.preset).toBe("Developer");
+    service.releasePreset(person, "Developer");
+    await tick();
+    expect(attached(id).role).toBe("developer");
+  });
+
+  it("are tried again on request, and end with another model", async () => {
+    const id = add("a");
+    await tick();
+    await cutOff(id);
+    service.releasePreset(person, "Developer");
+    await tick();
+    expect(agentOf(id).inbox).toHaveLength(2);
+    await tick(1000);
+    await cutOff(id);
+    expect(developer().hold).toEqual(limit);
+    service.updatePreset(person, "Developer", { prompt: "x" });
+    expect(developer().hold).toEqual(limit);
+    service.updatePreset(person, "Developer", { provider: "codex/m" });
+    expect(developer()).not.toHaveProperty("hold");
+
+    // The agent still has the old model, so it waits alone.
+    await tick();
+    await tick(1000);
+    await cutOff(id);
+    expect(developer()).not.toHaveProperty("hold");
+    expect(holdOf(id)).toEqual({ ...limit, preset: "Developer" });
+    const b = add("b");
+    await tick();
+    expect(task(b).status).toBe("in_progress");
+    // Another agent need not wait for it.
+    run((s, c) => detach(s, c, id));
+    expect(task(id).execution!.engine.nextRetryAt).toBeNull();
+  });
+});
+
 describe("stopping", () => {
   it("cancels running turns and resumes them when started again", async () => {
     const id = add("a");
