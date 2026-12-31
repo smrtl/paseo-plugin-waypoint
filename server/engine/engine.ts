@@ -26,7 +26,7 @@ import {
   type Observation,
   type PermissionRequest,
 } from "../../shared/core/engine";
-import type { AgentRuntime, Forge, PullRequest, Workspaces } from "../../shared/core/engine-ports";
+import { Unreachable, type AgentRuntime, type Forge, type PullRequest, type Workspaces } from "../../shared/core/engine-ports";
 import { requestInput, requestReview, submitReview } from "../../shared/core/agents";
 import { holdsTask, wantedRole } from "../../shared/core/lifecycle";
 import { setStatus } from "../../shared/core/manual";
@@ -92,7 +92,7 @@ export class Engine {
   /** Pull requests whose merge the forge accepted but does not show yet, by when it was sent. */
   private readonly sent = new Map<string, number>();
   /** The last look at each pull request, and at which verdict it was taken. */
-  private readonly prs = new Map<string, { pr: PullRequest | null; at: number; verdict: string; failures?: number }>();
+  private readonly prs = new Map<string, { pr: PullRequest | null; at: number; verdict: string; retryIn?: number }>();
   private readonly archiveTries = new Map<number, { count: number; after: number }>();
   /** So that a failure repeated every pass is logged once. */
   private readonly logged = new Map<string, string>();
@@ -669,13 +669,11 @@ export class Engine {
           this.sent.delete(url);
           service.notify(project.id, [task.id]);
         }
-        // Longer after each failure, as trying again at once helps nobody, least of all at a rate limit.
-        const failures = last?.failures ?? 0;
-        const wait = failures ? Math.min(PR_POLL_MS * 2 ** (failures - 1), PR_RETRY_MS) : PR_POLL_MS;
-        const dueNow = !last || last.verdict !== verdict || (!failures && this.sent.has(url)) || now() - last.at >= wait;
+        const failing = last?.retryIn !== undefined;
+        const dueNow = !last || last.verdict !== verdict || (!failing && this.sent.has(url)) || now() - last.at >= (last.retryIn ?? PR_POLL_MS);
         due ||= dueNow;
         // One that is failing keeps its own time.
-        if (dueNow || !failures) asked.push({ taskId: task.id, url, verdict });
+        if (dueNow || !failing) asked.push({ taskId: task.id, url, verdict });
       }
       if (!due) continue;
       let found: Map<string, PullRequest | Error>;
@@ -685,6 +683,14 @@ export class Engine {
         found = new Map(asked.map((a) => [a.url, error as Error]));
       }
       for (const { taskId, url, verdict } of asked) {
+        // The answer took a while: the task may have another pull request by now, or a verdict.
+        const task = service.listTasks(project.id).find((t) => t.id === taskId);
+        if (task?.execution?.prUrl !== url) continue;
+        if ((task.execution.currentReview?.verdict ?? "none") !== verdict) {
+          // What was asked before a verdict is not acted on for it. Forgotten, so it is asked again.
+          this.prs.delete(url);
+          continue;
+        }
         try {
           const pr = found.get(url) ?? new Error("The pull request was not looked up");
           if (pr instanceof Error) throw pr;
@@ -692,7 +698,11 @@ export class Engine {
           this.see(project.id, taskId, pr, url, verdict);
         } catch (error) {
           const last = this.prs.get(url);
-          this.prs.set(url, { pr: last?.pr ?? null, at: now(), verdict, failures: (last?.failures ?? 0) + 1 });
+          // Longer after each failure, as trying again at once helps nobody, least of all at a rate
+          // limit. A lost connection is different: it should be noticed soon after it is back.
+          const retryIn =
+            error instanceof Unreachable ? PR_POLL_MS : Math.min(last?.retryIn ? last.retryIn * 2 : PR_POLL_MS, PR_RETRY_MS);
+          this.prs.set(url, { pr: last?.pr ?? null, at: now(), verdict, retryIn });
           this.setError(project.id, "pr", taskId, message(error));
         }
       }

@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { batchQuery, diffTooLarge, readBatch, readiness } from "../server/adapters/github";
+import { batchQuery, diffTooLarge, isUnreachable, readBatch, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { answer, detach, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
+import { Unreachable } from "../shared/core/engine-ports";
 import type { Settings, Task } from "../shared/core/model";
 import { Service, type Command } from "../shared/core/service";
 import { createTask, updateTask } from "../shared/core/tasks";
@@ -1356,6 +1357,57 @@ describe("asking GitHub about many pull requests", () => {
     expect(world.asked.at(-1)).toEqual([a, b]);
   });
 
+  it("tries again soon when the forge could not be reached, however long that lasts", async () => {
+    await two();
+    await tick(MINUTE);
+    world.down = new Unreachable("offline");
+    for (let i = 0; i < 10; i++) await tick(MINUTE);
+    world.down = null;
+    world.asked = [];
+    await tick(30_000);
+    expect(world.asked).toHaveLength(1);
+  });
+
+  it("drops an answer about a pull request the task no longer has", async () => {
+    const id = add("a");
+    await tick();
+    const old = await openPr(id);
+    await tick(MINUTE);
+    world.prs.get(old)!.state = "merged";
+    const next = "https://forge.test/pr/next";
+    world.prs.set(next, openPullRequest(next, task(id).execution!.branch!));
+    world.meanwhile = () => engine.setPullRequest(id, next, person);
+    await tick(MINUTE);
+    expect(task(id)).toMatchObject({ status: "in_progress", execution: { prUrl: next } });
+  });
+
+  it("asks again rather than act on an answer from before a verdict", async () => {
+    const id = add("a");
+    await tick();
+    const url = await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    world.prs.get(url)!.conflict = true;
+    world.meanwhile = async () => {
+      // Resolved while the old answer was on its way.
+      world.prs.get(url)!.conflict = false;
+      await engine.submitReview(attached(id).session, "approved", []);
+    };
+    await tick(MINUTE);
+    await tick();
+    expect(task(id)).toMatchObject({ status: "in_review", execution: { currentReview: { verdict: "approved" } } });
+  });
+
+  it.each([
+    ["error connecting to api.github.com\ncheck your internet connection", true],
+    ['Post "https://api.github.com/graphql": dial tcp: connect: connection refused', true],
+    ["gh: HTTP 502", true],
+    ["gh: Bad credentials (HTTP 401)", false],
+    ["API rate limit exceeded", false],
+  ])("tells a lost connection from a refusal: %s", (text, lost) => {
+    expect(isUnreachable(text)).toBe(lost);
+  });
+
   const found = (patch: object = {}, checks: object[] | null = [], hasNextPage = false) => ({
     url: "https://github.com/o/r/pull/1",
     state: "OPEN" as const,
@@ -1372,7 +1424,7 @@ describe("asking GitHub about many pull requests", () => {
   });
 
   it("reads each answer, in the order asked", () => {
-    const [failed, none, merged, missing, long] = readBatch(
+    const [failed, none, merged, renamed, long, issue] = readBatch(
       {
         data: {
           p0: found({}, [{ name: "t", status: "COMPLETED", conclusion: "FAILURE" }]),
@@ -1380,15 +1432,18 @@ describe("asking GitHub about many pull requests", () => {
           p2: found({ state: "MERGED" }),
           p3: null,
           p4: found({}, [], true),
+          p5: {} as never,
         },
       },
-      5,
+      6,
     );
     expect(failed).toMatchObject({ state: "open", sha: "c1", checks: "failed", failing: ["t"] });
     // No checks at all, which is not the same as not being allowed to read them.
     expect(none).toMatchObject({ checks: "passed" });
     expect(merged).toMatchObject({ state: "merged" });
-    expect(missing).toBeInstanceOf(Error);
+    // Not found may be a renamed repository, which only the single lookup follows.
+    expect(renamed).toBe("alone");
+    expect(issue).toBeInstanceOf(Error);
     expect(long).toBe("alone");
   });
 

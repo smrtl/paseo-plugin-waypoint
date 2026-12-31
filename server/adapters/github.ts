@@ -1,6 +1,13 @@
 // Git and GitHub through the `git` and `gh` already set up on the daemon machine.
 import { execFile } from "node:child_process";
-import type { Forge, PullRequest } from "../../shared/core/engine-ports";
+import { Unreachable, type Forge, type PullRequest } from "../../shared/core/engine-ports";
+
+/** Whether `gh` or `git` failed to get an answer at all, as opposed to being told no. */
+export function isUnreachable(message: string): boolean {
+  return /error connecting to|dial tcp|i\/o timeout|TLS handshake timeout|connection (refused|reset)|network is unreachable|unexpected EOF|HTTP 50[234]|respond to your request in time/i.test(
+    message,
+  );
+}
 
 /** Resolves with the trimmed output; rejects with what the command said. */
 function run(command: string, args: string[], cwd?: string): Promise<string> {
@@ -12,7 +19,12 @@ function run(command: string, args: string[], cwd?: string): Promise<string> {
       (error, stdout, stderr) => {
         // Node's own reason for cutting the output off must not give way to a warning on stderr.
         // The output is kept: GitHub answers in part, and `gh` counts that as a failure.
-        if (error) reject(Object.assign(new Error((!error.message.includes("maxBuffer") && stderr.trim()) || error.message), { stdout }));
+        if (error) {
+          const text = (!error.message.includes("maxBuffer") && stderr.trim()) || error.message;
+          // Killed is the time limit above, unless the output was what got too long.
+          const gone = (error.killed && !error.message.includes("maxBuffer")) || isUnreachable(text);
+          reject(Object.assign(gone ? new Unreachable(text) : new Error(text), { stdout }));
+        }
         else resolve(stdout.trim());
       },
     );
@@ -82,7 +94,9 @@ function toPullRequest(found: PrView, checks: Check[] | null): PullRequest {
 }
 
 /** How many pull requests one query asks about. */
-const BATCH = 50;
+const BATCH = 20;
+/** A query GitHub gives up on is asked again in halves, down to about this many. */
+const SPLIT_ABOVE = 5;
 
 const BATCH_FIELDS = `... on PullRequest {
   url state headRefName headRefOid mergeable mergeStateStatus
@@ -110,8 +124,9 @@ interface BatchBody {
 }
 
 /**
- * Reads the answer to `batchQuery`, in the order asked. "alone" is for a pull request with more
- * checks than one page, which has to be asked about by itself. Throws when there is no answer.
+ * Reads the answer to `batchQuery`, in the order asked. "alone" is for a pull request that has to
+ * be asked about by itself: it has more checks than one page, or the query does not find it, which
+ * is also so after its repository was renamed. Throws when there is no answer.
  */
 export function readBatch(body: BatchBody, count: number): (PullRequest | Error | "alone")[] {
   const data = body.data;
@@ -122,13 +137,25 @@ export function readBatch(body: BatchBody, count: number): (PullRequest | Error 
     // A token may not be allowed to read checks; the merge state then has to do.
     const unreadable = errors.some((e) => e.path!.includes("statusCheckRollup"));
     const other = errors.find((e) => !e.path!.includes("statusCheckRollup"));
-    if (other || !found?.url) return new Error(other?.message ?? "GitHub has no pull request at this URL");
+    if (other) return new Error(other.message);
+    // `gh pr view` follows a renamed or transferred repository, which `resource` does not.
+    if (found === null) return "alone";
+    if (!found?.url) return new Error("GitHub has no pull request at this URL");
     if (found.state !== "OPEN") return toPullRequest(found, []);
     if (unreadable) return toPullRequest(found, null);
     const contexts = found.commits.nodes[0]?.commit.statusCheckRollup?.contexts;
     if (contexts?.pageInfo.hasNextPage) return "alone";
     return toPullRequest(found, contexts?.nodes ?? []);
   });
+}
+
+function isAnswer(output: string | undefined): boolean {
+  try {
+    const body = JSON.parse(output ?? "") as BatchBody;
+    return !!(body.data || body.errors);
+  } catch {
+    return false;
+  }
 }
 
 /** Whether getting a diff failed for its size, which trying again cannot change. */
@@ -140,6 +167,26 @@ export function githubForge(): Forge {
   const git = (repo: string, ...args: string[]) => run("git", args, repo);
   const onRemote = async (repo: string, branch: string) =>
     (await git(repo, "ls-remote", "origin", `refs/heads/${branch}`)).split(/\s+/)[0] || null;
+
+  /** One query for pull requests of one host. */
+  async function query(repo: string, host: string, urls: string[]): Promise<(PullRequest | Error | "alone")[]> {
+    try {
+      const args = ["api", "graphql", "--hostname", host, "-f", `query=${batchQuery(urls.length)}`];
+      const output = await run("gh", [...args, ...urls.flatMap((url, i) => ["-f", `u${i}=${url}`])], repo).catch(
+        (error: Error & { stdout?: string }) => {
+          // Only a GraphQL answer says more than `gh` did; a refused login prints JSON too.
+          if (!isAnswer(error.stdout)) throw error;
+          return error.stdout!;
+        },
+      );
+      return readBatch(JSON.parse(output) as BatchBody, urls.length);
+    } catch (error) {
+      // GitHub gives up on a query that takes it too long, which fewer pull requests may not.
+      if (urls.length <= SPLIT_ABOVE || !/HTTP 50[24]|respond to your request in time/i.test((error as Error).message)) throw error;
+      const half = Math.ceil(urls.length / 2);
+      return [...(await query(repo, host, urls.slice(0, half))), ...(await query(repo, host, urls.slice(half)))];
+    }
+  }
 
   const forge: Forge = {
     async problem(repo) {
@@ -206,15 +253,9 @@ export function githubForge(): Forge {
       for (const [host, all] of hosts) {
         for (let from = 0; from < all.length; from += BATCH) {
           const asked = all.slice(from, from + BATCH);
-          const args = ["api", "graphql", "--hostname", host, "-f", `query=${batchQuery(asked.length)}`];
-          const output = await run("gh", [...args, ...asked.flatMap((url, i) => ["-f", `u${i}=${url}`])], repo).catch(
-            (error: Error & { stdout?: string }) => {
-              // Without a body there is only what `gh` said.
-              if (!error.stdout?.trim().startsWith("{")) throw error;
-              return error.stdout;
-            },
-          );
-          for (const [i, pr] of readBatch(JSON.parse(output) as BatchBody, asked.length).entries()) {
+          // What fails for one query says nothing about the others.
+          const answers = await query(repo, host, asked).catch((error: Error) => asked.map(() => error));
+          for (const [i, pr] of answers.entries()) {
             results.set(asked[i], pr === "alone" ? await forge.pullRequest(repo, asked[i]).catch((error: Error) => error) : pr);
           }
         }

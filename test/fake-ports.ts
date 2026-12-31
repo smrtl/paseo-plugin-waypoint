@@ -18,6 +18,10 @@ export class FakeWorld {
   forgeProblem: string | null = null;
   /** The URLs of every batched look at pull requests. */
   asked: string[][] = [];
+  /** Run while a batched look is under way, after its answer is fixed. */
+  meanwhile: (() => Promise<void> | void) | null = null;
+  /** Thrown by the next batched looks. */
+  down: Error | null = null;
   notPushed: string | null = null;
   /** Steps that throw: before doing anything, or after the effect happened. */
   failures = new Map<string, "before" | "after">();
@@ -114,8 +118,13 @@ export class FakeWorld {
     pullRequests: async (repo, urls) => {
       this.asked.push(urls);
       this.step("pullRequests", () => {});
+      if (this.down) throw this.down;
       const each = urls.map(async (url) => [url, await this.forge.pullRequest(repo, url).catch((e: Error) => e)] as const);
-      return new Map(await Promise.all(each));
+      const answer = new Map((await Promise.all(each)).map(([url, pr]) => [url, pr instanceof Error ? pr : { ...pr }]));
+      const { meanwhile } = this;
+      this.meanwhile = null;
+      await meanwhile?.();
+      return answer;
     },
     diff: async (_, url) => `diff of ${url}`,
     close: async (_, url) => void (this.prs.get(url)!.state = "closed"),
