@@ -42,8 +42,10 @@ export function Heading(props: { theme: PluginTheme; taskKey: string; age: strin
   );
 }
 
-/** Reasons that trying again cannot resolve. */
-const NOT_RETRYABLE = ["question", "permission", "max_rounds", "awaiting_merge", "other"];
+/** Reasons that carrying on without an answer cannot resolve. */
+const NOT_RETRYABLE = ["permission", "max_rounds", "awaiting_merge"];
+/** Where nothing failed, so there is nothing to try again. */
+const RESUMABLE = ["question", "other"];
 
 /** Absent on apps that cannot navigate from a plugin. */
 export type Navigation = PluginScreenProps["navigation"];
@@ -159,7 +161,7 @@ export function AttentionBox(props: {
         {!merging && !asking ? (
           <Button theme={theme} selected label="Answer and resume" onPress={answer} />
         ) : null}
-        {NOT_RETRYABLE.includes(attention.reason) ? null : <Button theme={theme} label="Retry" onPress={() => resolve("retry")} />}
+        {NOT_RETRYABLE.includes(attention.reason) ? null : <Button theme={theme} label={RESUMABLE.includes(attention.reason) ? "Resume" : "Retry"} onPress={() => resolve("retry")} />}
         {merging ? <Button theme={theme} selected={!enterReworks} label="Merge now" busy={underway} onPress={mergeNow} /> : null}
         {merging ? <Button theme={theme} selected={enterReworks} label="Send back to rework" disabled={underway} onPress={rework} /> : null}
         {session && navigation ? (

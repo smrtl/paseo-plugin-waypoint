@@ -130,12 +130,12 @@ export function answer(state: State, ctx: Context, id: string, text: string): Re
   });
 }
 
-/** Retry after a failure, or after a permission request was answered. */
+/** Carry on without an answer: after a failure, or once it was settled in the agent's conversation. */
 export function retry(state: State, ctx: Context, id: string): Result {
   return apply(state, ctx, (draft) => {
     const task = find(draft, id);
     const reason = task.attention?.reason ?? fail("not_allowed", `${task.key} does not need input`);
-    if (reason === "awaiting_merge" || reason === "max_rounds" || reason === "question") {
+    if (reason === "awaiting_merge" || reason === "max_rounds") {
       fail("not_allowed", `Retrying does not resolve ${reason}`);
     }
     clearAttention(draft, id);

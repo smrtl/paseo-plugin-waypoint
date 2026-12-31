@@ -297,6 +297,54 @@ describe("agents that do not report", () => {
     expect(world.cancelled).toContain(attached(id).session);
   });
 
+  it("accepts the report of an agent that was helped in its conversation", async () => {
+    const id = add("a");
+    await tick();
+    await openPr(id);
+    engine.requestInput(attached(id).session, "Which one?");
+    await tick(MINUTE);
+    await engine.requestReview(attached(id).session, "Done, as discussed");
+    expect(task(id)).toMatchObject({ status: "in_review", attention: null });
+  });
+
+  it("counts a flagged task's agent while it works", async () => {
+    const id = add("a");
+    const other = add("b");
+    await tick();
+    engine.requestInput(attached(id).session, "Which one?");
+    agentOf(id).state = "working";
+    await tick(1000);
+    expect(task(other).status).toBe("todo");
+    agentOf(id).state = "idle";
+    await tick(1000);
+    expect(task(other).status).toBe("in_progress");
+  });
+
+  it("counts a stalled agent again only once it shows life", async () => {
+    const id = add("a");
+    await tick();
+    agentOf(id).lastActivityAt = clock;
+    await tick(31 * MINUTE);
+    agentOf(id).state = "working";
+    await tick(1000);
+    expect(engine.status(projectId).activeAgents).toBe(0);
+    agentOf(id).lastActivityAt = clock + 1000;
+    await tick(2000);
+    expect(engine.status(projectId).activeAgents).toBe(1);
+  });
+
+  it("prompts an idle agent to carry on when its question is resumed", async () => {
+    const id = add("a");
+    await tick();
+    engine.requestInput(attached(id).session, "Which one?");
+    agentOf(id).state = "idle";
+    await tick(MINUTE);
+    const sent = agentOf(id).inbox.length;
+    run((s, c) => retryAttention(s, c, id));
+    await tick(1000);
+    expect(agentOf(id).inbox).toHaveLength(sent + 1);
+  });
+
   it("retries a crashed session", async () => {
     const id = add("a");
     await tick();

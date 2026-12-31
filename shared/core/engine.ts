@@ -56,9 +56,18 @@ export function isActive(task: Task, observed: Observation | undefined): boolean
   const attachment = task.execution?.attachment;
   // One that is gone runs nothing; its replacement takes a slot of its own.
   if (!attachment || observed?.state === "missing") return false;
-  // A finishing turn still counts, even after the task moved on.
-  if (observed?.state === "working" && !task.attention) return true;
+  // A finishing turn still counts, even after the task moved on. So does one a person started on a
+  // task that needs input.
+  if (observed?.state === "working" && !suspended(task, observed)) return true;
   return !task.attention && holdsTask(task) && !!(attachment.awaiting || attachment.provisioned === false);
+}
+
+/** A turn that is under way for the agent system, with nothing running in it. */
+function suspended(task: Task, observed: Observation): boolean {
+  const { attention } = task;
+  if (attention?.reason === "permission") return true;
+  // A stalled turn holds no one up, unless it has shown life since.
+  return attention?.reason === "stalled" && !((observed.lastActivityAt ?? 0) > Date.parse(attention.since));
 }
 
 const due = (task: Task, now: number) => {

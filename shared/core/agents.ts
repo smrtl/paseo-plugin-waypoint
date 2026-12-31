@@ -1,7 +1,10 @@
 // The reporting tools. They check who is calling as well as the task state (spec 4.9).
 import { apply, fail, type Context, type Draft, type Result, type State } from "./change";
 import { clearAttention, isMergeFlag, moveTo, raiseAttention, reported, returnToDeveloper } from "./lifecycle";
-import type { Finding, FindingResponse, Role, Task, Verdict } from "./model";
+import type { AttentionReason, Finding, FindingResponse, Role, Task, Verdict } from "./model";
+
+/** Flags that only a person can lift. Any other says the agent is stuck, which a report disproves. */
+const DECISIONS: readonly AttentionReason[] = ["awaiting_merge", "merge_failed", "max_rounds", "pr_closed"];
 
 function reporting(draft: Draft, id: string, role: Role | null, despiteAttention = false): Task {
   const actor = draft.ctx.actor;
@@ -11,7 +14,11 @@ function reporting(draft: Draft, id: string, role: Role | null, despiteAttention
     fail("not_allowed", `This session is not attached to ${task.key}`);
   }
   if (role && attachment.role !== role) fail("not_allowed", `Only the ${role} can do this`);
-  if (task.attention && !despiteAttention) fail("not_allowed", `${task.key} is waiting for input`);
+  if (task.attention && !despiteAttention) {
+    if (DECISIONS.includes(task.attention.reason)) fail("not_allowed", `${task.key} is waiting for input`);
+    // Sorted out with the agent in its own conversation.
+    clearAttention(draft, id);
+  }
   const execution = draft.edit(id).execution!;
   execution.attachment!.nudges = 0;
   execution.engine.retries = {};
