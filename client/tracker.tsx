@@ -32,6 +32,11 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 
 /** Below this the four columns are too narrow to read, so the list is shown. */
 const NARROW = 720;
+/**
+ * Below these the top bar takes two lines, well before the columns give way: tabs and controls need
+ * more room than four columns, and the project drop-down and an open search box more still.
+ */
+const BAR = { base: 820, project: 110, search: 220 };
 /** The width of the task panel, and what it leaves of the view at least. */
 const DRAWER = { min: 340, start: 540, rest: 320 };
 
@@ -120,8 +125,11 @@ export function Tracker(props: {
   const opened = !!open;
   useEffect(() => (opened ? onEscape(() => root.current, () => setOpen(null)) : undefined), [opened]);
 
+  const stacked =
+    narrow || (width > 0 && width < BAR.base + (projects.length > 1 ? BAR.project : 0) + (searching ? BAR.search : 0));
+
   const searchBox = searching ? (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexGrow: 1, maxWidth: narrow ? undefined : 260, paddingLeft: 8, paddingRight: 1, borderRadius: 6, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexGrow: 1, maxWidth: stacked ? undefined : 260, paddingLeft: 8, paddingRight: 1, borderRadius: 6, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
       <TextInput
         accessibilityLabel="Search"
         onKeyPress={(e) => {
@@ -288,7 +296,7 @@ export function Tracker(props: {
 
   const bar = (
     <View style={{ zIndex: 10, paddingHorizontal: margin, borderBottomWidth: 1, borderColor: theme.colors.border }}>
-      {narrow ? (
+      {stacked ? (
         <>
           {/* Above the tabs, which the automation panel hangs over. */}
           <View style={{ zIndex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
@@ -299,7 +307,7 @@ export function Tracker(props: {
           {tabs}
         </>
       ) : (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: narrow ? 10 : 20 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 20 }}>
           {projectChoice}
           {tabs}
           <View style={{ flexGrow: 1 }} />
