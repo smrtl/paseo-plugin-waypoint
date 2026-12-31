@@ -1,3 +1,5 @@
+import type { Question } from "./questions";
+
 export type Status =
   | "proposed"
   | "backlog"
@@ -52,6 +54,8 @@ export interface Attention {
   message: string;
   raisedBy: Actor;
   since: string;
+  /** Choices an agent offers with a question. */
+  questions?: Question[];
 }
 
 export interface PresetSnapshot {

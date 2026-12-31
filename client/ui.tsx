@@ -192,6 +192,8 @@ export function Field(props: {
   lines?: number;
   /** An action inside the box, at its bottom right. */
   trailing?: React.ReactNode;
+  /** Hides what is typed. */
+  secret?: boolean;
 }) {
   const { theme, lines, trailing } = props;
   const multiline = props.multiline || !!lines;
@@ -202,6 +204,7 @@ export function Field(props: {
       placeholder={props.label}
       placeholderTextColor={theme.colors.foregroundMuted}
       value={value}
+      secureTextEntry={props.secret}
       onChangeText={(next) => {
         setValue(next);
         props.onChange(next);

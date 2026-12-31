@@ -4,14 +4,17 @@ import { attach, cancelRun, clearAttention, holdsTask, isMergeFlag, moveTo, rais
 import type { Attachment, PresetSnapshot, Role, Task } from "./model";
 import { compareReady, readyTasks } from "./ordering";
 import { statusName } from "./model";
+import type { Question } from "./questions";
 
 export interface PermissionRequest {
   id: string;
   title: string;
   /** What exactly would be allowed, such as the command. */
   detail: string;
-  /** False for questions, which are answered in the conversation. */
+  /** False for questions Waypoint cannot read, which are answered in the conversation. */
   answerable: boolean;
+  /** Set when the agent asks questions rather than for leave to do something. */
+  questions?: Question[];
 }
 
 export interface Observation {
@@ -471,8 +474,10 @@ export function escalate(
   });
 }
 
-export function permissionAnswered(state: State, ctx: Context, id: string): Result {
+/** `reply` is what a person answered to the agent's questions, kept on the task for whoever works on it next. */
+export function permissionAnswered(state: State, ctx: Context, id: string, reply?: string): Result {
   return apply(state, ctx, (draft) => {
+    if (reply) draft.comment(id, { type: "comment", text: reply });
     if (draft.find(id)?.attention?.reason === "permission") clearAttention(draft, id);
   });
 }

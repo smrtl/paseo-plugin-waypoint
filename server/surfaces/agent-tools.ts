@@ -67,8 +67,22 @@ export function reportingTools(engine: Pick<Engine, "requestReview" | "submitRev
     defineAgentTool({
       name: "request_input",
       description: "Ask a person to decide or unblock something on your task, then end your turn",
-      input: z.strictObject({ message: z.string().describe("Exactly what you need") }),
-      execute: (input, context) => answer(() => engine.requestInput(context.agent.id, input.message)),
+      input: z.strictObject({
+        message: z.string().describe("Exactly what you need, in plain words"),
+        questions: z
+          .array(
+            z.object({
+              header: z.string().optional().describe("A few words naming the question"),
+              question: z.string(),
+              options: z.array(z.object({ label: z.string(), description: z.string().optional() })).optional(),
+              multiSelect: z.boolean().optional(),
+            }),
+          )
+          .optional()
+          .describe("Choices to offer, shown as a form. A person may also answer in their own words"),
+      }),
+      execute: (input, context) =>
+        answer(() => engine.requestInput(context.agent.id, input.message, input.questions)),
     }),
   ];
 }

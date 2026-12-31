@@ -13,6 +13,7 @@ import { Service, type Command } from "../shared/core/service";
 import { createTask, updateTask } from "../shared/core/tasks";
 import { FakeWorld, openPullRequest } from "./fake-ports";
 import { person } from "./support";
+import { parseQuestions } from "../shared/core/questions";
 
 const MINUTE = 60_000;
 
@@ -858,6 +859,31 @@ describe("review", () => {
     await tick();
     await tick();
     expect(attached(id).role).toBe("reviewer");
+  });
+
+  it("passes on the answers to questions once every one is answered", async () => {
+    const id = add("a");
+    await tick();
+    const questions = parseQuestions({ questions: [{ header: "H", question: "Which?" }] })!;
+    agentOf(id).permission = { id: "q1", title: "Which?", detail: "", answerable: true, questions };
+    await tick();
+    await expect(engine.answerPermission(id, "q1", true)).rejects.toThrow(/every question/);
+    expect(world.answered).toEqual([]);
+    await engine.answerPermission(id, "q1", true, { H: "this one" }, { kind: "person", name: "Sam" });
+    expect(world.answered).toEqual([{ session: attached(id).session, requestId: "q1", allow: true, answers: { H: "this one" } }]);
+    expect(service.comments(id).at(-1)).toMatchObject({ text: "Which?\n→ this one", author: { kind: "person" } });
+    expect(task(id).attention).toBeNull();
+  });
+
+  it("keeps the questions an agent reports, passed as such or written into the message", async () => {
+    const id = add("a");
+    await tick();
+    engine.requestInput(attached(id).session, "Label it", [{ question: "Which?", options: [{ label: "Push" }] }]);
+    expect(task(id).attention).toMatchObject({ message: "Label it", questions: [{ key: "Which?", freeText: true }] });
+    engine.requestInput(attached(id).session, JSON.stringify({ questions: [{ question: "And now?" }] }));
+    expect(task(id).attention).toMatchObject({ message: "And now?", questions: [{ question: "And now?" }] });
+    engine.requestInput(attached(id).session, "Which greeting?");
+    expect(task(id).attention!.questions).toBeUndefined();
   });
 
   it("answers only the permission request that was shown", async () => {

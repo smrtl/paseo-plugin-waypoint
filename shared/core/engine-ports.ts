@@ -21,7 +21,7 @@ export interface AgentRuntime {
     labels: Record<string, string>;
   }): Promise<void>;
   send(session: string, text: string): Promise<void>;
-  answerPermission(session: string, requestId: string, allow: boolean): Promise<void>;
+  answerPermission(session: string, requestId: string, allow: boolean, answers?: Record<string, string>): Promise<void>;
   cancel(session: string): Promise<void>;
   /** The usage limit that made the session's last turn fail, or null if it failed for another reason. */
   limit(session: string): Promise<UsageLimit | null>;

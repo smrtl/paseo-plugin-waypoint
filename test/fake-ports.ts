@@ -14,7 +14,7 @@ export class FakeWorld {
   head = "c1";
   merged: { url: string; method: string; sha: string }[] = [];
   deleted: string[] = [];
-  answered: { session: string; requestId: string; allow: boolean }[] = [];
+  answered: { session: string; requestId: string; allow: boolean; answers?: Record<string, string> }[] = [];
   forgeProblem: string | null = null;
   /** The repository's remote. Null for none. */
   remote: Remote | null = { name: "origin", github: true, host: "forge.test" };
@@ -96,8 +96,8 @@ export class FakeWorld {
         agent.lastActivityAt = null;
       });
     },
-    answerPermission: async (session, requestId, allow) => {
-      this.answered.push({ session, requestId, allow });
+    answerPermission: async (session, requestId, allow, answers) => {
+      this.answered.push({ session, requestId, allow, ...(answers ? { answers } : {}) });
       this.agents.get(session)!.permission = null;
     },
     limit: async (session) => this.limits.get(session) ?? null,

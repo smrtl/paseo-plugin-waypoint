@@ -203,6 +203,7 @@ export const OPERATIONS = {
     key,
     requestId: z.string(),
     allow: z.boolean(),
+    answers: z.record(z.string(), z.string()).optional().describe("For questions: the answers, by question key"),
   }),
   "task.release": write(APP, "Try a task's agent again before the usage limit it waits for resets", { key }),
   "task.run": write(APP, "Start a task's next agent while automation is paused, or past the agent limit", { key }),

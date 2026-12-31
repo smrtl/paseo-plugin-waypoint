@@ -1,6 +1,7 @@
 // Agents and workspaces through the Paseo SDK.
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { AgentRuntime, Workspaces } from "../../shared/core/engine-ports";
+import { parseQuestions } from "../../shared/core/questions";
 import { Failures, usageLimit, type TurnOutcome } from "./usage-limits";
 
 type Paseo = PluginHandlerContext["paseo"];
@@ -33,6 +34,7 @@ export function paseoRuntime(paseo: Paseo, tools: string[]): PaseoRuntime {
       const agent = await find(session);
       if (!agent) return { state: "missing", permission: null, error: null, lastActivityAt: null };
       const asked = agent.pendingPermissions[0];
+      const questions = asked?.kind === "question" ? parseQuestions(asked.input) : null;
       const working =
         agent.status === "initializing" || agent.status === "running" || (agent.waitingOn ?? 0) > 0;
       let lastActivityAt: number | null = null;
@@ -47,8 +49,9 @@ export function paseoRuntime(paseo: Paseo, tools: string[]): PaseoRuntime {
           ? {
               id: asked.id,
               title: asked.title ?? asked.name,
-              detail: describe(asked),
-              answerable: asked.kind !== "question",
+              detail: questions ? "" : describe(asked),
+              answerable: asked.kind !== "question" || !!questions,
+              ...(questions ? { questions } : {}),
             }
           : null,
         error: agent.lastError ?? null,
@@ -79,10 +82,12 @@ export function paseoRuntime(paseo: Paseo, tools: string[]): PaseoRuntime {
       await paseo.agents.ref(session).send(text, { activeTurnBehavior: "queue" });
     },
 
-    async answerPermission(session, requestId, allow) {
+    async answerPermission(session, requestId, allow, answers) {
       await paseo.agents.ref(session).respondToPermission({
         requestId,
-        response: allow ? { behavior: "allow" } : { behavior: "deny", message: "Denied in Waypoint" },
+        response: allow
+          ? { behavior: "allow", ...(answers ? { updatedInput: { answers } } : {}) }
+          : { behavior: "deny", message: "Denied in Waypoint" },
         wait: true,
       });
     },
