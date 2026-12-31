@@ -2,8 +2,11 @@
   "name": "paseo-plugin-waypoint",
   "version": "0.1.0",
   "description": "A task board for Paseo that takes your specced tasks to merged pull requests.",
-  "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/smrtl/paseo-plugin-waypoint.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.16.0"
