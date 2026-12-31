@@ -285,10 +285,18 @@ function Draggable(props: {
   );
 }
 
-/** Every task grouped by status, including done and cancelled. */
+/** The list's closed groups, remembered while the app is open. */
+let closedGroups: Status[] = [];
+
+/** Every task grouped by status, including done and cancelled. A press on a group's title closes or opens it. */
 export function TaskList(props: Props) {
   const { theme, tasks, filters } = props;
   const [allDone, setAllDone] = useState(false);
+  const [closed, setClosed] = useState(closedGroups);
+  const toggle = (status: Status) => {
+    closedGroups = closed.includes(status) ? closed.filter((s) => s !== status) : [...closed, status];
+    setClosed(closedGroups);
+  };
   const order: Status[] = ["in_review", "in_progress", "todo", "backlog", "done", "cancelled"];
   return (
     <View style={{ gap: 16 }}>
@@ -296,9 +304,24 @@ export function TaskList(props: Props) {
         const group = arrange(tasks, status, filters);
         if (!group.length) return null;
         if (status === "cancelled" && !props.cancelled && !filters.chosen.status.includes("cancelled")) return null;
+        const open = !closed.includes(status);
+        const title = (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${STATUS[status].label}, ${group.length}`}
+            accessibilityState={{ expanded: open }}
+            onPress={() => toggle(status)}
+            hitSlop={6}
+            style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+          >
+            <ColumnTitle theme={theme} status={status} count={group.length} />
+            <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />
+          </Pressable>
+        );
+        if (!open) return <View key={status}>{title}</View>;
         return (
           <View key={status} style={{ gap: 8 }}>
-            <ColumnTitle theme={theme} status={status} count={group.length} />
+            {title}
             {(status === "done" && !allDone ? group.filter((t) => recentlyDone(t)) : group).map((task) => (
               <Card
                 key={task.id}
