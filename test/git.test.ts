@@ -390,6 +390,13 @@ describe("with a remote", () => {
     expect(await git.remote(repo, "main", false)).toMatchObject({ name: "mirror" });
   });
 
+  it("counts nothing as unpushed on a base the remote does not have", async () => {
+    addRemote();
+    run(repo, "branch", "-q", "integration");
+    const tip = run(repo, "rev-parse", "integration");
+    expect(await git.unpublished(repo, "integration", "origin", [tip])).toEqual([]);
+  });
+
   it("branches from the remote's base", async () => {
     const bare = addRemote();
     elsewhere(bare, "c", "from elsewhere\n");

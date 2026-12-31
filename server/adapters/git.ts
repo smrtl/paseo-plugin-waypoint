@@ -364,7 +364,8 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
     async unpublished(repo, base, remote, commits) {
       const local = await commitAt(repo, `refs/heads/${base}`);
       const there = await fetched(repo, remote, await nameThere(repo, base, remote));
-      if (!local) return [];
+      // Without the base there, branches are taken from the local one, which misses nothing.
+      if (!local || !there) return [];
       const found: string[] = [];
       for (const commit of commits) {
         if (!(await commitAt(repo, commit))) continue;
