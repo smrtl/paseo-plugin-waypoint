@@ -1650,6 +1650,26 @@ describe("polling beside the engine pass", () => {
     expect(errors()).toEqual([]);
   });
 
+  it("records no failed prompt on a task a poll finished while it was being sent", async () => {
+    const id = add("a");
+    await tick();
+    world.prs.get(await openPr(id))!.state = "merged";
+    world.holds = () => true;
+    await pass(MINUTE);
+    // Idle without a report, so it is reminded.
+    agentOf(id).state = "idle";
+    world.duringSend = async () => {
+      world.release();
+      await engine.polled();
+      expect(task(id).status).toBe("done");
+      throw new Error("send failed");
+    };
+    await pass(1000);
+    await pass(10 * MINUTE);
+    expect(world.duringSend).toBeNull();
+    expect(task(id)).toMatchObject({ status: "done", execution: { engine: { nextRetryAt: null } } });
+  });
+
   it.each(["a success", "an error"])("drops %s that is older than a direct lookup", async (what) => {
     const { id, url, pr } = await approved("manual");
     await finishTurn(id);

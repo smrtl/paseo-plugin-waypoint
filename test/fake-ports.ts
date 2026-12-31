@@ -29,6 +29,8 @@ export class FakeWorld {
   duringMerge: (() => Promise<void>) | null = null;
   /** Run once by the next single look, which it may make fail. */
   duringLookup: (() => Promise<void>) | null = null;
+  /** Run by the next prompt sent to an agent, which it may make fail. */
+  duringSend: (() => Promise<void>) | null = null;
   /** Run by the next cancel of an agent. */
   duringCancel: (() => Promise<void>) | null = null;
   /** The forge accepts merges but does not show them yet. */
@@ -68,13 +70,17 @@ export class FakeWorld {
           lastActivityAt: null,
         });
       }),
-    send: async (session, text) =>
+    send: async (session, text) => {
+      const { duringSend } = this;
+      this.duringSend = null;
+      await duringSend?.();
       this.step("send", () => {
         const agent = this.agents.get(session)!;
         agent.inbox.push(text);
         agent.state = "working";
         agent.lastActivityAt = null;
-      }),
+      });
+    },
     answerPermission: async (session, requestId, allow) => {
       this.answered.push({ session, requestId, allow });
       this.agents.get(session)!.permission = null;

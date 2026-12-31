@@ -495,9 +495,11 @@ export class Engine {
     this.run(project.id, (s, c) => markPrompted(s, c, id, kind));
     this.idleSince.delete(session);
     const stops = this.stops.get(project.id);
+    const sending = this.deps.service.getTask(id);
     try {
       await this.deps.runtime.send(session, text);
     } catch (error) {
+      if (this.movedOn(project.id, sending)) return;
       return this.fail(project.id, id, "agent", message(error));
     }
     if (this.stops.get(project.id) !== stops) await this.deps.runtime.cancel(session);
