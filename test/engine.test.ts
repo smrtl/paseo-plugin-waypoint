@@ -1,11 +1,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { diffTooLarge, readiness } from "../server/adapters/github";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { batchQuery, diffTooLarge, isUnreachable, readBatch, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { answer, detach, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
+import { Unreachable } from "../shared/core/engine-ports";
 import type { Settings, Task } from "../shared/core/model";
 import { Service, type Command } from "../shared/core/service";
 import { createTask, updateTask } from "../shared/core/tasks";
@@ -48,6 +49,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   storage.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -59,9 +61,15 @@ const add = (title: string) =>
 const task = (id: string): Task => service.getTask(id);
 const attached = (id: string) => task(id).execution!.attachment!;
 const agentOf = (id: string) => world.agents.get(attached(id).session)!;
+/** A pass and the polls it starts, and the pass their results then wake, as the plugin's loop does. */
 const tick = async (after = 0) => {
   clock += after;
+  const asked = world.asked.length;
   await engine.tick();
+  await engine.polled();
+  if (world.asked.length === asked) return;
+  await engine.tick();
+  await engine.polled();
 };
 /** The agent ends its turn and the engine sees it. */
 const finishTurn = async (id: string) => {
@@ -1298,6 +1306,433 @@ describe("what GitHub says about a pull request", () => {
     ["unreadable and unstable", { ...ready, mergeStateStatus: "UNSTABLE" }, null, { checks: "pending" }],
   ])("reads a %s one", (_, pr, checks, expected) => {
     expect(readiness(pr, checks)).toMatchObject(expected);
+  });
+});
+
+describe("asking GitHub about many pull requests", () => {
+  /** Two tasks with a pull request each, one opened some seconds after the other. */
+  const two = async () => {
+    settings({ maxOpenTasks: 2, maxAgents: 2 });
+    const [a, b] = [add("a"), add("b")];
+    await tick();
+    await tick();
+    const first = await openPr(a);
+    await tick(10_000);
+    return [first, await openPr(b)];
+  };
+
+  it("asks about a project's pull requests together, at most every half minute", async () => {
+    const urls = await two();
+    await tick();
+    expect(world.asked.at(-1)).toEqual(urls);
+    world.asked = [];
+    await tick(29_000);
+    expect(world.asked).toEqual([]);
+    await tick(1000);
+    expect(world.asked).toEqual([urls]);
+  });
+
+  it("waits longer after each failure, up to ten minutes, and starts over after a success", async () => {
+    await two();
+    await tick(MINUTE);
+    world.failures.set("pullRequests", "before");
+    await tick(MINUTE);
+    const waitsFor = async (seconds: number) => {
+      world.asked = [];
+      await tick(seconds * 1000 - 1);
+      expect(world.asked).toEqual([]);
+      await tick(1);
+      expect(world.asked).toHaveLength(1);
+    };
+    for (const seconds of [30, 60, 120, 240, 480, 600, 600]) await waitsFor(seconds);
+    world.failures.clear();
+    await waitsFor(600);
+    await waitsFor(30);
+  });
+
+  it("leaves one that cannot be read to its own time, without holding back the rest", async () => {
+    const [a, b] = await two();
+    await tick(MINUTE);
+    world.prs.delete(a);
+    await tick(MINUTE);
+    await tick(30_000);
+    world.asked = [];
+    // The second failure of `a` doubled its wait; `b` is asked about as before.
+    await tick(30_000);
+    expect(world.asked).toEqual([[b]]);
+    await tick(30_000);
+    // Due together, but asked apart.
+    expect(world.asked.slice(-2)).toEqual([[b], [a]]);
+  });
+
+  it("tries again soon when the forge could not be reached, however long that lasts", async () => {
+    await two();
+    await tick(MINUTE);
+    world.down = new Unreachable("offline");
+    for (let i = 0; i < 10; i++) await tick(MINUTE);
+    world.down = null;
+    world.asked = [];
+    await tick(30_000);
+    expect(world.asked).toHaveLength(1);
+  });
+
+  it("drops an answer about a pull request the task no longer has", async () => {
+    const id = add("a");
+    await tick();
+    const old = await openPr(id);
+    await tick(MINUTE);
+    world.prs.get(old)!.state = "merged";
+    const next = "https://forge.test/pr/next";
+    world.prs.set(next, openPullRequest(next, task(id).execution!.branch!));
+    world.meanwhile = () => engine.setPullRequest(id, next, person);
+    await tick(MINUTE);
+    expect(task(id)).toMatchObject({ status: "in_progress", execution: { prUrl: next } });
+  });
+
+  it("asks again rather than act on an answer from before a verdict", async () => {
+    const id = add("a");
+    await tick();
+    const url = await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    world.prs.get(url)!.conflict = true;
+    world.meanwhile = async () => {
+      // Resolved while the old answer was on its way.
+      world.prs.get(url)!.conflict = false;
+      await engine.submitReview(attached(id).session, "approved", []);
+    };
+    await tick(MINUTE);
+    await tick();
+    expect(task(id)).toMatchObject({ status: "in_review", execution: { currentReview: { verdict: "approved" } } });
+  });
+
+  it.each([
+    ["error connecting to api.github.com\ncheck your internet connection", true],
+    ['Post "https://api.github.com/graphql": dial tcp: connect: connection refused', true],
+    ["gh: HTTP 502", true],
+    ["gh: Bad credentials (HTTP 401)", false],
+    ["API rate limit exceeded", false],
+  ])("tells a lost connection from a refusal: %s", (text, lost) => {
+    expect(isUnreachable(text)).toBe(lost);
+  });
+
+  /** An approved task whose pull request could not be read the last time. */
+  const unread = async () => {
+    const id = add("a");
+    await tick();
+    const url = await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    await engine.submitReview(attached(id).session, "approved", []);
+    await finishTurn(id);
+    const pr = world.prs.get(url)!;
+    world.prs.delete(url);
+    await tick(MINUTE);
+    expect(engine.status(projectId).errors).toHaveLength(1);
+    world.prs.set(url, pr);
+    return { id, pr };
+  };
+
+  it("forgets the failure once a merge by hand reads the pull request", async () => {
+    const { id } = await unread();
+    await engine.mergeNow(id);
+    expect(task(id).status).toBe("done");
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("forgets the failure of a task that was finished by hand", async () => {
+    const { id } = await unread();
+    run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui" }));
+    await tick();
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("asks about every due one when a merge by hand reads a failing one meanwhile", async () => {
+    settings({ maxOpenTasks: 2, maxAgents: 2 });
+    const { id, pr } = await unread();
+    const other = add("b");
+    await tick();
+    await openPr(other);
+    pr.checks = "pending";
+    let refused: Promise<void> | undefined;
+    world.meanwhile = async () => {
+      refused = expect(engine.mergeNow(id)).rejects.toThrow(/pending/);
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    await tick(MINUTE);
+    await refused;
+    expect(refused).toBeDefined();
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  const found = (patch: object = {}, checks: object[] | null = [], hasNextPage = false) => ({
+    url: "https://github.com/o/r/pull/1",
+    state: "OPEN" as const,
+    headRefName: "b",
+    headRefOid: "c1",
+    mergeable: "MERGEABLE" as const,
+    mergeStateStatus: "UNSTABLE",
+    commits: { nodes: [{ commit: { statusCheckRollup: checks && { contexts: { nodes: checks, pageInfo: { hasNextPage } } } } }] },
+    ...patch,
+  });
+
+  it("asks for each by its URL", () => {
+    expect(batchQuery(2)).toContain("p1: resource(url: $u1)");
+  });
+
+  it("reads each answer, in the order asked", () => {
+    const [failed, none, merged, renamed, long, issue] = readBatch(
+      {
+        data: {
+          p0: found({}, [{ name: "t", status: "COMPLETED", conclusion: "FAILURE" }]),
+          p1: found({}, null),
+          p2: found({ state: "MERGED" }),
+          p3: null,
+          p4: found({}, [], true),
+          p5: {} as never,
+        },
+      },
+      6,
+    );
+    expect(failed).toMatchObject({ state: "open", sha: "c1", checks: "failed", failing: ["t"] });
+    // No checks at all, which is not the same as not being allowed to read them.
+    expect(none).toMatchObject({ checks: "passed" });
+    expect(merged).toMatchObject({ state: "merged" });
+    // Not found may be a renamed repository, which only the single lookup follows.
+    expect(renamed).toBe("alone");
+    expect(issue).toBeInstanceOf(Error);
+    expect(long).toBe("alone");
+  });
+
+  it("goes by the merge state when the checks may not be read", () => {
+    const errors = [{ message: "Resource not accessible", path: ["p0", "commits", "nodes", 0, "commit", "statusCheckRollup"] }];
+    expect(readBatch({ data: { p0: found({}, null) }, errors }, 1)[0]).toMatchObject({ checks: "pending" });
+  });
+
+  it("fails as a whole when there is no answer", () => {
+    expect(() => readBatch({ errors: [{ message: "API rate limit exceeded" }] }, 1)).toThrow(/rate limit/);
+  });
+});
+
+describe("polling beside the engine pass", () => {
+  /** Lets everything that does not wait on a held look run its course. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  /** A pass that does not wait for the polls, as one of them hangs. */
+  const pass = async (after = 0) => {
+    clock += after;
+    await engine.tick();
+    await settle();
+  };
+
+  const approved = async (mergeMode: "auto" | "manual", head = "c1") => {
+    settings({ mergeMode, maxAgents: 2 });
+    const id = add("a");
+    await tick();
+    const url = await openPr(id);
+    world.head = head;
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    await engine.submitReview(attached(id).session, "approved", []);
+    return { id, url, pr: world.prs.get(url)! };
+  };
+  const errors = () => engine.status(projectId).errors;
+
+  it("starts agents and merges while a poll hangs", async () => {
+    const { id, url } = await approved("auto");
+    // Polled at the approval, while the reviewer is still at work.
+    await tick();
+    world.holds = () => true;
+    await pass(MINUTE);
+    expect(world.held).toHaveLength(1);
+    const other = add("b");
+    agentOf(id).state = "idle";
+    await pass(1000);
+    expect(world.merged).toMatchObject([{ url }]);
+    expect(task(id).status).toBe("done");
+    expect(task(other).status).toBe("in_progress");
+    expect(agentOf(other).inbox).toHaveLength(1);
+    world.release();
+    await engine.polled();
+  });
+
+  it("completes another project's task while one project's poll hangs", async () => {
+    const other = service.createProject(person, { paseoProjectId: "q", name: "Q", prefix: "QRS" }).id;
+    engine.start(other);
+    settings({ maxAgents: 1 });
+    const a = add("a");
+    const b = service.execute(other, person, (s, c) => createTask(s, c, { title: "b", status: "todo" })).changes.tasks[0].id;
+    await tick();
+    const [first, second] = [await openPr(a), await openPr(b)];
+    world.holds = (urls) => urls.includes(first);
+    world.prs.get(second)!.state = "merged";
+    await pass(MINUTE);
+    await pass();
+    expect(world.held).toHaveLength(1);
+    expect(task(b).status).toBe("done");
+    world.release();
+    await engine.polled();
+  });
+
+  it("starts no second poll for a project while one is running", async () => {
+    await approved("manual");
+    await tick();
+    world.holds = () => true;
+    world.asked = [];
+    for (let i = 0; i < 4; i++) await pass(MINUTE);
+    expect(world.asked).toHaveLength(1);
+    world.release();
+    await engine.polled();
+  });
+
+  it("does not let a poll answered during a merge withdraw the approval", async () => {
+    const { id, pr } = await approved("manual");
+    await finishTurn(id);
+    world.duringMerge = async () => {
+      pr.conflict = true;
+      await tick(MINUTE);
+      expect(task(id)).toMatchObject({ status: "in_review", execution: { currentReview: { verdict: "approved" } } });
+      pr.conflict = false;
+    };
+    await engine.mergeNow(id);
+    expect(task(id).status).toBe("done");
+  });
+
+  it("sends the task back for a conflict found after the forge accepted the merge", async () => {
+    const { id, pr } = await approved("manual");
+    await finishTurn(id);
+    world.mergeStaysOpen = true;
+    await engine.mergeNow(id);
+    // The poll that the merge's own pass started.
+    await engine.polled();
+    pr.conflict = true;
+    await tick(MINUTE);
+    expect(task(id)).toMatchObject({ status: "in_progress" });
+  });
+
+  it("records no merge failure on a task a poll sent back while the merge was looking", async () => {
+    const { id, pr } = await approved("auto");
+    await tick();
+    pr.conflict = true;
+    world.holds = () => true;
+    await pass(MINUTE);
+    pr.conflict = false;
+    world.duringLookup = async () => {
+      world.release();
+      await engine.polled();
+      expect(task(id).status).toBe("in_progress");
+      throw new Error("lookup failed");
+    };
+    agentOf(id).state = "idle";
+    await pass(1000);
+    expect(world.duringLookup).toBeNull();
+    expect(task(id)).toMatchObject({ status: "in_progress", execution: { engine: { nextRetryAt: null } } });
+    expect(world.merged).toEqual([]);
+  });
+
+  it("does nothing more to tasks a poll finishes while the pass is acting on them", async () => {
+    settings({ maxOpenTasks: 2, maxAgents: 2 });
+    const ids = [add("a"), add("b")];
+    await tick();
+    await tick();
+    for (const id of ids) world.prs.get(await openPr(id))!.state = "merged";
+    world.holds = () => true;
+    await pass(MINUTE);
+    // Both have gone quiet. The poll answers while the first is being cancelled.
+    for (const id of ids) agentOf(id).lastActivityAt = clock - 60 * MINUTE;
+    world.duringCancel = async () => {
+      world.release();
+      await engine.polled();
+    };
+    await pass();
+    expect(world.duringCancel).toBeNull();
+    for (const id of ids) expect(task(id)).toMatchObject({ status: "done", attention: null });
+    expect(errors()).toEqual([]);
+  });
+
+  it("records no failed prompt on a task a poll finished while it was being sent", async () => {
+    const id = add("a");
+    await tick();
+    world.prs.get(await openPr(id))!.state = "merged";
+    world.holds = () => true;
+    await pass(MINUTE);
+    // Idle without a report, so it is reminded.
+    agentOf(id).state = "idle";
+    world.duringSend = async () => {
+      world.release();
+      await engine.polled();
+      expect(task(id).status).toBe("done");
+      throw new Error("send failed");
+    };
+    await pass(1000);
+    await pass(10 * MINUTE);
+    expect(world.duringSend).toBeNull();
+    expect(task(id)).toMatchObject({ status: "done", execution: { engine: { nextRetryAt: null } } });
+  });
+
+  it.each(["a success", "an error"])("drops %s that is older than a direct lookup", async (what) => {
+    const { id, url, pr } = await approved("manual");
+    await finishTurn(id);
+    if (what === "a success") pr.conflict = true;
+    else world.prs.delete(url);
+    world.holds = () => true;
+    await pass(MINUTE);
+    expect(world.held).toHaveLength(1);
+    world.prs.set(url, pr);
+    Object.assign(pr, { conflict: false, checks: "pending" });
+    await expect(engine.mergeNow(id)).rejects.toThrow(/pending/);
+    world.release();
+    await engine.polled();
+    expect(task(id)).toMatchObject({ status: "in_review", execution: { currentReview: { verdict: "approved" } } });
+    expect(errors()).toEqual([]);
+  });
+
+  it("looks directly before taking an older commit for one pushed after the approval", async () => {
+    // The poll at the approval does not show the reviewed commit yet.
+    const { id, pr } = await approved("auto", "c2");
+    await tick();
+    pr.sha = "c2";
+    await finishTurn(id);
+    await tick();
+    expect(world.merged).toMatchObject([{ sha: "c2" }]);
+    expect(task(id).status).toBe("done");
+    // The developer and one reviewer: nobody was asked to review it again.
+    expect(task(id).execution!.sessions.map((s) => s.role)).toEqual(["developer", "reviewer"]);
+  });
+
+  it("shuts down while a poll hangs, and leaves its answer alone", async () => {
+    const { pr } = await approved("manual");
+    await tick();
+    pr.state = "merged";
+    world.holds = () => true;
+    await pass(MINUTE);
+    await engine.idle();
+    world.asked = [];
+    await pass(MINUTE);
+    expect(world.asked).toEqual([]);
+    const touched = [vi.spyOn(service, "execute"), vi.spyOn(service, "notify"), vi.spyOn(service, "listTasks")];
+    const logged = vi.spyOn(console, "error");
+    storage.close();
+    world.release();
+    await engine.polled();
+    await settle();
+    for (const spy of [...touched, logged]) expect(spy).not.toHaveBeenCalled();
+    storage = openSqlite(join(dir, "waypoint.db"));
+  });
+
+  it("copes with its project being deleted midway", async () => {
+    const { id, pr } = await approved("manual");
+    await finishTurn(id);
+    pr.state = "merged";
+    world.holds = () => true;
+    await pass(MINUTE);
+    run((s, c) => detach(s, c, id));
+    service.archiveProject(person, projectId);
+    service.deleteProject(projectId);
+    const logged = vi.spyOn(console, "error");
+    world.release();
+    await engine.polled();
+    expect(logged).not.toHaveBeenCalled();
   });
 });
 

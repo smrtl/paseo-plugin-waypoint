@@ -26,7 +26,7 @@ import {
   type Observation,
   type PermissionRequest,
 } from "../../shared/core/engine";
-import type { AgentRuntime, Forge, PullRequest, Workspaces } from "../../shared/core/engine-ports";
+import { Unreachable, type AgentRuntime, type Forge, type PullRequest, type Workspaces } from "../../shared/core/engine-ports";
 import { requestInput, requestReview, submitReview } from "../../shared/core/agents";
 import { holdsTask, wantedRole } from "../../shared/core/lifecycle";
 import { setStatus } from "../../shared/core/manual";
@@ -40,6 +40,8 @@ import type { Command, Service } from "../../shared/core/service";
 import type { AgentStatus, EngineStatus, MergeState, TaskHold } from "../../shared/views";
 
 const PR_POLL_MS = 30_000;
+/** The longest wait before a pull request that cannot be read is tried again. */
+const PR_RETRY_MS = 10 * 60_000;
 /** How long a merge that was sent is waited for, looking at every pass, before it can be sent again. */
 const MERGE_SENT_MS = 5 * 60_000;
 const CHECK_FORGE_MS = 60_000;
@@ -57,6 +59,21 @@ export interface EngineDeps {
   now(): number;
   newSessionId(): string;
   newWorkspaceId(): string;
+}
+
+/** A pull request to ask about, for a task, at the verdict it had when asked. */
+interface Asked {
+  taskId: string;
+  url: string;
+  verdict: string;
+}
+
+/** The last look at a pull request, at which verdict it was taken, and if it failed, when to try again. */
+interface Look {
+  pr: PullRequest | null;
+  at: number;
+  verdict: string;
+  retryIn?: number;
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -89,8 +106,14 @@ export class Engine {
   private readonly prStates = new Map<string, PullRequest["state"]>();
   /** Pull requests whose merge the forge accepted but does not show yet, by when it was sent. */
   private readonly sent = new Map<string, number>();
-  /** The last look at each pull request, and at which verdict it was taken. */
-  private readonly prs = new Map<string, { pr: PullRequest | null; at: number; verdict: string }>();
+  /** Replaced, never changed, so that a poll can tell whether someone else looked meanwhile. */
+  private readonly prs = new Map<string, Look>();
+  /** The poll under way for each project. Passes do not wait for them. */
+  private readonly polls = new Map<string, Promise<void>>();
+  /** Pull requests being merged right now, whose polls are not to be acted on. */
+  private readonly merging = new Set<string>();
+  /** Set on shutdown, after which storage may be closed at any time. */
+  private closing = false;
   private readonly archiveTries = new Map<number, { count: number; after: number }>();
   /** So that a failure repeated every pass is logged once. */
   private readonly logged = new Map<string, string>();
@@ -124,17 +147,26 @@ export class Engine {
     return this.current;
   }
 
-  /** Resolves when no pass is running. */
+  /**
+   * For shutdown: resolves when no pass is running. Polls are not waited for, as one may hang; none
+   * is started any more, and those running leave their results alone.
+   */
   async idle(): Promise<void> {
+    this.closing = true;
     this.again = false;
     await this.current?.catch(() => undefined);
+  }
+
+  /** Resolves when no poll is running. */
+  async polled(): Promise<void> {
+    while (this.polls.size) await Promise.all(this.polls.values());
   }
 
   private async pass(): Promise<void> {
     const { service } = this.deps;
     this.releasePresets();
     await this.runEffects();
-    await this.pollPullRequests();
+    this.pollPullRequests();
     await this.observe();
     await this.mergeApproved();
 
@@ -175,6 +207,10 @@ export class Engine {
       // An earlier action may have found the preset's limit.
       const task = WORK.has(action.type) && service.listTasks(projectId).find((t) => t.id === action.taskId);
       if (task && this.presetHold(fresh, task)) continue;
+      // Polls and people do not wait for the pass. What was decided for a task that has moved on
+      // since is left for the next pass to decide again.
+      const decided = tasks.find((t) => t.id === action.taskId);
+      if (decided && this.movedOn(projectId, decided)) continue;
       try {
         await this.perform(fresh, action);
       } catch (error) {
@@ -183,6 +219,21 @@ export class Engine {
       }
     }
     return freed;
+  }
+
+  /** Whether a task is no longer where it was: its status, what it waits for, its agent or review. */
+  private movedOn(projectId: string, before: Task): boolean {
+    const where = (t: Task) =>
+      JSON.stringify([
+        t.status,
+        t.attention?.reason,
+        t.execution?.attachment?.session,
+        t.execution?.prUrl,
+        t.execution?.currentReview?.round,
+        t.execution?.currentReview?.verdict,
+      ]);
+    const now = this.deps.service.listTasks(projectId).find((t) => t.id === before.id);
+    return !now || where(now) !== where(before);
   }
 
   private projectNow(id: string): ProjectRecord | undefined {
@@ -304,8 +355,10 @@ export class Engine {
         try {
           await runtime.cancel(attachment.session);
         } catch (error) {
+          if (this.movedOn(project.id, task)) return;
           return this.fail(project.id, id, "agent", message(error));
         }
+        if (this.movedOn(project.id, task)) return;
         return this.run(project.id, (s, c) => recordCutOff(s, c, id));
       case "reconcile":
         return this.run(project.id, (s, c) => reconcileReview(s, c, id));
@@ -324,6 +377,7 @@ export class Engine {
         );
       case "stalled":
         if (attachment) await runtime.cancel(attachment.session);
+        if (this.movedOn(project.id, task)) return;
         return this.run(project.id, (s, c) =>
           escalate(s, c, id, "stalled", "The agent showed no activity for too long, so its turn was cancelled"),
         );
@@ -434,14 +488,18 @@ export class Engine {
   }
 
   private async prompt(project: ProjectRecord, id: string, kind: "resume" | "nudge", text: string) {
-    const session = this.deps.service.getTask(id).execution!.attachment!.session;
+    // The task may have lost its agent while this action was on its way.
+    const session = this.deps.service.getTask(id).execution?.attachment?.session;
+    if (!session) return;
     // Recorded first: if sending is interrupted, the idle agent is reminded later.
     this.run(project.id, (s, c) => markPrompted(s, c, id, kind));
     this.idleSince.delete(session);
     const stops = this.stops.get(project.id);
+    const sending = this.deps.service.getTask(id);
     try {
       await this.deps.runtime.send(session, text);
     } catch (error) {
+      if (this.movedOn(project.id, sending)) return;
       return this.fail(project.id, id, "agent", message(error));
     }
     if (this.stops.get(project.id) !== stops) await this.deps.runtime.cancel(session);
@@ -650,12 +708,22 @@ export class Engine {
     return false;
   }
 
-  private async pollPullRequests(): Promise<void> {
-    const { service, forge, now } = this.deps;
+  /**
+   * Starts a poll for each project with a pull request that is due, unless one is running: GitHub
+   * can be slow or hang, which must hold up nothing but that project's pull requests.
+   */
+  private pollPullRequests(): void {
+    const { service, now } = this.deps;
     for (const project of service.listProjects()) {
+      const asked: Asked[] = [];
+      let due = false;
       for (const task of service.listTasks(project.id)) {
         const url = task.execution?.prUrl;
-        if (!url || task.status === "done" || task.status === "cancelled" || task.status === "proposed") continue;
+        if (!url || task.status === "done" || task.status === "cancelled" || task.status === "proposed") {
+          // Nothing tries this one any more, so a failure to read it is no longer news.
+          this.clearErrors(project.id, "pr", task.id);
+          continue;
+        }
         // Looked at again at once when a verdict arrives.
         const verdict = task.execution!.currentReview?.verdict ?? "none";
         const last = this.prs.get(url);
@@ -664,21 +732,79 @@ export class Engine {
           this.sent.delete(url);
           service.notify(project.id, [task.id]);
         }
-        if (last && last.verdict === verdict && !this.sent.has(url) && now() - last.at < PR_POLL_MS) continue;
-        try {
-          const pr = await forge.pullRequest(await this.repositoryOf(project), url);
-          this.clearErrors(project.id, "pr", task.id);
-          this.see(project.id, task.id, pr, url, verdict);
-        } catch (error) {
-          this.prs.set(url, { pr: last?.pr ?? null, at: now(), verdict });
-          this.setError(project.id, "pr", task.id, message(error));
-        }
+        const failing = last?.retryIn !== undefined;
+        const dueNow = !last || last.verdict !== verdict || (!failing && this.sent.has(url)) || now() - last.at >= (last.retryIn ?? PR_POLL_MS);
+        due ||= dueNow;
+        // One that is failing keeps its own time.
+        if (dueNow || !failing) asked.push({ taskId: task.id, url, verdict });
+      }
+      if (!due || this.closing || this.polls.has(project.id)) continue;
+      const poll = this.poll(project, asked)
+        .catch((error) => console.error(`Waypoint engine: polling ${project.name} failed`, error))
+        .finally(() => this.polls.delete(project.id));
+      this.polls.set(project.id, poll);
+    }
+  }
+
+  /** Asks about a project's pull requests together, and acts on what is still current by then. */
+  private async poll(project: ProjectRecord, asked: Asked[]): Promise<void> {
+    const { service, forge, now } = this.deps;
+    // Taken before the first wait, during which a direct look can replace any of these.
+    const before = new Map(asked.map(({ url }) => [url, this.prs.get(url)]));
+    // Those that are failing are asked about apart, so that one which makes GitHub give up does
+    // not do so to the others' query again.
+    const groups = [false, true].map((failing) =>
+      asked.map((a) => a.url).filter((url) => (before.get(url)?.retryIn !== undefined) === failing),
+    );
+    const found = new Map<string, PullRequest | Error>();
+    for (const urls of groups) {
+      if (!urls.length) continue;
+      try {
+        const repo = await this.repositoryOf(project);
+        if (this.closing) return;
+        for (const [url, pr] of await forge.pullRequests(repo, urls)) found.set(url, pr);
+      } catch (error) {
+        for (const url of urls) found.set(url, error as Error);
+      }
+      if (this.closing) return;
+    }
+    if (!this.projectNow(project.id)) return;
+    // Settled for all before any is applied, as two tasks may share a pull request.
+    const current = asked.filter(({ url }) => this.prs.get(url) === before.get(url) && !this.merging.has(url));
+    for (const { taskId, url, verdict } of current) {
+      // The answer took a while: the task may be finished, or have another pull request or a verdict.
+      const task = service.listTasks(project.id).find((t) => t.id === taskId);
+      if (task?.execution?.prUrl !== url || task.status === "done" || task.status === "cancelled") continue;
+      if ((task.execution.currentReview?.verdict ?? "none") !== verdict) {
+        // What was asked before a verdict is not acted on for it. Forgotten, so it is asked again.
+        this.prs.delete(url);
+        continue;
+      }
+      try {
+        const pr = found.get(url) ?? new Error("The pull request was not looked up");
+        if (pr instanceof Error) throw pr;
+        this.see(project.id, taskId, pr, url, verdict);
+      } catch (error) {
+        this.unread(project.id, taskId, url, verdict, error);
       }
     }
   }
 
+  /** Records that a pull request could not be read, and when to try again. */
+  private unread(projectId: string, taskId: string, url: string, verdict: string, error: unknown): void {
+    const last = this.prs.get(url);
+    // Longer after each failure, as trying again at once helps nobody, least of all at a rate
+    // limit. A lost connection is different: it should be noticed soon after it is back.
+    const retryIn =
+      error instanceof Unreachable ? PR_POLL_MS : Math.min(last?.retryIn ? last.retryIn * 2 : PR_POLL_MS, PR_RETRY_MS);
+    this.prs.set(url, { pr: last?.pr ?? null, at: this.deps.now(), verdict, retryIn });
+    this.setError(projectId, "pr", taskId, message(error));
+  }
+
   /** Records what the forge said about a pull request, and acts on it. */
   private see(projectId: string, taskId: string, pr: PullRequest, url: string, verdict: string): void {
+    // It was read, whoever asked.
+    this.clearErrors(projectId, "pr", taskId);
     const before = this.prs.get(url)?.pr;
     this.prs.set(url, { pr, at: this.deps.now(), verdict });
     if (pr.state !== "open") this.sent.delete(url);
@@ -721,11 +847,15 @@ export class Engine {
         if (task.attention && task.attention.reason !== "awaiting_merge") continue;
         const retryAt = execution!.engine.nextRetryAt;
         if (retryAt && Date.parse(retryAt) > now()) continue;
-        const pr = this.prs.get(execution!.prUrl!)?.pr;
+        const last = this.prs.get(execution!.prUrl!);
+        // Polls run behind, so the last look may be from before the approval.
+        if (last?.verdict !== "approved") continue;
+        const pr = last.pr;
         if (!pr || pr.state !== "open" || this.sent.has(execution!.prUrl!)) continue;
         const head = execution!.currentReview!.head;
         if (head && pr.sha !== head) {
-          this.run(project.id, (s, c) => reviewAgain(s, c, task.id));
+          // After a failure the polls try again, not every pass.
+          if (last.retryIn === undefined) await this.reviewIfPushed(project, task);
           continue;
         }
         if (pr.conflict || pr.checks !== "passed") continue;
@@ -738,9 +868,33 @@ export class Engine {
         try {
           await this.merge(project, task, false);
         } catch (error) {
-          this.fail(project.id, task.id, "merge", message(error));
+          // A poll or a person may have sent it back meanwhile, and then this is not the rework's failure.
+          const now = service.listTasks(project.id).find((t) => t.id === task.id);
+          if (now && this.approved(now) && now.execution!.prUrl === execution!.prUrl) {
+            this.fail(project.id, task.id, "merge", message(error));
+          }
         }
       }
+    }
+  }
+
+  /** Sends a task back to review if commits really were pushed after its approval. */
+  private async reviewIfPushed(project: ProjectRecord, task: Task): Promise<void> {
+    const { service, forge } = this.deps;
+    const url = task.execution!.prUrl!;
+    try {
+      // Looked at afresh: the last poll may be older than the commit that was reviewed.
+      const pr = await forge.pullRequest(await this.repositoryOf(project), url);
+      this.see(project.id, task.id, pr, url, "approved");
+      const fresh = service.getTask(task.id);
+      const current = this.projectNow(project.id);
+      if (!this.approved(fresh) || fresh.execution!.prUrl !== url || !current || !this.merges(current)) return;
+      if (fresh.attention && fresh.attention.reason !== "awaiting_merge") return;
+      const head = fresh.execution!.currentReview!.head;
+      if (pr.state !== "open" || !head || pr.sha === head) return;
+      this.run(project.id, (s, c) => reviewAgain(s, c, task.id));
+    } catch (error) {
+      this.unread(project.id, task.id, url, "approved", error);
     }
   }
 
@@ -791,17 +945,23 @@ export class Engine {
     if (pr.checks !== "passed") throw new Error(`The checks are ${pr.checks}`);
     const head = fresh.execution!.currentReview!.head;
     if (this.merges(project) && head && pr.sha !== head) return;
-    this.run(project.id, (s, c) => startMerge(s, c, task.id, pr.sha));
-    // Noted before the call, so the approval cannot be withdrawn while the forge is merging.
-    this.sent.set(url, this.deps.now());
+    // A poll answered while this is under way says nothing about what comes of it.
+    this.merging.add(url);
     try {
-      await forge.merge(repo, url, project.settings.mergeMethod, pr.sha);
-    } catch (error) {
-      this.sent.delete(url);
-      throw error;
+      this.run(project.id, (s, c) => startMerge(s, c, task.id, pr.sha));
+      // Noted before the call, so the approval cannot be withdrawn while the forge is merging.
+      this.sent.set(url, this.deps.now());
+      try {
+        await forge.merge(repo, url, project.settings.mergeMethod, pr.sha);
+      } catch (error) {
+        this.sent.delete(url);
+        throw error;
+      }
+      service.notify(project.id, [task.id]);
+      this.see(project.id, task.id, await forge.pullRequest(repo, url), url, "approved");
+    } finally {
+      this.merging.delete(url);
     }
-    service.notify(project.id, [task.id]);
-    this.see(project.id, task.id, await forge.pullRequest(repo, url), url, "approved");
   }
 
   /** A person merges an approved pull request from the app. */

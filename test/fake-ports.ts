@@ -16,6 +16,29 @@ export class FakeWorld {
   deleted: string[] = [];
   answered: { session: string; requestId: string; allow: boolean }[] = [];
   forgeProblem: string | null = null;
+  /** The URLs of every batched look at pull requests. */
+  asked: string[][] = [];
+  /** Run while a batched look is under way, after its answer is fixed. */
+  meanwhile: (() => Promise<void> | void) | null = null;
+  /** Thrown by the next batched looks. */
+  down: Error | null = null;
+  /** Batched looks for which this is true hang until released, with their answer fixed. */
+  holds: ((urls: string[]) => boolean) | null = null;
+  held: (() => void)[] = [];
+  /** Run when a merge is called, before the forge does it. */
+  duringMerge: (() => Promise<void>) | null = null;
+  /** Run once by the next single look, which it may make fail. */
+  duringLookup: (() => Promise<void>) | null = null;
+  /** Run by the next prompt sent to an agent, which it may make fail. */
+  duringSend: (() => Promise<void>) | null = null;
+  /** Run by the next cancel of an agent. */
+  duringCancel: (() => Promise<void>) | null = null;
+  /** The forge accepts merges but does not show them yet. */
+  mergeStaysOpen = false;
+  release(): void {
+    this.holds = null;
+    for (const go of this.held.splice(0)) go();
+  }
   notPushed: string | null = null;
   /** Steps that throw: before doing anything, or after the effect happened. */
   failures = new Map<string, "before" | "after">();
@@ -47,19 +70,26 @@ export class FakeWorld {
           lastActivityAt: null,
         });
       }),
-    send: async (session, text) =>
+    send: async (session, text) => {
+      const { duringSend } = this;
+      this.duringSend = null;
+      await duringSend?.();
       this.step("send", () => {
         const agent = this.agents.get(session)!;
         agent.inbox.push(text);
         agent.state = "working";
         agent.lastActivityAt = null;
-      }),
+      });
+    },
     answerPermission: async (session, requestId, allow) => {
       this.answered.push({ session, requestId, allow });
       this.agents.get(session)!.permission = null;
     },
     limit: async (session) => this.limits.get(session) ?? null,
     cancel: async (session) => {
+      const { duringCancel } = this;
+      this.duringCancel = null;
+      await duringCancel?.();
       this.cancelled.push(session);
       const agent = this.agents.get(session);
       if (agent) agent.state = "idle";
@@ -91,13 +121,15 @@ export class FakeWorld {
     startPoint: async (_, base) => `origin/${base}`,
     unpushed: async () => this.notPushed,
     headOf: async () => this.head,
-    merge: async (_, url, method, sha) =>
+    merge: async (_, url, method, sha) => {
+      await this.duringMerge?.();
       this.step("merge", () => {
         const pr = this.prs.get(url)!;
         if (pr.sha !== sha) throw new Error("Head branch was modified");
-        pr.state = "merged";
+        if (!this.mergeStaysOpen) pr.state = "merged";
         this.merged.push({ url, method, sha });
-      }),
+      });
+    },
     // Like git's lease: only at the commit given.
     deleteBranch: async (_, branch, sha) => {
       if ([...this.prs.values()].find((pr) => pr.head === branch)?.sha !== sha) return;
@@ -105,9 +137,24 @@ export class FakeWorld {
       this.deleted.push(branch);
     },
     pullRequest: async (_, url) => {
+      const { duringLookup } = this;
+      this.duringLookup = null;
+      await duringLookup?.();
       const pr = this.prs.get(url);
       if (!pr) throw new Error(`No pull request ${url}`);
       return pr;
+    },
+    pullRequests: async (repo, urls) => {
+      this.asked.push(urls);
+      this.step("pullRequests", () => {});
+      if (this.down) throw this.down;
+      const each = urls.map(async (url) => [url, await this.forge.pullRequest(repo, url).catch((e: Error) => e)] as const);
+      const answer = new Map((await Promise.all(each)).map(([url, pr]) => [url, pr instanceof Error ? pr : { ...pr }]));
+      const { meanwhile } = this;
+      this.meanwhile = null;
+      await meanwhile?.();
+      if (this.holds?.(urls)) await new Promise<void>((resolve) => this.held.push(resolve));
+      return answer;
     },
     diff: async (_, url) => `diff of ${url}`,
     close: async (_, url) => void (this.prs.get(url)!.state = "closed"),

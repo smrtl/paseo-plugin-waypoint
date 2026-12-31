@@ -166,9 +166,20 @@ async function simulate(seed: number) {
     }
   };
 
+  // Some polls answer late, with what was so when they were asked.
+  world.holds = () => rng.chance(0.25);
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  /** Lets the late polls answer. */
+  const answerPolls = async () => {
+    for (const go of world.held.splice(0)) go();
+    await settle();
+  };
+
   const tick = async (after: number) => {
     clock += after;
     await engine.tick();
+    await settle();
+    if (!world.held.length) await engine.polled();
   };
 
   const events: [weight: number, run: () => unknown][] = [
@@ -295,9 +306,20 @@ async function simulate(seed: number) {
       },
     ],
     [
+      10,
+      async () => {
+        if (!world.held.length) return;
+        note("late polls answer");
+        await answerPolls();
+      },
+    ],
+    [
       4,
-      () => {
+      async () => {
         note("restart");
+        // What was on its way reaches an engine that has shut down.
+        await engine.idle();
+        await answerPolls();
         build();
       },
     ],
@@ -352,6 +374,8 @@ async function simulate(seed: number) {
   // The trouble stops, people answer and agents behave: everything has to finish.
   note("--- recovery");
   world.failures.clear();
+  world.holds = null;
+  await answerPolls();
   engine!.start(projectId);
   const open = () => tasks().filter((t) => t.status !== "done" && t.status !== "cancelled");
   for (let round = 0; round < 150 && open().length && !violations.length; round++) {

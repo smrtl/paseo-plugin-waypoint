@@ -59,6 +59,9 @@ export interface PullRequest {
   behind: boolean;
 }
 
+/** The forge could not be reached or did not answer in time, which is likely to pass soon. */
+export class Unreachable extends Error {}
+
 export interface Forge {
   /** Why pull requests of this repository cannot be used right now, or null. */
   problem(repo: string): Promise<string | null>;
@@ -75,6 +78,11 @@ export interface Forge {
   /** Deletes the branch here and on the remote, unless it has moved past that commit. */
   deleteBranch(repo: string, branch: string, sha: string): Promise<void>;
   pullRequest(repo: string, url: string): Promise<PullRequest>;
+  /**
+   * The same for many at once, which costs the forge far less. Each URL maps to its pull request,
+   * or to why it could not be read, so that a failure for some does not lose the rest.
+   */
+  pullRequests(repo: string, urls: string[]): Promise<Map<string, PullRequest | Error>>;
   /** Null when it is too large to get. */
   diff(repo: string, url: string): Promise<string | null>;
   close(repo: string, url: string): Promise<void>;
