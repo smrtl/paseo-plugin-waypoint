@@ -2440,11 +2440,13 @@ describe("cleaning up on the forge", () => {
 
   it("keeps showing one failure when something else of the task succeeds", async () => {
     failing(new Error("Not allowed"));
-    world.archiveRefusal = "Busy";
     await cancelAndClose();
+    // Still ending its turn, so its workspace is archived only later, while closing waits for a retry.
+    vi.spyOn(world.ports.runtime, "cancel").mockResolvedValue();
     await tick();
-    world.archiveRefusal = null;
-    await tick(MINUTE);
+    expect(service.pendingEffects().map((p) => p.effect.type)).toEqual(["close_pr", "archive_workspace"]);
+    for (const agent of world.agents.values()) agent.state = "idle";
+    await tick(5000);
     expect(service.pendingEffects().map((p) => p.effect.type)).toEqual(["close_pr"]);
     expect(engine.status(projectId).errors).toEqual([{ key: "PRJ-1", message: "Not allowed" }]);
   });
