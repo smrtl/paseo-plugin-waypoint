@@ -977,13 +977,22 @@ export class Engine {
     try {
       const repo = await this.repositoryOf(project);
       const base = await this.baseOf(project, repo);
-      if (!(await workspaces.get(attachment.workspace))) {
+      const developing = attachment.role === "developer";
+      const kept = await workspaces.get(attachment.workspace);
+      // It may have been a reviewer's, which can be on a branch of another name.
+      if (kept?.directory && developing) {
+        await this.deps.git.takeBranch(repo, branch, await this.formerDirectories(task), kept.directory);
+      }
+      if (!kept) {
         const github = this.route(project) === "github";
         const remote = github ? null : this.remoteOf(project);
         const existing = github
           ? await forge.branchExists(repo, branch)
           : await this.deps.git.branchExists(repo, branch, remote);
         if (!existing) await this.requirePublished(project, repo, base);
+        // Paseo would otherwise make a branch of another name. A reviewer can do with that, and the
+        // developer it hands back to may still have the branch.
+        else if (developing) await this.deps.git.takeBranch(repo, branch, await this.formerDirectories(task));
         await workspaces.create({
           id: attachment.workspace,
           projectId: project.paseoProjectId,
@@ -1038,6 +1047,14 @@ export class Engine {
     const stopped = this.stops.get(project.id) !== stops;
     if (stopped) this.run(project.id, (s, c) => stopRun(s, c, id));
     else if (now.attention || moved) await runtime.cancel(attachment.session);
+  }
+
+  /** Where agents worked on a task before, as far as those workspaces are still there. */
+  private async formerDirectories(task: Task): Promise<string[]> {
+    const { sessions, attachment } = task.execution!;
+    const ids = new Set(sessions.flatMap((s) => (s.workspace && s.workspace !== attachment?.workspace ? [s.workspace] : [])));
+    const found = await Promise.all([...ids].map((id) => this.deps.workspaces.get(id)));
+    return found.flatMap((w) => (w?.directory ? [w.directory] : []));
   }
 
   /**

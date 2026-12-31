@@ -453,3 +453,55 @@ describe("the check command", () => {
     expect(existsSync(join(tree, "late"))).toBe(false);
   });
 });
+
+describe("taking a task's branch", () => {
+  const on = (cwd: string) => run(cwd, "branch", "--show-current");
+  const other = () => {
+    const path = join(dir, "other");
+    run(repo, "worktree", "add", "-q", "-b", "task-1", path, "task");
+    return path;
+  };
+
+  it("lets it go in a former workspace, whose changes stay", async () => {
+    commit(tree, "b", "two\n");
+    write(tree, "a", "unfinished\n");
+    await git.takeBranch(repo, "task", [tree]);
+    expect(on(tree)).toBe("");
+    expect(read(tree, "a")).toBe("unfinished\n");
+    run(repo, "worktree", "add", "-q", join(dir, "next"), "task");
+  });
+
+  it("does nothing where the branch is free or in place", async () => {
+    await git.takeBranch(repo, "task", [], tree);
+    expect(on(tree)).toBe("task");
+    run(tree, "switch", "-q", "--detach");
+    await git.takeBranch(repo, "task", []);
+  });
+
+  it("leaves a person's checkout alone", async () => {
+    await expect(git.takeBranch(repo, "task", [join(dir, "gone")])).rejects.toThrow(NeedsPerson);
+    expect(on(tree)).toBe("task");
+  });
+
+  it("moves it to a workspace that is on another", async () => {
+    const path = other();
+    const head = commit(tree, "b", "two\n");
+    await git.takeBranch(repo, "task", [tree], path);
+    expect([on(path), run(path, "rev-parse", "HEAD")]).toEqual(["task", head]);
+  });
+
+  it("takes along commits made there under another name", async () => {
+    const path = other();
+    const head = commit(path, "b", "two\n");
+    await git.takeBranch(repo, "task", [tree], path);
+    expect([on(path), run(repo, "rev-parse", "task")]).toEqual(["task", head]);
+  });
+
+  it("changes nothing where the two have diverged", async () => {
+    const path = other();
+    commit(path, "b", "two\n");
+    commit(tree, "c", "three\n");
+    await expect(git.takeBranch(repo, "task", [tree], path)).rejects.toThrow(NeedsPerson);
+    expect([on(tree), on(path)]).toEqual(["task", "task-1"]);
+  });
+});

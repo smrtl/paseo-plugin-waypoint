@@ -1,12 +1,15 @@
 // A host, forge and agents that live in memory, with a switch to fail any step.
 import type { Observation } from "../shared/core/engine";
+import { NeedsPerson } from "../shared/core/engine-ports";
 import type { AgentRuntime, Forge, Git, PullRequest, Remote, UsageLimit, Workspaces } from "../shared/core/engine-ports";
 
 type Seen = Omit<Observation, "idleSince">;
 
 export class FakeWorld {
   agents = new Map<string, Seen & { workspace: string; inbox: string[] }>();
-  spaces = new Map<string, { branch: string; base: string; existing: boolean; archived: boolean }>();
+  /** `on` is the branch checked out, null for none. */
+  spaces = new Map<string, { branch: string; base: string; existing: boolean; archived: boolean; on: string | null }>();
+  private holder = (branch: string) => [...this.spaces].find(([, s]) => !s.archived && s.on === branch);
   branches = new Set<string>();
   prs = new Map<string, PullRequest>();
   cancelled: string[] = [];
@@ -119,7 +122,9 @@ export class FakeWorld {
     create: async ({ id, branch, base, existing }) =>
       this.step("workspace", () => {
         this.branches.add(branch);
-        this.spaces.set(id, { branch, base, existing, archived: false });
+        // As Paseo does for a branch that is checked out elsewhere.
+        const on = this.holder(branch) ? `${branch}-1` : branch;
+        this.spaces.set(id, { branch, base, existing, archived: false, on });
       }),
     archive: async (id) => {
       if (this.archiveRefusal) return this.archiveRefusal;
@@ -185,6 +190,14 @@ export class FakeWorld {
     uncommitted: async () => this.notCommitted,
     headOf: async () => this.head,
     tip: async () => this.head,
+    takeBranch: async (_, branch, own, directory) => {
+      const [id, space] = this.holder(branch) ?? [];
+      if (space && `/work/${id}` !== directory) {
+        if (!own.includes(`/work/${id}`)) throw new NeedsPerson(`${branch} is checked out in /work/${id}`);
+        space.on = null;
+      }
+      if (directory) this.spaces.get(directory.slice("/work/".length))!.on = branch;
+    },
     state: async () => ({ ...this.branchState }),
     merge: async (_, input) => {
       await this.duringMerge?.();

@@ -1,6 +1,6 @@
 // Git on the daemon machine, for projects whose work is merged without pull requests.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { NeedsPerson, Unreachable, type Git, type Remote } from "../../shared/core/engine-ports";
 import { isUnreachable } from "./github";
@@ -392,6 +392,33 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
       const found = await commitAt(repo, `refs/heads/${branch}`);
       if (!found) throw new Error(`There is no branch ${branch}`);
       return found;
+    },
+
+    async takeBranch(repo, branch, own, directory) {
+      const real = (path: string) => realpath(path).catch(() => path);
+      const holder = await checkoutOf(repo, branch);
+      if (holder) {
+        const at = await real(holder);
+        if (directory && at === (await real(directory))) return;
+        if (!(await Promise.all(own.map(real))).includes(at)) {
+          throw new NeedsPerson(`${branch} is checked out in ${holder}. Switch that to another branch, or remove the worktree, then try again`);
+        }
+      }
+      // Asked before anything is changed.
+      let args: string[] | null = null;
+      if (directory) {
+        const [here, tip] = [await git(directory, "rev-parse", "HEAD"), await commitAt(repo, `refs/heads/${branch}`)];
+        if (tip && (await isAncestor(repo, here, tip))) args = ["switch", branch];
+        // Work done here under another name is the branch's too.
+        else if (!tip || (await isAncestor(repo, tip, here))) args = ["switch", "-C", branch];
+        else throw new NeedsPerson(`${directory} has commits that ${branch} lacks, and the other way round. Merge them, then try again`);
+      }
+      const change = async (where: string, ...how: string[]) => {
+        const result = await ran("git", how, where).catch((error: Error) => ({ code: 1, stdout: "", stderr: error.message }));
+        if (result.code) throw new NeedsPerson(`${branch} could not be moved to the task's workspace, in ${where}: ${result.stderr || result.stdout}`);
+      };
+      if (holder) await change(holder, "switch", "--detach");
+      if (args) await change(directory!, ...args);
     },
 
     async state(repo, { base, branch, remote, head }) {

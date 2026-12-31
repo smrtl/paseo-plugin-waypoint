@@ -231,6 +231,18 @@ describe("attention", () => {
     expect(retry(w.state, w.ctx(), "A").ok).toBe(allowed);
   });
 
+  it.each(["merge_failed", "other"] as const)("an answer to %s on an approved task goes to the developer", (reason) => {
+    const w = new World();
+    w.started("A", "in_review", {
+      verdict: "approved",
+      rounds: 2,
+      patch: { attention: { reason, message: "m", raisedBy: { kind: "engine" }, since: "now" } },
+    });
+    w.run(answer(w.state, w.ctx(), "A", "Rename it"));
+    expect(w.get("A")).toMatchObject({ status: "in_progress", attention: null });
+    expect(w.get("A").execution).toMatchObject({ reviewRounds: 0, currentReview: null });
+  });
+
   it("send back to rework restarts the loop and needs a comment", () => {
     const w = new World();
     w.started("A", "in_review", {

@@ -130,6 +130,12 @@ export interface Git {
   uncommitted(directory: string, base: string, branch: string): Promise<string | null>;
   headOf(directory: string): Promise<string>;
   tip(repo: string, branch: string): Promise<string>;
+  /**
+   * Frees the branch for a developer, as git has it checked out in one directory at most. Of the
+   * directories in `own` it is let go, with their files as they are; any other is a person's to deal
+   * with. With `directory`, the branch is then checked out there, with the commits made there.
+   */
+  takeBranch(repo: string, branch: string, own: string[], directory?: string): Promise<void>;
   /** `head` is the commit that counts as merged, by default the tip. */
   state(repo: string, input: { base: string; branch: string; remote: string | null; head?: string }): Promise<BranchState>;
   /**

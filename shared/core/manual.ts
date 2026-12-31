@@ -139,7 +139,10 @@ export function flag(state: State, ctx: Context, id: string, message: string): R
   });
 }
 
-/** Answer and resume: the status does not change. */
+/**
+ * Answer and resume. The status does not change, except that an approved task goes back to the
+ * developer: nobody else would read the answer, and it would be merged without it.
+ */
 export function answer(state: State, ctx: Context, id: string, text: string): Result {
   return apply(state, ctx, (draft) => {
     const task = find(draft, id);
@@ -150,7 +153,8 @@ export function answer(state: State, ctx: Context, id: string, text: string): Re
     if (!text.trim()) fail("invalid", "An answer needs text");
     draft.comment(id, { type: "comment", text });
     clearAttention(draft, id);
-    if (reason === "max_rounds") draft.edit(id).execution!.reviewRounds = 0;
+    if (task.execution?.currentReview?.verdict === "approved") restartWork(draft, id);
+    else if (reason === "max_rounds") draft.edit(id).execution!.reviewRounds = 0;
   });
 }
 
@@ -181,11 +185,16 @@ export function sendBackToRework(state: State, ctx: Context, id: string, text: s
     if (!text.trim()) fail("invalid", "A comment is required");
     draft.comment(id, { type: "comment", text });
     clearAttention(draft, id);
-    const execution = draft.edit(id).execution!;
-    execution.reviewRounds = 0;
-    execution.currentReview = null;
-    moveTo(draft, id, "in_progress");
+    restartWork(draft, id);
   });
+}
+
+/** Drops the review and hands the task to the developer, with all its rounds ahead again. */
+function restartWork(draft: Draft, id: string): void {
+  const execution = draft.edit(id).execution!;
+  execution.reviewRounds = 0;
+  execution.currentReview = null;
+  moveTo(draft, id, "in_progress");
 }
 
 export function detach(state: State, ctx: Context, id: string): Result {
