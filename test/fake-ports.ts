@@ -22,6 +22,17 @@ export class FakeWorld {
   meanwhile: (() => Promise<void> | void) | null = null;
   /** Thrown by the next batched looks. */
   down: Error | null = null;
+  /** Batched looks for which this is true hang until released, with their answer fixed. */
+  holds: ((urls: string[]) => boolean) | null = null;
+  held: (() => void)[] = [];
+  /** Run when a merge is called, before the forge does it. */
+  duringMerge: (() => Promise<void>) | null = null;
+  /** The forge accepts merges but does not show them yet. */
+  mergeStaysOpen = false;
+  release(): void {
+    this.holds = null;
+    for (const go of this.held.splice(0)) go();
+  }
   notPushed: string | null = null;
   /** Steps that throw: before doing anything, or after the effect happened. */
   failures = new Map<string, "before" | "after">();
@@ -97,13 +108,15 @@ export class FakeWorld {
     startPoint: async (_, base) => `origin/${base}`,
     unpushed: async () => this.notPushed,
     headOf: async () => this.head,
-    merge: async (_, url, method, sha) =>
+    merge: async (_, url, method, sha) => {
+      await this.duringMerge?.();
       this.step("merge", () => {
         const pr = this.prs.get(url)!;
         if (pr.sha !== sha) throw new Error("Head branch was modified");
-        pr.state = "merged";
+        if (!this.mergeStaysOpen) pr.state = "merged";
         this.merged.push({ url, method, sha });
-      }),
+      });
+    },
     // Like git's lease: only at the commit given.
     deleteBranch: async (_, branch, sha) => {
       if ([...this.prs.values()].find((pr) => pr.head === branch)?.sha !== sha) return;
@@ -124,6 +137,7 @@ export class FakeWorld {
       const { meanwhile } = this;
       this.meanwhile = null;
       await meanwhile?.();
+      if (this.holds?.(urls)) await new Promise<void>((resolve) => this.held.push(resolve));
       return answer;
     },
     diff: async (_, url) => `diff of ${url}`,

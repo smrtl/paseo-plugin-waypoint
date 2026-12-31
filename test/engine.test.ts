@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { batchQuery, diffTooLarge, isUnreachable, readBatch, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
@@ -49,6 +49,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   storage.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -60,9 +61,15 @@ const add = (title: string) =>
 const task = (id: string): Task => service.getTask(id);
 const attached = (id: string) => task(id).execution!.attachment!;
 const agentOf = (id: string) => world.agents.get(attached(id).session)!;
+/** A pass and the polls it starts, and the pass their results then wake, as the plugin's loop does. */
 const tick = async (after = 0) => {
   clock += after;
+  const asked = world.asked.length;
   await engine.tick();
+  await engine.polled();
+  if (world.asked.length === asked) return;
+  await engine.tick();
+  await engine.polled();
 };
 /** The agent ends its turn and the engine sees it. */
 const finishTurn = async (id: string) => {
@@ -1504,6 +1511,168 @@ describe("asking GitHub about many pull requests", () => {
 
   it("fails as a whole when there is no answer", () => {
     expect(() => readBatch({ errors: [{ message: "API rate limit exceeded" }] }, 1)).toThrow(/rate limit/);
+  });
+});
+
+describe("polling beside the engine pass", () => {
+  /** Lets everything that does not wait on a held look run its course. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  /** A pass that does not wait for the polls, as one of them hangs. */
+  const pass = async (after = 0) => {
+    clock += after;
+    await engine.tick();
+    await settle();
+  };
+
+  const approved = async (mergeMode: "auto" | "manual", head = "c1") => {
+    settings({ mergeMode, maxAgents: 2 });
+    const id = add("a");
+    await tick();
+    const url = await openPr(id);
+    world.head = head;
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    await engine.submitReview(attached(id).session, "approved", []);
+    return { id, url, pr: world.prs.get(url)! };
+  };
+  const errors = () => engine.status(projectId).errors;
+
+  it("starts agents and merges while a poll hangs", async () => {
+    const { id, url } = await approved("auto");
+    // Polled at the approval, while the reviewer is still at work.
+    await tick();
+    world.holds = () => true;
+    await pass(MINUTE);
+    expect(world.held).toHaveLength(1);
+    const other = add("b");
+    agentOf(id).state = "idle";
+    await pass(1000);
+    expect(world.merged).toMatchObject([{ url }]);
+    expect(task(id).status).toBe("done");
+    expect(task(other).status).toBe("in_progress");
+    expect(agentOf(other).inbox).toHaveLength(1);
+    world.release();
+    await engine.polled();
+  });
+
+  it("completes another project's task while one project's poll hangs", async () => {
+    const other = service.createProject(person, { paseoProjectId: "q", name: "Q", prefix: "QRS" }).id;
+    engine.start(other);
+    settings({ maxAgents: 1 });
+    const a = add("a");
+    const b = service.execute(other, person, (s, c) => createTask(s, c, { title: "b", status: "todo" })).changes.tasks[0].id;
+    await tick();
+    const [first, second] = [await openPr(a), await openPr(b)];
+    world.holds = (urls) => urls.includes(first);
+    world.prs.get(second)!.state = "merged";
+    await pass(MINUTE);
+    await pass();
+    expect(world.held).toHaveLength(1);
+    expect(task(b).status).toBe("done");
+    world.release();
+    await engine.polled();
+  });
+
+  it("starts no second poll for a project while one is running", async () => {
+    await approved("manual");
+    await tick();
+    world.holds = () => true;
+    world.asked = [];
+    for (let i = 0; i < 4; i++) await pass(MINUTE);
+    expect(world.asked).toHaveLength(1);
+    world.release();
+    await engine.polled();
+  });
+
+  it("does not let a poll answered during a merge withdraw the approval", async () => {
+    const { id, pr } = await approved("manual");
+    await finishTurn(id);
+    world.duringMerge = async () => {
+      pr.conflict = true;
+      await tick(MINUTE);
+      expect(task(id)).toMatchObject({ status: "in_review", execution: { currentReview: { verdict: "approved" } } });
+      pr.conflict = false;
+    };
+    await engine.mergeNow(id);
+    expect(task(id).status).toBe("done");
+  });
+
+  it("sends the task back for a conflict found after the forge accepted the merge", async () => {
+    const { id, pr } = await approved("manual");
+    await finishTurn(id);
+    world.mergeStaysOpen = true;
+    await engine.mergeNow(id);
+    // The poll that the merge's own pass started.
+    await engine.polled();
+    pr.conflict = true;
+    await tick(MINUTE);
+    expect(task(id)).toMatchObject({ status: "in_progress" });
+  });
+
+  it.each(["a success", "an error"])("drops %s that is older than a direct lookup", async (what) => {
+    const { id, url, pr } = await approved("manual");
+    await finishTurn(id);
+    if (what === "a success") pr.conflict = true;
+    else world.prs.delete(url);
+    world.holds = () => true;
+    await pass(MINUTE);
+    expect(world.held).toHaveLength(1);
+    world.prs.set(url, pr);
+    Object.assign(pr, { conflict: false, checks: "pending" });
+    await expect(engine.mergeNow(id)).rejects.toThrow(/pending/);
+    world.release();
+    await engine.polled();
+    expect(task(id)).toMatchObject({ status: "in_review", execution: { currentReview: { verdict: "approved" } } });
+    expect(errors()).toEqual([]);
+  });
+
+  it("looks directly before taking an older commit for one pushed after the approval", async () => {
+    // The poll at the approval does not show the reviewed commit yet.
+    const { id, pr } = await approved("auto", "c2");
+    await tick();
+    pr.sha = "c2";
+    await finishTurn(id);
+    await tick();
+    expect(world.merged).toMatchObject([{ sha: "c2" }]);
+    expect(task(id).status).toBe("done");
+    // The developer and one reviewer: nobody was asked to review it again.
+    expect(task(id).execution!.sessions.map((s) => s.role)).toEqual(["developer", "reviewer"]);
+  });
+
+  it("shuts down while a poll hangs, and leaves its answer alone", async () => {
+    const { pr } = await approved("manual");
+    await tick();
+    pr.state = "merged";
+    world.holds = () => true;
+    await pass(MINUTE);
+    await engine.idle();
+    world.asked = [];
+    await pass(MINUTE);
+    expect(world.asked).toEqual([]);
+    const touched = [vi.spyOn(service, "execute"), vi.spyOn(service, "notify"), vi.spyOn(service, "listTasks")];
+    const logged = vi.spyOn(console, "error");
+    storage.close();
+    world.release();
+    await engine.polled();
+    await settle();
+    for (const spy of [...touched, logged]) expect(spy).not.toHaveBeenCalled();
+    storage = openSqlite(join(dir, "waypoint.db"));
+  });
+
+  it("copes with its project being deleted midway", async () => {
+    const { id, pr } = await approved("manual");
+    await finishTurn(id);
+    pr.state = "merged";
+    world.holds = () => true;
+    await pass(MINUTE);
+    run((s, c) => detach(s, c, id));
+    service.archiveProject(person, projectId);
+    service.deleteProject(projectId);
+    const logged = vi.spyOn(console, "error");
+    world.release();
+    await engine.polled();
+    expect(logged).not.toHaveBeenCalled();
   });
 });
 

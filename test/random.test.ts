@@ -169,6 +169,7 @@ async function simulate(seed: number) {
   const tick = async (after: number) => {
     clock += after;
     await engine.tick();
+    await engine.polled();
   };
 
   const events: [weight: number, run: () => unknown][] = [
