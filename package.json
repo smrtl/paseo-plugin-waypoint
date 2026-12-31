@@ -1,6 +1,6 @@
 {
   "name": "paseo-plugin-waypoint",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "A task board for Paseo that takes your specced tasks to merged pull requests.",
   "license": "MIT",
   "repository": {
