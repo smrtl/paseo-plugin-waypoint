@@ -4,6 +4,8 @@
 
 A [Paseo](https://paseo.sh) plugin that is a task manager with an autopilot. Plan your work on a board that you and your agents share, with a backlog, priorities, dependencies and sub-tasks. Once a feature is specced, developer and reviewer agents take each task to a merged pull request, and ask when they need you.
 
+**One conversation to plan, Waypoint to build.** Work out the spec with one agent, ideally on your strongest model, and have it create the tasks. Waypoint builds them while you keep planning.
+
 - **Code runs the show.** A deterministic state machine picks the next task, starts the agents and handles the review rounds. No model decides what happens next.
 - **A worktree for every task.** Agents work apart from each other and from your checkout, so a task that waits for you need not hold up the rest.
 - **Done means merged.** An agent cannot mark its own work finished.

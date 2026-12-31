@@ -1,11 +1,19 @@
 **You write the spec. Waypoint ships it.**
 
-Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real board, with a backlog, priorities, dependencies and sub-tasks. When a feature is specced, press **Start**: Paseo agents develop and review it, one pull request per task, and you step in when you are needed.
+Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real board, with a backlog, priorities, dependencies and sub-tasks. Spec a feature with your agent, then press **Start**: Paseo agents develop and review it, one pull request per task, and you step in when you are needed.
+
+## One conversation to plan, Waypoint to build
+
+Talk to one agent about what you need, ideally on your strongest model. Work out the spec together: what it should do, what is out of scope, how you will know it works. It turns that into tasks in Waypoint, with acceptance criteria and dependencies, one pull request each.
+
+You look over the plan and move what is ready to **To Do**, or tell the agent to. From there Waypoint implements and reviews each task, in dependency and priority order, and asks when it needs you.
+
+Keep talking while it runs. Spec the next feature, add tasks, change priorities. You plan ahead while the queue builds.
 
 ## A tracker you will want to use
 
 - **Board, backlog and inbox** across all your projects, with priorities, labels, dependencies and sub-tasks.
-- **Shared with your agents.** Ask one to break a feature into tasks with acceptance criteria. Agents can also propose follow-ups, which you accept or dismiss.
+- **Follow-ups from your agents.** An agent can propose work it noticed, which you accept or dismiss.
 - **Useful without automation.** Projects start paused. Run one step of one task by hand whenever you like.
 
 ## What Waypoint does differently
@@ -28,7 +36,7 @@ Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real
 
 ## How it works
 
-1. **Spec.** Write tasks, or have an agent draft them. Move the ready ones to **To Do**.
+1. **Spec.** Plan with your agent, or write tasks yourself. Move the ready ones to **To Do**.
 2. **Start.** Each task gets its own worktree and branch. A developer agent does the work and opens a pull request.
 3. **Review.** A reviewer agent approves it or sends it back with findings. By default, minor findings from the first review are fixed too.
 4. **Merge.** You merge with one click, or let Waypoint merge approved pull requests once checks pass.
