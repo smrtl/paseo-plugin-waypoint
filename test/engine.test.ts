@@ -1610,6 +1610,46 @@ describe("polling beside the engine pass", () => {
     expect(task(id)).toMatchObject({ status: "in_progress" });
   });
 
+  it("records no merge failure on a task a poll sent back while the merge was looking", async () => {
+    const { id, pr } = await approved("auto");
+    await tick();
+    pr.conflict = true;
+    world.holds = () => true;
+    await pass(MINUTE);
+    pr.conflict = false;
+    world.duringLookup = async () => {
+      world.release();
+      await engine.polled();
+      expect(task(id).status).toBe("in_progress");
+      throw new Error("lookup failed");
+    };
+    agentOf(id).state = "idle";
+    await pass(1000);
+    expect(world.duringLookup).toBeNull();
+    expect(task(id)).toMatchObject({ status: "in_progress", execution: { engine: { nextRetryAt: null } } });
+    expect(world.merged).toEqual([]);
+  });
+
+  it("does nothing more to tasks a poll finishes while the pass is acting on them", async () => {
+    settings({ maxOpenTasks: 2, maxAgents: 2 });
+    const ids = [add("a"), add("b")];
+    await tick();
+    await tick();
+    for (const id of ids) world.prs.get(await openPr(id))!.state = "merged";
+    world.holds = () => true;
+    await pass(MINUTE);
+    // Both have gone quiet. The poll answers while the first is being cancelled.
+    for (const id of ids) agentOf(id).lastActivityAt = clock - 60 * MINUTE;
+    world.duringCancel = async () => {
+      world.release();
+      await engine.polled();
+    };
+    await pass();
+    expect(world.duringCancel).toBeNull();
+    for (const id of ids) expect(task(id)).toMatchObject({ status: "done", attention: null });
+    expect(errors()).toEqual([]);
+  });
+
   it.each(["a success", "an error"])("drops %s that is older than a direct lookup", async (what) => {
     const { id, url, pr } = await approved("manual");
     await finishTurn(id);

@@ -207,6 +207,10 @@ export class Engine {
       // An earlier action may have found the preset's limit.
       const task = WORK.has(action.type) && service.listTasks(projectId).find((t) => t.id === action.taskId);
       if (task && this.presetHold(fresh, task)) continue;
+      // Polls and people do not wait for the pass. What was decided for a task that has moved on
+      // since is left for the next pass to decide again.
+      const decided = tasks.find((t) => t.id === action.taskId);
+      if (decided && this.movedOn(projectId, decided)) continue;
       try {
         await this.perform(fresh, action);
       } catch (error) {
@@ -215,6 +219,21 @@ export class Engine {
       }
     }
     return freed;
+  }
+
+  /** Whether a task is no longer where it was: its status, what it waits for, its agent or review. */
+  private movedOn(projectId: string, before: Task): boolean {
+    const where = (t: Task) =>
+      JSON.stringify([
+        t.status,
+        t.attention?.reason,
+        t.execution?.attachment?.session,
+        t.execution?.prUrl,
+        t.execution?.currentReview?.round,
+        t.execution?.currentReview?.verdict,
+      ]);
+    const now = this.deps.service.listTasks(projectId).find((t) => t.id === before.id);
+    return !now || where(now) !== where(before);
   }
 
   private projectNow(id: string): ProjectRecord | undefined {
@@ -336,8 +355,10 @@ export class Engine {
         try {
           await runtime.cancel(attachment.session);
         } catch (error) {
+          if (this.movedOn(project.id, task)) return;
           return this.fail(project.id, id, "agent", message(error));
         }
+        if (this.movedOn(project.id, task)) return;
         return this.run(project.id, (s, c) => recordCutOff(s, c, id));
       case "reconcile":
         return this.run(project.id, (s, c) => reconcileReview(s, c, id));
@@ -356,6 +377,7 @@ export class Engine {
         );
       case "stalled":
         if (attachment) await runtime.cancel(attachment.session);
+        if (this.movedOn(project.id, task)) return;
         return this.run(project.id, (s, c) =>
           escalate(s, c, id, "stalled", "The agent showed no activity for too long, so its turn was cancelled"),
         );
@@ -466,7 +488,9 @@ export class Engine {
   }
 
   private async prompt(project: ProjectRecord, id: string, kind: "resume" | "nudge", text: string) {
-    const session = this.deps.service.getTask(id).execution!.attachment!.session;
+    // The task may have lost its agent while this action was on its way.
+    const session = this.deps.service.getTask(id).execution?.attachment?.session;
+    if (!session) return;
     // Recorded first: if sending is interrupted, the idle agent is reminded later.
     this.run(project.id, (s, c) => markPrompted(s, c, id, kind));
     this.idleSince.delete(session);
@@ -842,7 +866,11 @@ export class Engine {
         try {
           await this.merge(project, task, false);
         } catch (error) {
-          this.fail(project.id, task.id, "merge", message(error));
+          // A poll or a person may have sent it back meanwhile, and then this is not the rework's failure.
+          const now = service.listTasks(project.id).find((t) => t.id === task.id);
+          if (now && this.approved(now) && now.execution!.prUrl === execution!.prUrl) {
+            this.fail(project.id, task.id, "merge", message(error));
+          }
         }
       }
     }

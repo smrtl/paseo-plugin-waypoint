@@ -27,6 +27,10 @@ export class FakeWorld {
   held: (() => void)[] = [];
   /** Run when a merge is called, before the forge does it. */
   duringMerge: (() => Promise<void>) | null = null;
+  /** Run once by the next single look, which it may make fail. */
+  duringLookup: (() => Promise<void>) | null = null;
+  /** Run by the next cancel of an agent. */
+  duringCancel: (() => Promise<void>) | null = null;
   /** The forge accepts merges but does not show them yet. */
   mergeStaysOpen = false;
   release(): void {
@@ -77,6 +81,9 @@ export class FakeWorld {
     },
     limit: async (session) => this.limits.get(session) ?? null,
     cancel: async (session) => {
+      const { duringCancel } = this;
+      this.duringCancel = null;
+      await duringCancel?.();
       this.cancelled.push(session);
       const agent = this.agents.get(session);
       if (agent) agent.state = "idle";
@@ -124,6 +131,9 @@ export class FakeWorld {
       this.deleted.push(branch);
     },
     pullRequest: async (_, url) => {
+      const { duringLookup } = this;
+      this.duringLookup = null;
+      await duringLookup?.();
       const pr = this.prs.get(url);
       if (!pr) throw new Error(`No pull request ${url}`);
       return pr;
