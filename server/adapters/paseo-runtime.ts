@@ -84,7 +84,7 @@ export function paseoRuntime(paseo: Paseo, tools: string[]): PaseoRuntime {
 
     async answerPermission(session, requestId, allow, answers) {
       const asked = answers && (await find(session))?.pendingPermissions.find((p) => p.id === requestId);
-      const sent = answers && asked ? providerAnswers(answers, asked.provider) : answers;
+      const sent = answers && asked ? providerAnswers(answers, asked.provider, asked.metadata) : answers;
       await paseo.agents.ref(session).respondToPermission({
         requestId,
         response: allow

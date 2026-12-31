@@ -46,9 +46,17 @@ describe("questions", () => {
     expect(providerQuestions(asked, "codex")).toHaveLength(2);
   });
 
-  it("leaves empty answers out for OMP alone", () => {
-    expect(providerAnswers({ tests: "", note: "x" }, "omp")).toEqual({ note: "x" });
-    expect(providerAnswers({ tests: "", note: "x" }, "muse")).toEqual({ tests: "", note: "x" });
+  it("leaves empty answers out for OMP forms alone", () => {
+    const answers = { tests: "", note: "x" };
+    expect(providerAnswers(answers, "omp", { extensionUiMethod: "form" })).toEqual({ note: "x" });
+    expect(providerAnswers(answers, "omp", { extensionUiMethod: "input" })).toEqual(answers);
+    expect(providerAnswers(answers, "muse")).toEqual(answers);
+  });
+
+  it("files an answer under the header as sent, but trimmed for OpenCode", () => {
+    const [q] = providerQuestions({ questions: [{ header: "Scope ", question: "a?" }] }, "codex")!;
+    expect(q).toMatchObject({ key: "Scope ", header: "Scope" });
+    expect(providerAnswers({ [q!.key]: "x" }, "opencode")).toEqual({ Scope: "x" });
   });
 
   it("lets optional questions go unanswered", () => {

@@ -1,7 +1,7 @@
 // The questions an agent asks a person, as Paseo's providers send them, and the answers they take back. Pure.
 
 export interface Question {
-  /** What the answer is filed under. */
+  /** What the answer is filed under, spaces and all: providers look it up as they sent it. */
   key: string;
   header: string;
   question: string;
@@ -43,7 +43,7 @@ export function parseQuestions(input: unknown): Question[] | null {
     const distinct = options.filter((o, n) => options.findIndex((other) => other.label === o.label) === n);
     return {
       // Providers file answers by header. One that is shared or absent cannot tell two apart.
-      key: header && headers.indexOf(header) === headers.lastIndexOf(header) ? header : question,
+      key: String(header && headers.indexOf(header) === headers.lastIndexOf(header) ? one.header : one.question),
       header,
       question,
       options: distinct,
@@ -62,12 +62,22 @@ export function providerQuestions(input: unknown, provider: string): Question[] 
   const questions = parseQuestions(input);
   // Claude also takes an answer filed under the question's text. The others go by header alone, and
   // Codex picks the first option of every question it finds no answer for.
-  return questions && (provider === "claude" || questions.every((q) => q.key === q.header)) ? questions : null;
+  const byHeader = questions?.every((q) => q.header && questions.filter((other) => other.header === q.header).length === 1);
+  return provider === "claude" || byHeader ? questions : null;
 }
 
-export function providerAnswers(answers: Record<string, string>, provider: string): Record<string, string> {
-  // OMP keeps a field's default only where there is no answer. Others want every question named.
-  return provider === "omp" ? Object.fromEntries(Object.entries(answers).filter(([, answer]) => answer)) : answers;
+export function providerAnswers(
+  answers: Record<string, string>,
+  provider: string,
+  metadata?: unknown,
+): Record<string, string> {
+  const entries = Object.entries(answers);
+  // OpenCode alone trims a header before looking it up.
+  if (provider === "opencode") return Object.fromEntries(entries.map(([key, answer]) => [key.trim(), answer]));
+  // An OMP form keeps a field's default only where there is no answer. Its other requests, and other
+  // providers, take no answer at all for a refusal.
+  const form = provider === "omp" && record(metadata).extensionUiMethod === "form";
+  return form ? Object.fromEntries(entries.filter(([, answer]) => answer)) : answers;
 }
 
 /** One string per question, the choices of several joined the way Paseo's own question card joins them. */
