@@ -322,7 +322,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         return setStatus(s, c, { id, to, surface: caller.surface, comment: input.comment });
       }),
     "task.permission": async (input, caller) => {
-      await engine.answerPermission(input.key, input.requestId, input.allow);
+      await engine.answerPermission(input.key, input.requestId, input.allow, input.answers, caller.actor);
       return detail(input.key);
     },
     "task.release": (input, caller) => {

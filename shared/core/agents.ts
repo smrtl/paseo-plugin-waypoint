@@ -3,6 +3,7 @@ import { apply, fail, type Context, type Draft, type Result, type State } from "
 import { clearAttention, isMergeFlag, moveTo, raiseAttention, reported, returnToDeveloper } from "./lifecycle";
 import type { AttentionReason, Finding, FindingResponse, Role, Task, Verdict } from "./model";
 import { statusName } from "./model";
+import { inputQuestions, questionsAsMessage, questionsInMessage } from "./questions";
 
 /** Flags that only a person can lift. Any other says the agent is stuck, which a report disproves. */
 const DECISIONS: readonly AttentionReason[] = ["awaiting_merge", "merge_failed", "max_rounds", "pr_closed"];
@@ -117,10 +118,16 @@ export function submitReview(
   });
 }
 
-export function requestInput(state: State, ctx: Context, id: string, message: string): Result {
+export function requestInput(state: State, ctx: Context, id: string, message: string, asked?: unknown[]): Result {
   return apply(state, ctx, (draft) => {
     const task = reporting(draft, id, null);
     if (!message.trim()) fail("invalid", "Say what is needed");
-    raiseAttention(draft, task.id, "question", message);
+    const given = asked?.length
+      ? (inputQuestions(asked) ?? fail("invalid", "Each question needs its own text and header"))
+      : null;
+    const written = questionsInMessage(message);
+    // JSON is no message to read, also where the same was passed properly.
+    const text = written ? questionsAsMessage(given ?? written) : message;
+    raiseAttention(draft, task.id, "question", text, undefined, given ?? written ?? undefined);
   });
 }

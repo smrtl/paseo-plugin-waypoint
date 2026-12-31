@@ -2,6 +2,7 @@
 import { fail, type Draft } from "./change";
 import type { Actor, AttentionReason, Attachment, Role, Status, Task } from "./model";
 import { statusName } from "./model";
+import type { Question } from "./questions";
 
 export const isStarted = (status: Status) => status === "in_progress" || status === "in_review";
 export const isClosed = (status: Status) => status === "done" || status === "cancelled";
@@ -16,12 +17,13 @@ export function raiseAttention(
   reason: AttentionReason,
   message: string,
   raisedBy: Actor = draft.ctx.actor,
+  questions?: Question[],
 ): void {
   const task = draft.edit(id);
   if (task.parentId || !isStarted(task.status)) {
     fail("not_allowed", `${task.key} cannot need input while ${statusName(task.status)}`);
   }
-  task.attention = { reason, message, raisedBy, since: draft.ctx.now };
+  task.attention = { reason, message, raisedBy, since: draft.ctx.now, ...(questions ? { questions } : {}) };
   // A permission request pauses a turn that carries on once answered; anything else ends it.
   if (reason !== "permission") stopAwaiting(task);
   draft.log(id, "attention_raised", `${reason}: ${message}`);

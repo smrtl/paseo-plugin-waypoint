@@ -43,7 +43,7 @@ function openFindings(comments: Comment[]): string {
 const protocol = (route: Route) => `## How to report (Waypoint tools)
 
 - \`request_review\` when the work is complete${route === "github" ? ", committed, pushed and the pull request is recorded" : " and committed"}. End your turn after it.
-- \`request_input\` when you need a person to decide or unblock something. Say exactly what you need, then end your turn.
+- \`request_input\` when you need a person to decide or unblock something. Say exactly what you need, then end your turn. Where there are choices, offer them in its \`questions\`.
 - \`task_propose\` for follow-up work you notice. Do not widen this task.
 - Never merge a pull request and never mark the task done; a person does that.`;
 
@@ -150,7 +150,7 @@ Judge the work against the description and the acceptance criteria, including th
 - \`submit_review\` with your verdict, \`approved\` or \`changes_requested\`, and your findings, each with its own id (F1, F2), severity, location and text. You cannot approve with a blocking finding. End your turn after it.
 - Findings can be sent to the developer to fix even when you approve. List only what is worth changing: no praise, and no remarks that call for no change.
 - If a person asks you for more changes after you approved, call \`submit_review\` again with \`changes_requested\`; do not move the task yourself.
-- \`request_input\` when you cannot judge without a person. Say exactly what you need, then end your turn.
+- \`request_input\` when you cannot judge without a person. Say exactly what you need, then end your turn. Where there are choices, offer them in its \`questions\`.
 - \`task_propose\` for follow-up work worth doing that should not hold this one.
 - Never merge the ${route === "github" ? "pull request" : "branch"}.${input.instructions ? `\n\n## Project instructions\n\n${input.instructions}` : ""}`;
 }

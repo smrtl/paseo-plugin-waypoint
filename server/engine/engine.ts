@@ -40,6 +40,7 @@ import { developerPrompt, nudgePrompt, resumePrompt, reviewerPrompt } from "../.
 import { needsPullRequest, pullRequestEvent, pullRequestReopened, reviewAgain, startMerge } from "../../shared/core/pull-requests";
 import type { Command, Service } from "../../shared/core/service";
 import type { AgentStatus, EngineStatus, MergeState, TaskHold } from "../../shared/views";
+import { isAnswered, toReply } from "../../shared/core/questions";
 
 const PR_POLL_MS = 30_000;
 /** The longest wait before a pull request that cannot be read is tried again. */
@@ -1610,10 +1611,10 @@ export class Engine {
     return `The review of ${task.key} is recorded. End your turn now.`;
   }
 
-  requestInput(session: string, text: string): string {
+  requestInput(session: string, text: string, questions?: unknown[]): string {
     const { projectId, task } = this.taskOf(session);
     this.deps.service.execute(projectId, { kind: "agent", session }, (s, c) =>
-      requestInput(s, c, task.id, text),
+      requestInput(s, c, task.id, text, questions),
     );
     return `${task.key} is waiting for a person. End your turn now.`;
   }
@@ -1649,16 +1650,26 @@ export class Engine {
   // Control
 
   /** Allows or denies the request a person was shown, and no other. */
-  async answerPermission(ref: string, requestId: string, allow: boolean): Promise<void> {
+  async answerPermission(
+    ref: string,
+    requestId: string,
+    allow: boolean,
+    answers?: Record<string, string>,
+    actor: Actor = ENGINE,
+  ): Promise<void> {
     const { service, runtime } = this.deps;
     const { projectId, id } = service.resolve(ref);
     const session = service.getTask(id).execution?.attachment?.session;
     const asked = session ? (await runtime.observe(session)).permission : null;
     if (!session || asked?.id !== requestId) throw new Error("That permission request is no longer waiting");
-    await runtime.answerPermission(session, requestId, allow);
+    if (allow && asked.questions && !isAnswered(asked.questions, answers ?? {})) {
+      throw new Error("Answer every question first");
+    }
+    await runtime.answerPermission(session, requestId, allow, answers);
     const seen = this.observed.get(id);
     if (seen) seen.permission = null;
-    this.run(projectId, (s, c) => permissionAnswered(s, c, id));
+    const reply = allow && asked.questions ? toReply(asked.questions, answers ?? {}) : undefined;
+    service.execute(projectId, actor, (s, c) => permissionAnswered(s, c, id, reply));
   }
 
   /** What the surfaces show of a task's agent beyond its stored state. */

@@ -10,6 +10,8 @@ import { PullRequestRow } from "./links";
 import { confirmation } from "./moves";
 import { attentionColors, shade } from "./colors";
 import { Button, Confirm, Field, IconButton, styles, TextButton } from "./ui";
+import { Questions } from "./questions";
+import { questionsAsMessage, questionsInMessage, toReply } from "../shared/core/questions";
 
 export function since(iso: string): string {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -90,8 +92,8 @@ export function AttentionBox(props: {
   const [cancelling, setCancelling] = useState(false);
   const asked = confirmation(props.task, "cancelled");
   const cancel = (closePr?: boolean) => act("task.set_status", { key, status: "cancelled", closePr });
-  const answerPermission = (allow: boolean) =>
-    act("task.permission", { key, requestId: permission!.id, allow });
+  const answerPermission = (allow: boolean, answers?: Record<string, string>) =>
+    act("task.permission", { key, requestId: permission!.id, allow, answers });
   // A little more air than the default, for text that is read through.
   const spaced = (style: typeof text | typeof muted) => [style, { lineHeight: Math.round((style.fontSize ?? 14) * 1.45) }];
   // A merge done here can be tried again from the same place.
@@ -114,6 +116,12 @@ export function AttentionBox(props: {
   const [replying, setReplying] = useState(false);
   const enterReworks = merging && replying && !underway;
   const asking = attention.reason === "permission";
+  // Asked through Paseo, where the agent waits mid-turn, or reported to Waypoint, which ends the turn.
+  const reported = attention.reason === "question" ? (attention.questions ?? questionsInMessage(attention.message)) : null;
+  const questions = asking ? permission?.questions : (reported ?? undefined);
+  // Left out where the questions below would only say it again.
+  const repeated =
+    !!questions && (asking || !attention.questions || attention.message === questionsAsMessage(questions));
   const highlight = attentionColors(theme, attention).mark;
 
   return (
@@ -133,7 +141,20 @@ export function AttentionBox(props: {
           ) : null}
         </View>
       ) : null}
-      <Text style={spaced(text)}>{attention.message}</Text>
+      {repeated ? null : <Text style={spaced(text)}>{attention.message}</Text>}
+      {questions ? (
+        <Questions
+          key={asking ? permission!.id : attention.since}
+          theme={theme}
+          questions={questions}
+          onSend={(answers) =>
+            asking
+              ? answerPermission(true, answers)
+              : act("task.attention.answer", { key, text: toReply(questions, answers) })
+          }
+          onDismiss={asking ? () => answerPermission(false) : undefined}
+        />
+      ) : null}
       {/* Also under Git in the task's panel; here it is at hand where the merge is decided. */}
       {merging && props.task.prUrl ? <PullRequestRow theme={theme} url={props.task.prUrl} /> : null}
       {asking && permission?.detail ? (
@@ -182,8 +203,8 @@ export function AttentionBox(props: {
             )
           }
         />}
-      {(asking && permission?.answerable) || merging ? <View style={row}>
-        {asking && permission?.answerable ? (
+      {(asking && permission?.answerable && !questions) || merging ? <View style={row}>
+        {asking && permission?.answerable && !questions ? (
           <>
             <Button theme={theme} selected label="Allow" onPress={() => answerPermission(true)} />
             <Button theme={theme} label="Deny" onPress={() => answerPermission(false)} />
