@@ -16,6 +16,8 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
     const choices = CHOICES[key];
     let valid: boolean;
     if (choices) valid = choices.includes(value as string);
+    // Fractions are hours.
+    else if (key === "doneDays") valid = typeof value === "number" && Number.isFinite(value) && value > 0;
     else if (typeof DEFAULT_SETTINGS[key] === "number") {
       valid = Number.isInteger(value) && (value as number) >= (MAY_BE_ZERO.includes(key) ? 0 : 1);
     } else if (key === "branchPattern") {

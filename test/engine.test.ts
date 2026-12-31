@@ -1969,6 +1969,49 @@ describe("running a task by hand", () => {
   });
 });
 
+describe("running past the agent limit", () => {
+  const queue = (id: string) => run((s, c) => setStatus(s, c, { id, to: "in_progress", surface: "ui" }));
+
+  it("starts a queued task when an agent is free", async () => {
+    const [a, b] = [add("a"), add("b")];
+    await tick();
+    queue(b);
+    await tick();
+    expect(task(b).execution?.attachment).toBeFalsy();
+    expect(engine.queued(projectId).get(b)).toEqual({ role: "developer", blocked: null, full: { active: 1, max: 1 } });
+    run((s, c) => setStatus(s, c, { id: a, to: "cancelled", surface: "ui" }));
+    await tick();
+    expect(attached(b)).toMatchObject({ role: "developer", provisioned: true });
+    expect(engine.queued(projectId).size).toBe(0);
+  });
+
+  it("runs it at once when asked, and starts nothing more until under the limit", async () => {
+    const [a, b, c] = [add("a"), add("b"), add("c")];
+    await tick();
+    queue(b);
+    await engine.runNow(b);
+    expect(attached(b)).toMatchObject({ role: "developer", provisioned: true, byHand: true });
+    expect(live()).toHaveLength(2);
+    run((s, ctx) => setStatus(s, ctx, { id: a, to: "cancelled", surface: "ui" }));
+    await tick();
+    expect(task(c).status).toBe("todo");
+  });
+
+  it("starts one agent when asked twice", async () => {
+    const [, b] = [add("a"), add("b")];
+    await tick();
+    queue(b);
+    await Promise.all([engine.runNow(b), engine.runNow(b), tick()]);
+    expect(live()).toHaveLength(2);
+  });
+
+  it("refuses a task that waits for no agent slot", async () => {
+    const [, b] = [add("a"), add("b")];
+    await tick();
+    await expect(engine.runNow(b)).rejects.toThrow(/nothing to start/);
+  });
+});
+
 describe("taking back an approval", () => {
   const change = { id: "F1", severity: "blocking" as const, location: "a.ts:1", text: "Rename it" };
   const approved = async () => {

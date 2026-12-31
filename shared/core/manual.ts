@@ -1,5 +1,6 @@
 // Actions taken by people, and by agents through the CLI and MCP (spec 4.9 and 10).
 import { apply, fail, type Context, type Draft, type Result, type State } from "./change";
+import { waitingOn } from "./dependencies";
 import {
   cancelRun,
   clearAttachment,
@@ -18,7 +19,8 @@ const find = (draft: Draft, id: string): Task => draft.find(id) ?? fail("not_fou
 export function moveBlocker(
   task: Task,
   to: Status,
-  options: { automation: "running" | "paused"; surface: Surface },
+  /** `waitingOn` has the keys of unmet dependencies. */
+  options: { automation: "running" | "paused"; surface: Surface; waitingOn?: string[] },
 ): string | null {
   const from = task.status;
   if (task.parentId) {
@@ -31,7 +33,12 @@ export function moveBlocker(
     if (from === "cancelled" && options.automation === "running") return "Restore the task first";
     return null;
   }
-  if (options.automation === "running" && isStarted(to)) return `The engine decides what is ${to}`;
+  if (options.automation === "running" && isStarted(to)) {
+    // A person may queue a ready task, which the engine then starts when an agent is free.
+    const queues = from === "todo" && to === "in_progress" && options.surface === "ui";
+    if (!queues) return `The engine decides what is ${to}`;
+    if (options.waitingOn?.length) return `Waits on ${options.waitingOn.join(", ")}`;
+  }
   return null;
 }
 
@@ -51,6 +58,7 @@ export function setStatus(
     const blocker = moveBlocker(task, to, {
       automation: state.project.automation,
       surface: input.surface,
+      waitingOn: waitingOn(task, (id) => draft.find(id)).map((t) => t.key),
     });
     if (blocker) fail("not_allowed", blocker);
     if (task.parentId) {

@@ -9,6 +9,7 @@ import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import { useGlobalSettings, usePresets, useRefresh } from "./data";
 import { DangerZone, FORM_WIDTH, FormRow, FormSection, Select, sectionTitle, Toggle } from "./form";
+import { doneOptions } from "./done";
 import { Presets } from "./presets";
 import { Button, Field, PageHeader, styles } from "./ui";
 
@@ -125,7 +126,15 @@ export function ProjectSettings(props: {
           <FormRow theme={theme} label="Key prefix" hint="Old keys keep working after a change.">
             <Field theme={theme} label="Key prefix" initial={project.prefix} onChange={(t) => setPrefix(t.trim().toUpperCase())} />
           </FormRow>
-          {numbers([["doneDays", "Days to show done tasks", 1]])}
+          <FormRow theme={theme} label="Show done tasks for" hint={`Default ${DEFAULT_SETTINGS.doneDays} days`}>
+            <Select
+              theme={theme}
+              label="Show done tasks for"
+              value={String(value.doneDays)}
+              options={doneOptions(value.doneDays)}
+              onChange={(days) => set({ doneDays: Number(days) })}
+            />
+          </FormRow>
         </FormSection>
         <FormSection theme={theme} title="Automation">
           <FormRow theme={theme} label="Default developer preset">

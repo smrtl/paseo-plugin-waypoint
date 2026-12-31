@@ -14,15 +14,10 @@ import { AttentionBox, since, type Navigation } from "./attention";
 import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
 import { resetTime } from "./limits";
-import { PullRequestLink } from "./links";
+import { PullRequestRow } from "./links";
 import { canForceDone, confirmation, forceDoneConfirmation } from "./moves";
-import { priorityColor, statusColor } from "./colors";
-import { Button, Check, Confirm, Dropdown, Field, IconButton, Section, STATUS, styles, TextButton } from "./ui";
-
-/** The GitHub mark, which the icon set does not have (Octicons `mark-github`). */
-const GITHUB = {
-  svg: '<svg viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>',
-};
+import { phaseColor, priorityColor, statusColor } from "./colors";
+import { Button, Check, Confirm, Dropdown, Field, IconButton, PHASE, PRIORITY_ICON, Section, STATUS, styles, TextButton } from "./ui";
 
 /** The border and padding of an editable text's box, which does not show until pointed at. */
 const EDITABLE = 7;
@@ -170,10 +165,9 @@ function Body(props: {
           theme={theme}
           label="Priority"
           value={task.priority}
-          options={PRIORITIES.map((p) => ({ value: p, label: p, icon: "Signal", color: priorityColor(theme, p) }))}
+          options={PRIORITIES.map((p) => ({ value: p, label: p, icon: PRIORITY_ICON[p], color: priorityColor(theme, p) }))}
           onChange={(priority) => act("task.update", { key, priority })}
         />
-        {attention ? <Text style={muted}>waiting {since(attention.since)}</Text> : null}
         {task.hold ? (
           <>
             <Text style={muted}>
@@ -187,11 +181,8 @@ function Body(props: {
               onPress={() => (task.hold!.own ? act("task.release", { key }) : act("preset.release", { name: task.hold!.preset }))}
             />
           </>
-        ) : task.phase && !attention ? (
-          <Text style={muted}>
-            {task.phase.name.replace(/_/g, " ")}
-            {task.phase.name === "reviewing" ? ` (${task.phase.round}/${task.phase.maxRounds})` : ""}
-          </Text>
+        ) : task.phase ? (
+          <PhaseLine theme={theme} task={task} navigation={navigation} starting={starting} onRun={start} />
         ) : null}
       </View>
 
@@ -316,18 +307,7 @@ function Body(props: {
               </Text>
             </View>
           ) : null}
-          {task.prUrl ? (
-            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-              <Icon
-                {...(task.prUrl.includes("//github.com/") ? { icon: GITHUB } : { name: "GitPullRequest" })}
-                size={14}
-                color={theme.colors.foregroundMuted}
-              />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <PullRequestLink theme={theme} url={task.prUrl} />
-              </View>
-            </View>
-          ) : null}
+          {task.prUrl ? <PullRequestRow theme={theme} url={task.prUrl} /> : null}
           {!canForceDone(task) ? null : forcing ? (
             <Confirm
               theme={theme}
@@ -457,6 +437,40 @@ function Body(props: {
         </View>
       )}
     </View>
+  );
+}
+
+/** Where a started task stands, shaped like its status and priority, with what can be done about it. */
+function PhaseLine(props: {
+  theme: PluginTheme;
+  task: TaskDetail;
+  navigation?: Navigation;
+  starting: boolean;
+  onRun(): void;
+}) {
+  const { theme, task, navigation } = props;
+  const { text, muted } = styles(theme);
+  const { name, round, maxRounds } = task.phase!;
+  const full = name === "queued" ? task.run?.full : undefined;
+  const session = name === "working" || name === "reviewing" ? task.session : null;
+  return (
+    <>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4 }}>
+        <Icon name={PHASE[name].icon} size={14} color={phaseColor(theme, name)} />
+        <Text style={text}>
+          {PHASE[name].label}
+          {name === "reviewing" ? ` ${round}/${maxRounds}` : ""}
+        </Text>
+        {task.attention ? <Text style={muted}> · {since(task.attention.since)}</Text> : null}
+        {full ? <Text style={muted}> · {full.active}/{full.max} agents busy</Text> : null}
+      </View>
+      {session && navigation ? (
+        <TextButton theme={theme} muted icon="SquareArrowOutUpRight" label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
+      ) : null}
+      {name === "queued" && task.run && !task.run.blocked ? (
+        <TextButton theme={theme} muted icon="Play" label={props.starting ? "Starting…" : "Run now"} disabled={props.starting} onPress={props.onRun} />
+      ) : null}
+    </>
   );
 }
 

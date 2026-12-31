@@ -3,16 +3,17 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { PRIORITIES, STATUSES, type Task } from "../shared/core/model";
+import { PRIORITIES, type Status, type Task } from "../shared/core/model";
 import { compareReady } from "../shared/core/ordering";
 import type { Item } from "./data";
-import { MenuItem, Popover, STATUS, styles } from "./ui";
+import { needsInput, priorityColor } from "./colors";
+import { MenuItem, Popover, PRIORITY_ICON, styles } from "./ui";
 
-type Group = "priority" | "status" | "label" | "preset" | "only";
-export type Sort = "priority" | "rank" | "created" | "updated";
+type Group = "priority" | "label" | "only";
+export type Sort = "default" | "rank" | "created" | "updated";
 
-export const SORTS: { value: Sort; label: string }[] = [
-  { value: "priority", label: "Priority" },
+export const SORTS: { value: Sort; label: string; hint?: string }[] = [
+  { value: "default", label: "Default", hint: "Priority, then your order. Done: latest first" },
   { value: "rank", label: "Manual order" },
   { value: "created", label: "Newest" },
   { value: "updated", label: "Recently updated" },
@@ -26,8 +27,8 @@ export interface Filters {
 
 const NONE: Filters = {
   search: "",
-  sort: "priority",
-  chosen: { priority: [], status: [], label: [], preset: [], only: [] },
+  sort: "default",
+  chosen: { priority: [], label: [], only: [] },
 };
 
 const ONLY = {
@@ -49,11 +50,6 @@ export function useFilters(scope: string) {
   return [filters, set] as const;
 }
 
-const presetsOf = (t: Item) => [
-  t.developerPreset ?? t.project.defaultDeveloperPreset,
-  t.reviewerPreset ?? t.project.defaultReviewerPreset,
-];
-
 export function applyFilters(tasks: Item[], { search, chosen }: Filters): Item[] {
   const wanted = search.trim().toLowerCase();
   const any = (group: Group, values: string[]) =>
@@ -62,17 +58,19 @@ export function applyFilters(tasks: Item[], { search, chosen }: Filters): Item[]
     (t) =>
       (!wanted || `${t.key} ${t.title}`.toLowerCase().includes(wanted)) &&
       any("priority", [t.priority]) &&
-      any("status", [t.status]) &&
       any("label", t.labels) &&
-      any("preset", presetsOf(t)) &&
       chosen.only.every((name) => ONLY[name as keyof typeof ONLY](t)),
   );
 }
 
-/** Priority order keeps the manual order within each priority. */
-export function compare(sort: Sort) {
+/**
+ * The default is priority order, which keeps the manual order within each priority, except among
+ * done tasks, where the latest come first.
+ */
+export function compare(sort: Sort, status?: Status) {
+  if (sort === "default" && status === "done") sort = "updated";
   return (a: Item, b: Item): number => {
-    if (sort === "priority") return compareReady(a as unknown as Task, b as unknown as Task);
+    if (sort === "default") return compareReady(a as unknown as Task, b as unknown as Task);
     if (sort === "created") return b.createdAt.localeCompare(a.createdAt);
     if (sort === "updated") return b.updatedAt.localeCompare(a.updatedAt);
     return a.rank - b.rank;
@@ -84,9 +82,6 @@ export const activeOf = (filters: Filters) =>
     values.map((value) => ({ group, value })),
   );
 
-const labelOf = (group: Group, value: string) =>
-  group === "status" ? STATUS[value as keyof typeof STATUS].label : value;
-
 function toggle(filters: Filters, group: Group, value: string): Filters {
   const current = filters.chosen[group];
   const next = current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
@@ -96,6 +91,8 @@ function toggle(filters: Filters, group: Group, value: string): Filters {
 export function FilterMenu(props: {
   theme: PluginTheme;
   tasks: Item[];
+  /** Those the figures count. */
+  counted: Item[];
   filters: Filters;
   compact: boolean;
   onChange(filters: Filters): void;
@@ -103,13 +100,38 @@ export function FilterMenu(props: {
   const { theme, filters, onChange, compact } = props;
   const { muted, text } = styles(theme);
   const active = activeOf(filters).length;
-  const unique = (values: string[]) => [...new Set(values)].sort();
-  const groups: [Group, string, string[]][] = [
-    ["only", "Show only", Object.keys(ONLY)],
-    ["priority", "Priority", [...PRIORITIES]],
-    ["status", "Status", [...STATUSES]],
-    ["label", "Label", unique(props.tasks.flatMap((t) => t.labels))],
-    ["preset", "Preset", unique(props.tasks.flatMap(presetsOf))],
+  const labels = [...new Set(props.tasks.flatMap((t) => t.labels))].sort();
+  const only: Record<keyof typeof ONLY, { icon: string; color?: string }> = {
+    "Needs input": { icon: "TriangleAlert", color: needsInput(theme).mark },
+    Ready: { icon: "CirclePlay" },
+    Waiting: { icon: "Lock" },
+    "Agent attached": { icon: "Bot" },
+  };
+  const groups: { group: Group; title: string; values: { value: string; icon: string; color?: string; count: number }[] }[] = [
+    {
+      group: "only",
+      title: "Show only",
+      values: (Object.keys(ONLY) as (keyof typeof ONLY)[]).map((value) => ({
+        value,
+        ...only[value],
+        count: props.counted.filter(ONLY[value]).length,
+      })),
+    },
+    {
+      group: "priority",
+      title: "Priority",
+      values: PRIORITIES.map((value) => ({
+        value,
+        icon: PRIORITY_ICON[value],
+        color: priorityColor(theme, value),
+        count: props.counted.filter((t) => t.priority === value).length,
+      })),
+    },
+    {
+      group: "label",
+      title: "Label",
+      values: labels.map((value) => ({ value, icon: "Tag", count: props.counted.filter((t) => t.labels.includes(value)).length })),
+    },
   ];
   const color = active ? theme.colors.accent : theme.colors.foregroundMuted;
   return (
@@ -125,24 +147,30 @@ export function FilterMenu(props: {
         )
       }
     >
-      {() =>
-        groups.map(([group, title, values]) =>
-          values.length ? (
-            <View key={group}>
-              <Text style={[muted, { paddingHorizontal: 8, paddingTop: 8 }]}>{title}</Text>
-              {values.map((value) => (
-                <MenuItem
-                  key={value}
-                  theme={theme}
-                  label={labelOf(group, value)}
-                  checked={filters.chosen[group].includes(value)}
-                  onPress={() => onChange(toggle(filters, group, value))}
-                />
-              ))}
-            </View>
-          ) : null,
-        )
-      }
+      {() => (
+        <>
+          {active ? <MenuItem theme={theme} label="Clear filters" icon="X" onPress={() => onChange({ ...filters, chosen: NONE.chosen })} /> : null}
+          {groups.map(({ group, title, values }) =>
+            values.length ? (
+              <View key={group}>
+                <Text style={[muted, { paddingHorizontal: 8, paddingTop: 8 }]}>{title}</Text>
+                {values.map(({ value, icon, color, count }) => (
+                  <MenuItem
+                    key={value}
+                    theme={theme}
+                    label={value}
+                    icon={icon}
+                    color={color}
+                    aside={count}
+                    checked={filters.chosen[group].includes(value)}
+                    onPress={() => onChange(toggle(filters, group, value))}
+                  />
+                ))}
+              </View>
+            ) : null,
+          )}
+        </>
+      )}
     </Popover>
   );
 }
@@ -159,11 +187,11 @@ export function FilterChips(props: { theme: PluginTheme; filters: Filters; onCha
         <Pressable
           key={`${group}-${value}`}
           accessibilityRole="button"
-          accessibilityLabel={`Remove filter ${labelOf(group, value)}`}
+          accessibilityLabel={`Remove filter ${value}`}
           onPress={() => onChange(toggle(filters, group, value))}
           style={{ flexDirection: "row", gap: 4, alignItems: "center", borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, backgroundColor: theme.colors.surface2 }}
         >
-          <Text style={muted}>{labelOf(group, value)}</Text>
+          <Text style={muted}>{value}</Text>
           <Icon name="X" size={12} color={theme.colors.foregroundMuted} />
         </Pressable>
       ))}

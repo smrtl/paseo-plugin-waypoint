@@ -18,12 +18,13 @@ const mayBeOpen = (task: WithPr) => !!task.prUrl && task.status !== "done" && ta
 export function moveWarning(task: Moved, to: Status): string | null {
   if (task.parent) return null;
   const effects: string[] = [];
-  if (task.agent) effects.push("stops its agent");
+  const started = task.status === "in_progress" || task.status === "in_review";
+  // Starting a task leaves the agent it has.
+  if (task.agent && (started || (to !== "in_progress" && to !== "in_review"))) effects.push("stops its agent");
   const open = task.subtaskCount.total - task.subtaskCount.done;
   if (open && (to === "done" || to === "cancelled")) {
     effects.push(`marks ${open} open sub-task${open === 1 ? "" : "s"} ${to}`);
   }
-  const started = task.status === "in_progress" || task.status === "in_review";
   if (to === "done" && started && task.branch) effects.push("may leave unmerged work behind");
   if (!effects.length) return null;
   const last = effects.pop()!;

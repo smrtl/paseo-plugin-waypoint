@@ -6,8 +6,8 @@ import { AccessibilityInfo, Animated, Pressable, Text, View } from "react-native
 import { since } from "./attention";
 import type { Item } from "./data";
 import { resetTime } from "./limits";
-import { attentionColors, nextColor, priorityColor, shade, statusColor } from "./colors";
-import { STATUS, styles } from "./ui";
+import { attentionColors, nextColor, phaseColor, priorityColor, shade, statusColor } from "./colors";
+import { PHASE, STATUS, styles } from "./ui";
 
 /** A slow pulse behind tasks that need a person. Still when motion is reduced. */
 function Glow({ color, still }: { color: string; still: boolean }) {
@@ -73,7 +73,11 @@ export function Card(props: {
         : task.next
           ? { text: "Next", color: nextColor(theme) }
           : task.phase
-            ? { text: `${task.phase.name.replace(/_/g, " ")} (${task.phase.round}/${task.phase.maxRounds})` }
+            ? {
+                text: `${PHASE[task.phase.name].label} (${task.phase.round}/${task.phase.maxRounds})`,
+                icon: PHASE[task.phase.name].icon,
+                iconColor: phaseColor(theme, task.phase.name),
+              }
             : null;
 
   // Every card has the same three rows at the same height, whatever it has to say.
@@ -108,7 +112,7 @@ export function Card(props: {
       <View style={line}>
         {state ? (
           <View style={{ flexDirection: "row", gap: 4, alignItems: "center", flexShrink: 0, maxWidth: "100%" }}>
-            {state.icon ? <Icon name={state.icon} size={13} color={state.color} /> : null}
+            {state.icon ? <Icon name={state.icon} size={13} color={state.iconColor ?? state.color} /> : null}
             <Text style={[meta, state.color ? { color: state.color, opacity: 1, fontWeight: "600" }  : null]} numberOfLines={1}>
               {state.text}
             </Text>

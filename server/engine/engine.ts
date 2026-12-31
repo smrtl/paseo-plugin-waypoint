@@ -24,6 +24,7 @@ import {
   unpark,
   type Action,
   type Assignment,
+  type HandRun,
   type Observation,
   type PermissionRequest,
 } from "../../shared/core/engine";
@@ -83,6 +84,9 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const WORK = new Set<Action["type"]>(["start", "resume", "review", "rework", "nudge", "provision", "lost"]);
 
 /** The preset an agent was started with, as it is now. */
+/** What `decide` asks for only while an agent is free. */
+const FILL = new Set<Action["type"]>(["resume", "review", "rework", "provision", "lost"]);
+
 const presetOf = (used: PresetSnapshot, presets: Preset[]) =>
   presets.find((p) => (used.id ? p.id === used.id : p.name === used.name));
 
@@ -186,8 +190,6 @@ export class Engine {
     const { service } = this.deps;
     const project = this.projectNow(projectId);
     if (!project) return false;
-    const active = (id: string) => service.listTasks(id).filter((t) => isActive(t, this.observed.get(t.id))).length;
-    const hostActive = service.listProjects().reduce((sum, p) => sum + active(p.id), 0);
     const tasks = service.listTasks(projectId);
     const presets = service.listPresets();
     const actions = decide({
@@ -196,12 +198,14 @@ export class Engine {
       held: new Set(tasks.filter((t) => this.presetHold(project, t, presets)).map((t) => t.id)),
       observed: this.observed,
       now: this.deps.now(),
-      free: Math.max(0, Math.min(project.settings.maxAgents - active(projectId), service.globalSettings().maxAgents - hostActive)),
+      free: this.slots(project).free,
       skip,
     });
     let freed = false;
     for (const action of actions) {
       skip.add(action.taskId);
+      // A person is starting it, and a second agent must not be started beside theirs.
+      if (this.starting.has(action.taskId) && WORK.has(action.type)) continue;
       // The state may have changed while an earlier action was awaiting.
       const fresh = this.projectNow(projectId);
       if (!fresh) return false;
@@ -220,6 +224,49 @@ export class Engine {
       }
     }
     return freed;
+  }
+
+  /** How many agents a project may still start, and the limit that is nearest. */
+  private slots(project: ProjectRecord, list?: Task[]): { free: number; active: number; max: number } {
+    const { service } = this.deps;
+    const count = (id: string) =>
+      (id === project.id && list ? list : service.listTasks(id)).filter((t) => isActive(t, this.observed.get(t.id))).length;
+    const own = { active: count(project.id), max: project.settings.maxAgents };
+    const host = {
+      active: service.listProjects().reduce((sum, p) => sum + count(p.id), 0),
+      max: service.globalSettings().maxAgents,
+    };
+    const nearest = host.max - host.active < own.max - own.active ? host : own;
+    return { ...nearest, free: Math.max(0, nearest.max - nearest.active) };
+  }
+
+  /** What a running engine would start on a task, were an agent free for it. */
+  private startable(project: ProjectRecord, task: Task): HandRun | null {
+    const role = wantedRole(task);
+    if (project.automation !== "running" || task.parentId || !role || task.attention) return null;
+    if (this.observed.get(task.id)?.state === "working") return null;
+    const fills = (free: number) =>
+      decide({ project, tasks: new Map([[task.id, task]]), observed: this.observed, now: this.deps.now(), free }).some(
+        (a) => FILL.has(a.type),
+      );
+    if (!fills(1) || fills(0)) return null;
+    const blocked = role === "reviewer" && !task.execution?.prUrl ? "There is no pull request to review" : null;
+    return { role, blocked };
+  }
+
+  /** Tasks of a running project that wait for nothing but a free agent, by task id. */
+  queued(projectId: string, list = this.deps.service.listTasks(projectId)): Map<string, HandRun> {
+    const project = this.deps.service.getProject(projectId);
+    const found = new Map<string, HandRun>();
+    if (project.automation !== "running") return found;
+    const { free, active, max } = this.slots(project, list);
+    if (free > 0) return found;
+    const presets = this.deps.service.listPresets();
+    for (const task of list) {
+      const run = this.startable(project, task);
+      if (run && !this.presetHold(project, task, presets)) found.set(task.id, { ...run, full: { active, max } });
+    }
+    return found;
   }
 
   /** Whether a task is no longer where it was: its status, what it waits for, its agent or review. */
@@ -1125,7 +1172,7 @@ export class Engine {
     this.deps.service.execute(projectId, actor, (s, c) => releaseAgent(s, c, id));
   }
 
-  /** Starts the agent one task is waiting for, while automation is paused. No limit applies. */
+  /** Starts the agent one task is waiting for, because a person asked. No limit applies. */
   async runNow(ref: string): Promise<void> {
     const { projectId, id } = this.deps.service.resolve(ref);
     if (this.starting.has(id)) return;
@@ -1148,8 +1195,12 @@ export class Engine {
     const tasks = new Map(service.listTasks(projectId).map((t) => [t.id, t]));
     const unmet = waitingOn(task, (other) => tasks.get(other)).map((t) => t.key);
     const working = this.observed.get(id)?.state === "working";
-    const run = handRun({ project, task, waitingOn: unmet, working });
-    if (!run) throw new Error(`There is nothing to start on ${task.key}`);
+    const run = handRun({ project, task, waitingOn: unmet, working }) ?? this.startable(project, task);
+    if (!run) {
+      // The engine got to it first.
+      if (project.automation === "running" && isActive(task, this.observed.get(id))) return;
+      throw new Error(`There is nothing to start on ${task.key}`);
+    }
     if (run.blocked) throw new Error(run.blocked);
     if (task.status === "todo") {
       // Fails before the task is moved if no agent could work on it.

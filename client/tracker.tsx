@@ -11,12 +11,13 @@ import { Board, TaskList } from "./board";
 import { useAct, useTasks, type Act } from "./data";
 import type { Navigation } from "./attention";
 import { Detail } from "./detail";
+import { recentlyDone } from "./done";
 import { activeOf, applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
 import { GlobalSettings } from "./global-settings";
 import { Inbox } from "./inbox";
 import { mostUrgentColors, priorityColor } from "./colors";
 import { ProjectSettings } from "./settings";
-import { Button, Dropdown, Field, IconButton, MenuItem, Popover, styles } from "./ui";
+import { Button, Dropdown, Field, IconButton, MenuItem, Popover, PRIORITY_ICON, styles } from "./ui";
 import { onEscape } from "./web";
 
 type Tab = "board" | "backlog" | "inbox";
@@ -73,6 +74,14 @@ export function Tracker(props: {
     : projects;
   const { tasks, loading, error: failed } = useTasks(scoped);
   const visible = applyFilters(tasks, filters);
+  // What the current tab has to filter, for the figures in the filter menu.
+  const filterable = tasks.filter((t) =>
+    tab === "backlog"
+      ? t.status === "backlog"
+      : !t.parent &&
+        (t.status === "todo" || t.status === "in_progress" || t.status === "in_review" ||
+          (t.status === "done" && recentlyDone(t)) || (t.status === "cancelled" && cancelled)),
+  );
   const proposals = tasks.filter((t) => t.status === "proposed").length;
   const waiting = tasks.filter((t) => t.attention).length;
   const urgent = mostUrgentColors(theme, tasks);
@@ -181,7 +190,7 @@ export function Tracker(props: {
   const actions = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: narrow ? 4 : 8, paddingVertical: 4 }}>
       {projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={narrow} act={act} /> : null}
-      <FilterMenu theme={theme} tasks={tasks} filters={filters} compact={narrow} onChange={setFilters} />
+      <FilterMenu theme={theme} tasks={tasks} counted={filterable} filters={filters} compact={narrow} onChange={setFilters} />
       <Dropdown
         theme={theme}
         label="Sort"
@@ -481,7 +490,7 @@ function NewTask(props: {
         {projects.length > 1 ? (
           <Dropdown theme={theme} label="Choose a project" value={project} options={projects.map((p) => ({ value: p.id, label: p.name }))} onChange={setProject} />
         ) : null}
-        <Dropdown<Priority> theme={theme} label="Priority" value={priority} options={PRIORITIES.map((p) => ({ value: p, label: p, icon: "Signal", color: priorityColor(theme, p) }))} onChange={setPriority} />
+        <Dropdown<Priority> theme={theme} label="Priority" value={priority} options={PRIORITIES.map((p) => ({ value: p, label: p, icon: PRIORITY_ICON[p], color: priorityColor(theme, p) }))} onChange={setPriority} />
         <Dropdown<"backlog" | "todo"> theme={theme} label="Status" value={status} options={[{ value: "backlog", label: "Backlog" }, { value: "todo", label: "To Do" }]} onChange={setStatus} />
         <View style={{ flexGrow: 1 }} />
         <Button theme={theme} label="Cancel" onPress={() => props.onDone(null)} />
