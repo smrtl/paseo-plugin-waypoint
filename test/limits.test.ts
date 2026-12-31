@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { limitLabel, resetTime } from "../client/limits";
-import { Failures, hitLimit, usageLimit } from "../server/adapters/usage-limits";
+import { Failures, limitSign, usageLimit as find, type LimitSign, type UsageEntry } from "../server/adapters/usage-limits";
 
 const now = Date.parse("2026-01-05T10:00:00Z");
 const soon = "2026-01-05T15:00:00.000Z";
@@ -9,12 +9,14 @@ const report = (...windows: object[]) => [{ report: { status: "available", windo
 const session = { id: "five_hour", label: "Session", summary: true, usedPct: 100, resetsAt: soon };
 const weekly = { id: "weekly", label: "Weekly", summary: true, usedPct: 60, resetsAt: later };
 const opus = { id: "weekly_model_opus", label: "Weekly · Opus", usedPct: 100, resetsAt: later };
+const usageLimit = (entries: UsageEntry[], model: string | null, at: number, sign: LimitSign = "possible") =>
+  find(entries, model, at, sign);
 
 describe("finding the usage limit", () => {
   it("takes only failures coded as a limit", () => {
-    expect(hitLimit({ kind: "failed", error: { message: "x", code: "rate_limit" } })).toBe(true);
-    expect(hitLimit({ kind: "failed", error: { message: "rate_limit" } })).toBe(false);
-    expect(hitLimit({ kind: "completed" })).toBe(false);
+    expect(limitSign({ kind: "failed", error: { message: "x", code: "rate_limit" } })).toBe("possible");
+    expect(limitSign({ kind: "failed", error: { message: "rate_limit" } })).toBeNull();
+    expect(limitSign({ kind: "completed" })).toBeNull();
   });
 
   it("needs a full window that still has to reset", () => {
@@ -30,6 +32,48 @@ describe("finding the usage limit", () => {
     expect(usageLimit(report(opus), "claude-opus-5-6", now)).toEqual({ until: later, reason: "Weekly · Opus limit" });
     expect(usageLimit(report(opus), "claude-sonnet-5-6", now)).toBeNull();
     expect(usageLimit(report(opus, session), "claude-opus-5-6", now)?.until).toBe(soon);
+  });
+});
+
+describe("Codex", () => {
+  const five = { id: "five_hour", label: "5-hour", summary: true, usedPct: 98, resetsAt: soon };
+  const week = { id: "weekly", label: "Weekly", summary: true, usedPct: 60, resetsAt: later };
+  const spark = { id: "limit:codex_x:weekly", label: "GPT-5.3-Codex-Spark · Weekly", usedPct: 100, resetsAt: later };
+  const failed = (code: string, message = "x") => limitSign({ kind: "failed", error: { message, code } });
+
+  it("names its limits, except in the middle of an answer", () => {
+    expect(failed("usageLimitExceeded")).toBe("certain");
+    expect(failed("rateLimitExceeded")).toBe("possible");
+    expect(failed("other", "stream disconnected before completion: You've hit your usage limit. Try again at 9:00 PM.")).toBe("certain");
+    expect(failed("other", "stream disconnected before completion")).toBeNull();
+    expect(failed("serverOverloaded")).toBeNull();
+  });
+
+  it("may report a window just short of full when it names a limit", () => {
+    expect(usageLimit(report(five, week), "gpt-5.3-codex", now, "certain")).toEqual({ until: soon, reason: "5-hour limit" });
+    expect(usageLimit(report(five, week), "gpt-5.3-codex", now, "possible")).toBeNull();
+    expect(usageLimit(report(five, { ...week, usedPct: 96 }), null, now, "certain")?.until).toBe(soon);
+    expect(usageLimit(report(five, { ...week, usedPct: 100 }), null, now, "certain")?.until).toBe(later);
+    expect(usageLimit(report({ ...five, label: "Primary limit" }), null, now, "certain")?.reason).toBe("Primary limit");
+  });
+
+  it("finds nothing to wait for when the credits are out", () => {
+    expect(usageLimit(report({ ...five, usedPct: 40 }, week), "gpt-5.3-codex", now, "certain")).toBeNull();
+  });
+
+  it("gives some models a quota of their own", () => {
+    expect(usageLimit(report(five, spark), "gpt-5.3-codex-spark", now, "certain")?.until).toBe(later);
+    expect(usageLimit(report(spark), "gpt-5.3-codex", now, "certain")).toBeNull();
+    expect(usageLimit(report({ ...spark, id: "code_review:weekly", label: "Code review · Weekly" }), "gpt-5.3-codex", now, "certain")).toBeNull();
+  });
+
+  it("goes past a full window on credits", () => {
+    const entry = report({ ...five, usedPct: 100 })[0].report;
+    const credits = (remaining: number) => [{ report: { ...entry, balances: [{ id: "credits", remaining }] } }];
+    expect(usageLimit(credits(5), null, now, "possible")).toBeNull();
+    expect(usageLimit(credits(0), null, now, "possible")?.until).toBe(soon);
+    // Refused all the same, whatever the balance says.
+    expect(usageLimit(credits(5), null, now, "certain")?.until).toBe(soon);
   });
 });
 
@@ -65,20 +109,20 @@ describe("knowing why a turn failed", () => {
 
   it("waits for a report that comes after the failure is seen, but not for ever", async () => {
     const failures = new Failures(1000);
-    const asked = failures.byLimit("a");
+    const asked = failures.sign("a");
     failures.turnEnded("a", failed("rate_limit"));
-    expect(await asked).toBe(true);
-    expect(await failures.byLimit("a")).toBe(true);
-    expect(await new Failures(1).byLimit("a")).toBe(false);
+    expect(await asked).toBe("possible");
+    expect(await failures.sign("a")).toBe("possible");
+    expect(await new Failures(1).sign("a")).toBeNull();
   });
 
   it("forgets the turn before", async () => {
     const failures = new Failures(1);
     failures.turnEnded("a", failed("rate_limit"));
     failures.turnStarted("a");
-    expect(await failures.byLimit("a")).toBe(false);
+    expect(await failures.sign("a")).toBeNull();
     failures.turnEnded("a", failed());
-    expect(await failures.byLimit("a")).toBe(false);
+    expect(await failures.sign("a")).toBeNull();
   });
 });
 

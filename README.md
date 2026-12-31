@@ -8,7 +8,7 @@ A [Paseo](https://paseo.sh) plugin that is a task manager with an autopilot. Pla
 - **A worktree for every task.** Agents work apart from each other and from your checkout, so a task that waits for you need not hold up the rest.
 - **Done means merged.** An agent cannot mark its own work finished.
 - **A fresh reviewer every round,** judging against your acceptance criteria.
-- **Full usage windows resume by themselves.** An agent that hits a Claude session or weekly limit waits for the reset, then carries on. Agents on other providers keep working.
+- **Full usage windows resume by themselves.** An agent that hits a Claude or Codex usage limit waits for the reset, then carries on. Agents on other providers keep working.
 - **One inbox** for questions, permission requests, approvals and failures.
 
 See [what it does and what it needs](OVERVIEW.md).
@@ -27,7 +27,7 @@ Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Global se
 
 - **Board, Backlog and Inbox** show the tasks of all projects; a **Waypoint** tab in a workspace (from the tab bar's **+**) shows that project only. Ask an agent in the project to plan work in Waypoint; the first time, its provider may ask you to allow the tool.
 - **Running agents.** Each task gets its own worktree and branch. A developer agent opens a pull request, then a reviewer approves it or sends it back. By default, minor findings from the first review are fixed before merging; change this in the project settings. **Pause** stops new work, **Stop now** also cancels running turns.
-- **Usage limits.** When Claude reaches its session or weekly limit, the preset waits until the limit resets, and then its tasks carry on. Presets on other models keep working. **Try now**, in the automation panel, under **Agent presets** and in a task's panel, ends the wait early. If a preset was given another model since, an agent still on the old one waits by itself, and only its task's panel can end that.
+- **Usage limits.** When Claude or Codex reaches its session or weekly limit, the preset waits until the limit resets, and then its tasks carry on. Presets on other models keep working. **Try now**, in the automation panel, under **Agent presets** and in a task's panel, ends the wait early. If a preset was given another model since, an agent still on the old one waits by itself, and only its task's panel can end that.
 - **By hand.** While paused, **Run** in a task's panel (under **Agent**) starts its developer or reviewer, one step at a time.
 - **Merging.** By default you merge, on GitHub or with **Merge now**. In the project settings, `auto` mode merges once the review is approved and checks pass, while automation is running.
 - **Inbox.** Questions, permission requests, approvals and failures that need you.

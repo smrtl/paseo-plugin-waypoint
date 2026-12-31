@@ -95,10 +95,11 @@ export function paseoRuntime(paseo: Paseo, tools: string[]): PaseoRuntime {
     turnEnded: (session, outcome) => failures.turnEnded(session, outcome),
 
     async limit(session) {
-      if (!(await failures.byLimit(session))) return null;
+      const sign = await failures.sign(session);
+      if (!sign) return null;
       const agent = await find(session);
       const { reports } = await paseo.usage.list({ agentId: session, forceRefresh: true });
-      return usageLimit(reports, agent?.runtimeInfo?.model ?? agent?.model ?? null, Date.now());
+      return usageLimit(reports, agent?.runtimeInfo?.model ?? agent?.model ?? null, Date.now(), sign);
     },
   };
 }

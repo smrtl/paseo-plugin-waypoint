@@ -20,7 +20,7 @@ Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real
 
 **The queue dispatches itself.** The next task is chosen by dependencies and priority, within the limits you set on agents and open work.
 
-**A full usage window is a pause, not a failure.** When an agent hits your Claude session or weekly limit, Waypoint reads when the window resets, holds that agent until then, and resumes its tasks by itself. This is per agent: if your developer is out of usage and your reviewer runs on another provider, reviews go on. The board shows who waits and until when, and **Try now** ends the wait early.
+**A full usage window is a pause, not a failure.** When an agent hits a Claude or Codex usage limit, for the session or the week, Waypoint reads when the window resets, holds that agent until then, and resumes its tasks by itself. This is per agent: if your Claude developer is out of usage, your Codex reviewer goes on, and the other way round. The board shows who waits and until when, and **Try now** ends the wait early.
 
 **Built for things going wrong.** State is recomputed on every pass, so a restart picks up where it left off. Failures are retried on a fixed schedule, idle agents are reminded, a lost session is replaced, and stalled work is escalated.
 
@@ -52,6 +52,6 @@ Task text, comments, review findings and pull request diffs are sent in prompts 
 
 Agents run with your user's permissions, in the mode their preset sets. Plugins are not sandboxed. The `waypoint` command and its MCP server talk to the plugin over a loopback port protected by a token.
 
-Usage limits are recognized for Claude. With other providers, a turn that fails on a limit is retried like any other failure, then comes to you.
+Usage limits are recognized for Claude and Codex, when used with a subscription. With other providers, or when an account is out of credits, a turn that fails on a limit is retried like any other failure, then comes to you.
 
 At most four agents run at once on a host, unless you change that in the global settings.
