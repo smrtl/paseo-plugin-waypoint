@@ -22,7 +22,7 @@ Keep talking while it runs. Spec the next feature, add tasks, change priorities.
 
 **A worktree for every task.** Each task has its own branch in its own Git worktree, so agents work apart from each other and from your checkout. A task that waits for you keeps its work where it is, while others carry on within your limits.
 
-**Done means merged.** A task with a pull request is done when the pull request is merged. An agent cannot mark its own work finished.
+**Done means merged.** A task with a pull request is done when the pull request is merged. Without GitHub, Waypoint merges the branch itself. An agent cannot mark its own work finished.
 
 **A second pair of eyes, every round.** Each review is a fresh agent session that judges the work against your acceptance criteria and returns a structured verdict. After too many rounds, it comes to you.
 
@@ -44,7 +44,8 @@ Keep talking while it runs. Spec the next feature, add tasks, change priorities.
 ## Setup
 
 - Paseo 0.23.0 or later, with plugins enabled.
-- `git`, and the `gh` CLI signed in on the daemon machine, with access to pull requests of your repositories. GitHub is the only forge supported.
+- `git` 2.40 or later on the daemon machine.
+- For pull requests, the `gh` CLI signed in there, with access to your repositories. GitHub is the only forge supported; other repositories, with a remote or without, are merged by Waypoint itself.
 - An agent provider set up in Paseo. Choose a model for the Developer and the Reviewer preset before starting.
 - macOS or Linux. Windows is untested, and the `waypoint` command needs a POSIX shell.
 
@@ -56,7 +57,7 @@ For each project: how many agents work at once, how many review rounds run befor
 
 Tasks, comments and activity are stored in a SQLite database in the plugin's data directory on the daemon machine.
 
-Task text, comments and review findings are sent in prompts to the agent provider you choose, and so is the code the agents read. Waypoint reaches GitHub through your own `gh` and `git` login: it reads pull requests, and can merge them, close them when you ask, and delete branches it merged. The agents push the code.
+Task text, comments and review findings are sent in prompts to the agent provider you choose, and so is the code the agents read. Waypoint reaches GitHub through your own `gh` and `git` login: it reads pull requests, and can merge them, close them when you ask, and delete branches it merged. The agents push the code. For repositories without GitHub, Waypoint pushes only the base branch, to the remote you configured, and runs the check command you set.
 
 Agents run with your user's permissions, in the mode their preset sets. Plugins are not sandboxed. The `waypoint` command and its MCP server talk to the plugin over a loopback port protected by a token.
 

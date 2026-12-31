@@ -5,6 +5,7 @@ const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = {
   fixFindings: ["never", "first_review", "while_rounds_left"],
   mergeMode: ["manual", "auto"],
   mergeMethod: ["merge", "squash", "rebase"],
+  forge: ["auto", "github", "remote", "local"],
 };
 /** Settings for which zero is a sensible value. */
 const MAY_BE_ZERO: readonly (keyof Settings)[] = ["maxNudges", "maxProposalsPerSession", "idleNudgeAfterMs"];

@@ -1,6 +1,6 @@
 // A host, forge and agents that live in memory, with a switch to fail any step.
 import type { Observation } from "../shared/core/engine";
-import type { AgentRuntime, Forge, PullRequest, UsageLimit, Workspaces } from "../shared/core/engine-ports";
+import type { AgentRuntime, Forge, Git, PullRequest, Remote, UsageLimit, Workspaces } from "../shared/core/engine-ports";
 
 type Seen = Omit<Observation, "idleSince">;
 
@@ -16,6 +16,21 @@ export class FakeWorld {
   deleted: string[] = [];
   answered: { session: string; requestId: string; allow: boolean }[] = [];
   forgeProblem: string | null = null;
+  /** The repository's remote. Null for none. */
+  remote: Remote | null = { name: "origin", github: true, host: "forge.test" };
+  /** Of branches merged without a pull request. */
+  branchState = { sha: "c1", merged: false, conflict: false };
+  /** Thrown by the next merges without a pull request. */
+  mergeError: Error | null = null;
+  mergedHere: Parameters<Git["merge"]>[1][] = [];
+  /** Merged commits the remote lacks. */
+  unpublished: string[] = [];
+  /** Why the local base could not follow a merge. */
+  behind: string | undefined;
+  notCommitted: string | null = null;
+  /** What the check command says, and on which commits it ran. */
+  checkResult = { passed: true, output: "" };
+  checked: string[] = [];
   /** The URLs of every batched look at pull requests. */
   asked: string[][] = [];
   /** Run while a batched look is under way, after its answer is fixed. */
@@ -160,7 +175,36 @@ export class FakeWorld {
     close: async (_, url) => void (this.prs.get(url)!.state = "closed"),
   };
 
+  private git: Git = {
+    remote: async () => this.remote,
+    defaultBranch: async () => "main",
+    tracked: async (_, base, remote) => `${remote}/${base}`,
+    branchExists: async (_, branch) => this.branches.has(branch),
+    startPoint: async (_, base, remote) => (remote ? `${remote}/${base}` : base),
+    unpublished: async () => this.unpublished,
+    uncommitted: async () => this.notCommitted,
+    headOf: async () => this.head,
+    tip: async () => this.head,
+    state: async () => ({ ...this.branchState }),
+    merge: async (_, input) => {
+      await this.duringMerge?.();
+      if (this.mergeError) throw this.mergeError;
+      this.mergedHere.push(input);
+      return { commit: "m1", behind: this.behind };
+    },
+    deleteBranch: async (_, branch) => {
+      this.branches.delete(branch);
+      this.deleted.push(branch);
+    },
+    stop: () => {},
+    check: async (_, __, sha) => {
+      this.checked.push(sha);
+      return this.checkResult;
+    },
+  };
+
   ports = {
+    git: this.git,
     runtime: this.runtime,
     workspaces: this.workspaces,
     forge: this.forge,

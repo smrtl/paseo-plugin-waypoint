@@ -23,7 +23,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "runNow" | "limits" | "queued" | "release">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "runNow" | "limits" | "queued" | "release" | "direct" | "awaitingCheck">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -92,7 +92,9 @@ export function createDispatcher(service: Service, engine: EngineControl) {
           ? task.execution.attachment.session
           : null,
       ...live,
-      run: queued.get(task.id) ?? handRun({ project, task, waitingOn: unmet, working: activeRole !== null }),
+      run:
+        queued.get(task.id) ??
+        handRun({ project, task, waitingOn: unmet, working: activeRole !== null, direct: engine.direct(project, task) }),
       approval:
         task.attention?.reason === "awaiting_merge"
           ? ([...service.comments(task.id)].reverse().find((c) => c.review)?.text ?? null)
@@ -122,7 +124,8 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         task,
         {
           activeRole,
-          mergeBlocked: !!live.merge && (live.merge.blocked || live.merge.checks === "pending"),
+          mergeBlocked:
+            engine.awaitingCheck(project, task) || (!!live.merge && (live.merge.blocked || live.merge.checks === "pending")),
         },
         project.settings,
       ),

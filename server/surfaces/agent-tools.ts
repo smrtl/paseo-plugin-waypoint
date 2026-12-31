@@ -28,7 +28,7 @@ export function reportingTools(engine: Pick<Engine, "requestReview" | "submitRev
     defineAgentTool({
       name: "request_review",
       description:
-        "Report that your task is complete, pushed and has a recorded pull request, and hand it to review",
+        "Report that your task is complete and hand it to review. Its work is committed, and pushed with a recorded pull request where you were told to open one",
       input: z.strictObject({
         summary: z.string().describe("What changed and how you checked it"),
         responses: z
@@ -47,7 +47,7 @@ export function reportingTools(engine: Pick<Engine, "requestReview" | "submitRev
     }),
     defineAgentTool({
       name: "submit_review",
-      description: "Give your verdict on the pull request you were asked to review",
+      description: "Give your verdict on the work you were asked to review",
       input: z.strictObject({
         verdict: z.enum(["approved", "changes_requested"]),
         findings: z

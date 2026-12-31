@@ -2,7 +2,7 @@
 import type { HandRun, PermissionRequest } from "./core/engine";
 import type { PresetHold } from "./core/ports";
 import type { Phase } from "./core/phase";
-import type { Activity, Attention, Comment, Priority, Role, Status, Task } from "./core/model";
+import type { Activity, Attention, Comment, Priority, Role, Route, Status, Task } from "./core/model";
 
 /** Where an approved pull request stands. */
 export interface MergeState {
@@ -14,6 +14,12 @@ export interface MergeState {
   newCommits: boolean;
   /** The merge was sent and the forge does not show it yet. */
   sent: boolean;
+  /** The base branch Waypoint merges into itself, or null for a pull request. */
+  into: string | null;
+  /** The check command could not be run, so merging by hand goes without it. */
+  unchecked: boolean;
+  /** The remote is gone, so merging leaves the pull request as it is. */
+  leavesPr: boolean;
 }
 
 /** What a task waits for when its agent has reached a usage limit. */
@@ -99,6 +105,8 @@ export interface ChangeNotice {
 }
 
 export interface EngineStatus {
+  /** How work reaches the base branch, and what the repository suggests, if it could be looked at. */
+  forge: { route: Route; detected: Route | null };
   automation: "running" | "paused";
   activeAgents: number;
   maxAgents: number;

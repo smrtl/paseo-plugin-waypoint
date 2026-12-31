@@ -1,6 +1,6 @@
 // What the engine needs from the outside world (spec 1b).
 import type { Observation } from "./engine";
-import type { PresetSnapshot } from "./model";
+import type { PresetSnapshot, Settings } from "./model";
 
 /** A usage limit of an agent's account, and when it resets. */
 export interface UsageLimit {
@@ -86,4 +86,65 @@ export interface Forge {
    */
   pullRequests(repo: string, urls: string[]): Promise<Map<string, PullRequest | Error>>;
   close(repo: string, url: string): Promise<void>;
+}
+
+/** The remote that the base branch goes to. */
+export interface Remote {
+  name: string;
+  /** Whether it is one `gh` can open pull requests on. */
+  github: boolean;
+  /** Host of its URL, or null for a path. */
+  host: string | null;
+}
+
+/** A merge that will not go through until a person has done something. */
+export class NeedsPerson extends Error {}
+
+/** Where a branch stands against the base it is to be merged into. */
+export interface BranchState {
+  /** The commit at the tip of the branch. */
+  sha: string;
+  /** Whether the base, on the remote if there is one, holds the commit asked about. */
+  merged: boolean;
+  conflict: boolean;
+}
+
+/** Git on this machine, for work that is merged without pull requests. */
+export interface Git {
+  /**
+   * The remote the base branch is pushed to, or else `origin`, or else the first. Null without any.
+   * With `preferGithub`, `origin` also where only it is one for pull requests and nothing says
+   * where to push.
+   */
+  remote(repo: string, base: string, preferGithub: boolean): Promise<Remote | null>;
+  defaultBranch(repo: string, remote: string | null): Promise<string>;
+  /** The base as it is on the remote, as `remote/branch`, or the base itself where the remote has none. */
+  tracked(repo: string, base: string, remote: string): Promise<string>;
+  /** Here, or on the remote if one is given. */
+  branchExists(repo: string, branch: string, remote: string | null): Promise<boolean>;
+  /** The ref to branch from: the base as it is on the remote now, if one is given and has it. */
+  startPoint(repo: string, base: string, remote: string | null): Promise<string>;
+  /** Which of the commits are on the local base but not on the remote's. */
+  unpublished(repo: string, base: string, remote: string, commits: string[]): Promise<string[]>;
+  /** Why the work in a directory is not all committed to the branch, with something to review, or null. */
+  uncommitted(directory: string, base: string, branch: string): Promise<string | null>;
+  headOf(directory: string): Promise<string>;
+  tip(repo: string, branch: string): Promise<string>;
+  /** `head` is the commit that counts as merged, by default the tip. */
+  state(repo: string, input: { base: string; branch: string; remote: string | null; head?: string }): Promise<BranchState>;
+  /**
+   * Merges the commit into the base. With a remote, the merge is pushed before the local base moves,
+   * so that a push that fails leaves nothing behind. Safe to repeat. Resolves with the commit that
+   * holds the work, and says in `behind` why the local base could not follow it.
+   */
+  merge(
+    repo: string,
+    input: { base: string; branch: string; remote: string | null; sha: string; method: Settings["mergeMethod"]; title: string },
+  ): Promise<{ commit: string; behind?: string }>;
+  /** Deletes the local branch, unless it has moved past that commit. */
+  deleteBranch(repo: string, branch: string, sha: string): Promise<void>;
+  /** Stops the checks that are running, for shutdown. */
+  stop(): void;
+  /** Runs the project's check in a directory that has the commit checked out. */
+  check(directory: string, command: string, sha: string): Promise<{ passed: boolean; output: string }>;
 }

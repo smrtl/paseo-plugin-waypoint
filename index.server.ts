@@ -1,6 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { randomBytes, randomUUID } from "node:crypto";
 import { delimiter, join } from "node:path";
+import { localGit } from "./server/adapters/git";
 import { githubForge } from "./server/adapters/github";
 import { paseoHost } from "./server/adapters/paseo-host";
 import { paseoRuntime, paseoWorkspaces } from "./server/adapters/paseo-runtime";
@@ -20,11 +21,13 @@ export default async function contribute(server: PluginServerContext) {
   const service = new Service(storage, () => new Date().toISOString(), randomUUID);
   const host = paseoHost(server.paseo);
   const runtime = paseoRuntime(server.paseo, toolNames());
+  const git = localGit();
   const engine = new Engine({
     service,
     runtime,
     workspaces: paseoWorkspaces(server.paseo),
     forge: githubForge(),
+    git,
     repository: async (id) => (await host.projects()).find((p) => p.id === id)?.path ?? null,
     now: Date.now,
     newSessionId: randomUUID,
@@ -80,7 +83,10 @@ export default async function contribute(server: PluginServerContext) {
     stopLoop();
     unwake();
     unannounce();
-    await engine.idle();
+    // The engine first, so that what stopping does to a check is not taken as its result.
+    const idle = engine.idle();
+    git.stop();
+    await idle;
     await bridge.close();
     storage.close();
   };

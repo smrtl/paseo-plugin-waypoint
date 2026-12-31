@@ -226,7 +226,7 @@ function Body(props: {
         <Section theme={theme} title="Review">
           <Text style={muted}>
             No reviewer is on this yet. One starts while automation is running, or with Run under Agent. You can also
-            review the pull request yourself: merge it to finish the task, or say what to change.
+            review the {task.prUrl ? "pull request" : "branch"} yourself: merge it to finish the task, or say what to change.
           </Text>
           <Field key={reply.turn} theme={theme} label="What should change?" multiline initial={reply.value} onChange={reply.set} />
           <View style={row}>

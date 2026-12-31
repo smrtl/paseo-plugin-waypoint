@@ -94,7 +94,9 @@ export function AttentionBox(props: {
     act("task.permission", { key, requestId: permission!.id, allow });
   // A little more air than the default, for text that is read through.
   const spaced = (style: typeof text | typeof muted) => [style, { lineHeight: Math.round((style.fontSize ?? 14) * 1.45) }];
-  const merging = attention.reason === "awaiting_merge";
+  // A merge done here can be tried again from the same place.
+  const merging =
+    attention.reason === "awaiting_merge" || (attention.reason === "merge_failed" && (!!merge?.into || !!merge?.unchecked));
   // Sending takes a moment, and the forge another before it shows the merge.
   const [sending, setSending] = useState(false);
   const underway = sending || !!merge?.sent;
@@ -133,7 +135,12 @@ export function AttentionBox(props: {
       {merging && approval ? <Text style={spaced(muted)}>{approval}</Text> : null}
       {merging && merge ? (
         <Text style={muted}>
-          {merge.conflict ? "Merge conflict" : `Checks ${merge.checks}`}
+          {merge.conflict
+            ? "Merge conflict"
+            : merge.into
+              ? `Merges ${props.task.branch} into ${merge.into}${merge.checks === "passed" ? "" : `. Checks ${merge.checks}`}`
+              : `Checks ${merge.checks}`}
+          {merge.leavesPr ? ". The pull request is left open." : ""}
           {merge.behind
             ? ". The branch is behind the base branch."
             : merge.blocked
