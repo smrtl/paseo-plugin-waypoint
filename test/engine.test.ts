@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { batchQuery, isUnreachable, readBatch, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
+import { createDispatcher } from "../server/surfaces/handlers";
 import { answer, detach, flag, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
 import { recordFailure } from "../shared/core/engine";
 import { Unreachable } from "../shared/core/engine-ports";
@@ -1795,6 +1796,23 @@ describe("polling beside the engine pass", () => {
     expect(task(id).status).toBe("done");
   });
 
+  it("refuses to send a task back during a merge, which would go through all the same", async () => {
+    const { id } = await approved("manual");
+    await finishTurn(id);
+    const call = createDispatcher(service, engine);
+    const app = { surface: "ui", actor: person, host: {} as never } as const;
+    const { key } = task(id);
+    let asked = 0;
+    world.duringMerge = async () => {
+      asked++;
+      await expect(call("task.attention.answer", { key, text: "Wait" }, app)).rejects.toThrow(/has been sent/);
+      await expect(call("task.attention.resolve", { key, action: "rework", comment: "Wait" }, app)).rejects.toThrow(/has been sent/);
+    };
+    await engine.mergeNow(id);
+    expect(asked).toBe(1);
+    expect(task(id).status).toBe("done");
+  });
+
   it("sends the task back for a conflict found after the forge accepted the merge", async () => {
     const { id, pr } = await approved("manual");
     await finishTurn(id);
@@ -2214,6 +2232,90 @@ describe("rework after a detach", () => {
     expect(attached(id).role).toBe("developer");
     expect(attached(id).session).not.toBe(developer);
     expect(world.spaces.get(attached(id).workspace)!.archived).toBe(false);
+  });
+});
+
+describe("the branch of a detached task", () => {
+  const on = (id: string) => world.spaces.get(attached(id).workspace)!.on;
+  const detached = async () => {
+    const id = add("A");
+    await tick();
+    const { workspace } = attached(id);
+    run((s, c) => detach(s, c, id));
+    await tick();
+    return { id, workspace };
+  };
+
+  it("goes to the next developer's workspace, and the old one is kept", async () => {
+    const { id, workspace } = await detached();
+    run((s, c) => retryAttention(s, c, id));
+    await tick();
+    expect(attached(id).workspace).not.toBe(workspace);
+    expect(on(id)).toBe(task(id).execution!.branch);
+    expect(world.spaces.get(workspace)).toMatchObject({ archived: false, on: null });
+  });
+
+  it("goes to a developer that takes over a reviewer's workspace", async () => {
+    const { id, workspace } = await detached();
+    run((s, c) => retryAttention(s, c, id));
+    await tick();
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done.");
+    const before = attached(id);
+    await finishTurn(id);
+    await tick();
+    run((s, c) => detach(s, c, id));
+    run((s, c) => retryAttention(s, c, id));
+    await tick();
+    expect(attached(id).role).toBe("reviewer");
+    expect(on(id)).not.toBe(task(id).execution!.branch);
+    world.agents.delete(before.session);
+    await engine.submitReview(attached(id).session, "changes_requested", [{ id: "F1", severity: "blocking", location: "a", text: "b" }]);
+    await finishTurn(id);
+    await tick();
+    expect(attached(id).role).toBe("developer");
+    expect(on(id)).toBe(task(id).execution!.branch);
+    expect(workspace).not.toBe(attached(id).workspace);
+  });
+
+  it("is asked for where a person has it checked out", async () => {
+    const { id, workspace } = await detached();
+    const { branch } = task(id).execution!;
+    world.spaces.get(workspace)!.on = null;
+    world.spaces.set("mine", { branch: branch!, base: "main", existing: true, archived: false, on: branch });
+    run((s, c) => retryAttention(s, c, id));
+    await tick();
+    expect(task(id).attention).toMatchObject({ reason: "other", message: expect.stringContaining("/work/mine") });
+    expect(live()).toHaveLength(1);
+    world.spaces.get("mine")!.on = null;
+    run((s, c) => retryAttention(s, c, id));
+    await tick();
+    expect(on(id)).toBe(branch);
+  });
+});
+
+describe("answering about an approved task", () => {
+  it("sends it back to the developer with the answer instead of merging", async () => {
+    settings({ mergeMode: "auto" });
+    const id = add("A");
+    await tick();
+    await openPr(id);
+    const developer = attached(id).session;
+    await engine.requestReview(developer, "Done.");
+    await finishTurn(id);
+    await tick();
+    await engine.submitReview(attached(id).session, "approved", []);
+    world.failures.set("merge", "before");
+    await finishTurn(id);
+    for (let i = 0; i < 6; i++) await tick(20 * MINUTE);
+    expect(task(id).attention?.reason).toBe("merge_failed");
+    world.failures.clear();
+    run((s, c) => answer(s, c, id, "Rename the flag first"));
+    await tick(MINUTE);
+    await tick(MINUTE);
+    expect(world.merged).toEqual([]);
+    expect(task(id)).toMatchObject({ status: "in_progress", execution: { currentReview: null } });
+    expect(world.agents.get(developer)!.inbox.at(-1)).toContain("Rename the flag first");
   });
 });
 

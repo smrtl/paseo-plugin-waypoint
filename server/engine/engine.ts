@@ -28,7 +28,7 @@ import {
   type Observation,
   type PermissionRequest,
 } from "../../shared/core/engine";
-import { NeedsPerson, Unreachable, type AgentRuntime, type Forge, type Git, type PullRequest, type Workspaces } from "../../shared/core/engine-ports";
+import { NeedsPerson, Unreachable, type AgentRuntime, type Forge, type FormerWorkspace, type Git, type PullRequest, type Workspaces } from "../../shared/core/engine-ports";
 import { requestInput, requestReview, submitReview } from "../../shared/core/agents";
 import { holdsTask, isClosed, wantedRole } from "../../shared/core/lifecycle";
 import { setStatus } from "../../shared/core/manual";
@@ -977,13 +977,26 @@ export class Engine {
     try {
       const repo = await this.repositoryOf(project);
       const base = await this.baseOf(project, repo);
-      if (!(await workspaces.get(attachment.workspace))) {
+      const developing = attachment.role === "developer";
+      const kept = await workspaces.get(attachment.workspace);
+      // It may have been a reviewer's, which can be on a branch of another name.
+      const take = async (directory?: string) =>
+        this.deps.git.takeBranch(repo, branch, {
+          former: await this.formerWorkspaces(task),
+          directory,
+          remote: this.repos.get(project.id)?.remote ?? null,
+        });
+      if (kept?.directory && developing) await take(kept.directory);
+      if (!kept) {
         const github = this.route(project) === "github";
         const remote = github ? null : this.remoteOf(project);
         const existing = github
           ? await forge.branchExists(repo, branch)
           : await this.deps.git.branchExists(repo, branch, remote);
         if (!existing) await this.requirePublished(project, repo, base);
+        // Paseo would otherwise make a branch of another name. A reviewer can do with that, and the
+        // developer it hands back to may still have the branch.
+        else if (developing) await take();
         await workspaces.create({
           id: attachment.workspace,
           projectId: project.paseoProjectId,
@@ -1038,6 +1051,22 @@ export class Engine {
     const stopped = this.stops.get(project.id) !== stops;
     if (stopped) this.run(project.id, (s, c) => stopRun(s, c, id));
     else if (now.attention || moved) await runtime.cancel(attachment.session);
+  }
+
+  /** Where Waypoint's agents worked on a task before, as far as those workspaces are still there. */
+  private async formerWorkspaces(task: Task): Promise<FormerWorkspace[]> {
+    const { sessions, attachment } = task.execution!;
+    const ids = new Set(sessions.flatMap((s) => (s.workspace && s.workspace !== attachment?.workspace ? [s.workspace] : [])));
+    const found = await Promise.all(
+      [...ids].map(async (id) => {
+        const there = sessions.filter((s) => s.workspace === id);
+        // An adopted agent's workspace is a person's own.
+        if (there.some((s) => s.adopted)) return [];
+        const directory = (await this.deps.workspaces.get(id))?.directory;
+        return directory ? [{ directory, developer: there.some((s) => s.role === "developer") }] : [];
+      }),
+    );
+    return found.flat();
   }
 
   /**
@@ -1534,6 +1563,14 @@ export class Engine {
     } finally {
       this.sent.delete(url);
     }
+  }
+
+  /** Refuses what would send a task back while its merge is under way, as it would be merged all the same. */
+  refuseOnceSent(ref: string): void {
+    const { service } = this.deps;
+    const { projectId, id } = service.resolve(ref);
+    const url = this.refOf(service.getProject(projectId), service.getTask(id));
+    if (url && this.sent.has(url)) throw new Error("The merge has been sent, so the task can no longer be sent back");
   }
 
   /** A person merges an approved pull request from the app. */

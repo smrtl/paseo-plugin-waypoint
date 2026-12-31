@@ -1,7 +1,7 @@
 // Git on the daemon machine, for projects whose work is merged without pull requests.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { lstat, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { NeedsPerson, Unreachable, type Git, type Remote } from "../../shared/core/engine-ports";
 import { isUnreachable } from "./github";
 
@@ -165,6 +165,14 @@ async function checkoutOf(repo: string, branch: string): Promise<string | null> 
   }
   return null;
 }
+
+/** The root of the working tree a directory is in, which may be a project's subfolder. Null if it is gone. */
+async function rootOf(directory: string): Promise<string | null> {
+  const found = await ran("git", ["rev-parse", "--show-toplevel"], directory).catch(() => null);
+  return found && !found.code ? realpath(found.stdout) : null;
+}
+
+const isGone = (path: string) => lstat(path).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
 
 /** The working tree in which a rebase or bisect of the branch is under way, if one is. */
 async function busyWith(repo: string, branch: string): Promise<string | null> {
@@ -392,6 +400,66 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
       const found = await commitAt(repo, `refs/heads/${branch}`);
       if (!found) throw new Error(`There is no branch ${branch}`);
       return found;
+    },
+
+    async takeBranch(repo, branch, { former, directory, remote }) {
+      const here = directory ? await rootOf(directory) : null;
+      // Starting an agent there tells that it is gone.
+      if (directory && !here) return;
+      const busy = await busyWith(repo, branch);
+      if (busy) {
+        // The next agent goes on with it.
+        if (here && (await rootOf(busy)) === here) return;
+        throw new NeedsPerson(`A rebase or bisect of ${branch} is under way in ${busy}. Finish or abort it, then try again`);
+      }
+      const listed = await checkoutOf(repo, branch);
+      const holder = listed ? await rootOf(listed) : null;
+      if (holder && holder === here) return;
+      const own = await Promise.all(former.map(async (f) => ({ ...f, root: await rootOf(f.directory) })));
+      if (listed && !holder) {
+        // Git keeps a deleted worktree's branch for it. One whose parent is gone too may be on a disk that is not mounted.
+        const deleted = (await isGone(listed)) && !(await isGone(dirname(listed)));
+        const removed = deleted && (await ran("git", ["worktree", "remove", listed], repo)).code === 0;
+        if (!removed) {
+          throw new NeedsPerson(`${branch} is checked out in ${listed}, which cannot be read. If it is gone for good, run \`git worktree prune\`, then try again`);
+        }
+      } else if (holder && !own.some((o) => o.root === holder)) {
+        throw new NeedsPerson(`${branch} is checked out in ${holder}. Switch that to another branch, or remove the worktree, then try again`);
+      }
+
+      // Paseo names a copy after the branch, with a number.
+      const copies: string[] = [];
+      for (const { root, developer } of own) {
+        if (!root || !developer || copies.includes(root)) continue;
+        const { stdout: name } = await ran("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], root);
+        if (name.startsWith(`${branch}-`) && /^\d+$/.test(name.slice(branch.length + 1))) copies.push(root);
+      }
+      const local = await commitAt(repo, `refs/heads/${branch}`);
+      const sources = [...copies, ...(here ? [here] : [])];
+      let tip = local ?? (remote && sources.length ? await fetched(repo, remote, branch) : null);
+      const heads = new Map<string, string>();
+      // All looked at before anything is changed.
+      for (const root of sources) {
+        const head = await git(root, "rev-parse", "HEAD");
+        heads.set(root, head);
+        if (tip && (await isAncestor(repo, head, tip))) continue;
+        if (tip && !(await isAncestor(repo, tip, head))) {
+          throw new NeedsPerson(`${root} has commits that ${branch} lacks, and the other way round. Merge them into ${branch}, then try again`);
+        }
+        tip = head;
+      }
+
+      const change = async (where: string, ...how: string[]) => {
+        const result = await ran("git", how, where);
+        if (result.code) throw new NeedsPerson(`${branch} could not be moved to the task's workspace, in ${where}: ${result.stderr || result.stdout}`);
+      };
+      // Unlike a switch this works during a merge, and leaves that as it is.
+      const letGo = (root: string, head: string) => change(root, "update-ref", "--no-deref", "HEAD", head);
+      if (holder) await letGo(holder, local!);
+      if (tip && tip !== local) await change(repo, "update-ref", `refs/heads/${branch}`, tip, local ?? "");
+      // Once added they are done with: the branch may be rebased later, and would then seem to lack them.
+      for (const root of copies) await letGo(root, heads.get(root)!);
+      if (here) await change(here, "switch", branch);
     },
 
     async state(repo, { base, branch, remote, head }) {

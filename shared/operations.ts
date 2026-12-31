@@ -190,7 +190,7 @@ export const OPERATIONS = {
   "task.dismiss": write(ALL, "Dismiss a proposal", { key, reason: z.string().optional() }),
   "task.detach": write(ALL, "Release the agent attached to a task", { key }),
   "task.attention.flag": write(ALL, "Mark a started task as needing input", { key, message: z.string() }),
-  "task.attention.answer": write(ALL, "Answer a task that needs input, so work resumes", {
+  "task.attention.answer": write(ALL, "Answer a task that needs input, so work resumes. An approved task goes back to the developer", {
     key,
     text: z.string(),
   }),

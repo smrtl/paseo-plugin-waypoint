@@ -1,6 +1,6 @@
 // The git adapter against real repositories.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -451,5 +451,148 @@ describe("the check command", () => {
     expect(second).toEqual({ passed: true, output: "" });
     await new Promise((resolve) => setTimeout(resolve, 1500));
     expect(existsSync(join(tree, "late"))).toBe(false);
+  });
+});
+
+describe("taking a task's branch", () => {
+  const on = (cwd: string) => run(cwd, "branch", "--show-current");
+  const head = (cwd: string, ref = "HEAD") => run(cwd, "rev-parse", ref);
+  const other = () => {
+    const path = join(dir, "other");
+    run(repo, "worktree", "add", "-q", "-b", "task-1", path, "task");
+    return path;
+  };
+  const take = (former: string[], directory?: string, { developer = true, remote = null as string | null } = {}) =>
+    git.takeBranch(repo, "task", { former: former.map((d) => ({ directory: d, developer })), directory, remote });
+  /** Main and the task change the same line, so that putting them together stops half way. */
+  const clash = () => {
+    commit(repo, "a", "main\n");
+    commit(tree, "a", "task\n");
+  };
+  const stops = (...args: string[]) => expect(() => run(tree, ...args)).toThrow();
+
+  it("lets it go in a former workspace, whose changes stay", async () => {
+    commit(tree, "b", "two\n");
+    write(tree, "a", "unfinished\n");
+    await take([tree]);
+    expect(on(tree)).toBe("");
+    expect(read(tree, "a")).toBe("unfinished\n");
+    run(repo, "worktree", "add", "-q", join(dir, "next"), "task");
+  });
+
+  it("does nothing where the branch is free or in place", async () => {
+    await take([], tree);
+    expect(on(tree)).toBe("task");
+    run(tree, "switch", "-q", "--detach");
+    await take([]);
+  });
+
+  it("leaves a person's checkout alone", async () => {
+    await expect(take([join(dir, "gone")])).rejects.toThrow(NeedsPerson);
+    expect(on(tree)).toBe("task");
+  });
+
+  it("knows the workspaces of a project in a subfolder", async () => {
+    const path = other();
+    for (const root of [tree, path]) mkdirSync(join(root, "sub"));
+    await take([], join(tree, "sub"));
+    expect(on(tree)).toBe("task");
+    await take([join(tree, "sub")], join(path, "sub"));
+    expect([on(tree), on(path)]).toEqual(["", "task"]);
+  });
+
+  it("moves it to a workspace that is on another", async () => {
+    const path = other();
+    const tip = commit(tree, "b", "two\n");
+    await take([tree], path);
+    expect([on(path), head(path)]).toEqual(["task", tip]);
+  });
+
+  it("takes along commits made there under another name", async () => {
+    const path = other();
+    const tip = commit(path, "b", "two\n");
+    await take([tree], path);
+    expect([on(path), head(repo, "task")]).toEqual(["task", tip]);
+  });
+
+  it("changes nothing where the two have diverged", async () => {
+    const path = other();
+    commit(path, "b", "two\n");
+    commit(tree, "c", "three\n");
+    await expect(take([tree], path)).rejects.toThrow(NeedsPerson);
+    await expect(take([tree, path])).rejects.toThrow(NeedsPerson);
+    expect([on(tree), on(path)]).toEqual(["task", "task-1"]);
+  });
+
+  it("adds what a former developer did on a copy, once", async () => {
+    const path = other();
+    const tip = commit(path, "b", "two\n");
+    await take([tree, path]);
+    expect(head(repo, "task")).toBe(tip);
+    expect([on(tree), on(path)]).toEqual(["", ""]);
+    // Rewritten since, which is not work the branch lacks.
+    run(repo, "branch", "-f", "task", "main");
+    commit(repo, "c", "three\n");
+    run(repo, "branch", "-f", "task", "main");
+    await take([tree, path]);
+    expect(head(repo, "task")).toBe(head(repo, "main"));
+  });
+
+  it("does not take a reviewer's copy for work", async () => {
+    const path = other();
+    const tip = head(tree);
+    commit(path, "b", "two\n");
+    run(tree, "switch", "-q", "--detach");
+    await take([path], undefined, { developer: false });
+    expect([head(repo, "task"), on(path)]).toEqual([tip, "task-1"]);
+  });
+
+  it("frees it from a worktree whose folder was deleted", async () => {
+    rmSync(tree, { recursive: true });
+    await take([tree]);
+    run(repo, "worktree", "add", "-q", join(dir, "next"), "task");
+  });
+
+  it("asks about a deleted worktree that is locked, or may be on another disk", async () => {
+    run(repo, "worktree", "lock", tree);
+    rmSync(tree, { recursive: true });
+    await expect(take([])).rejects.toThrow(/worktree prune/);
+    run(repo, "worktree", "unlock", tree);
+    run(repo, "worktree", "prune");
+    const disk = join(dir, "disk");
+    run(repo, "worktree", "add", "-q", join(disk, "task"), "task");
+    rmSync(disk, { recursive: true });
+    await expect(take([])).rejects.toThrow(/worktree prune/);
+    expect(run(repo, "worktree", "list")).toContain(join(disk, "task"));
+  });
+
+  it("lets it go during a merge, which stays as it is", async () => {
+    clash();
+    stops("merge", "main");
+    const before = run(tree, "status", "--porcelain");
+    await take([tree]);
+    expect([on(tree), run(tree, "status", "--porcelain")]).toEqual(["", before]);
+    expect(head(tree, "MERGE_HEAD")).toBe(head(repo, "main"));
+  });
+
+  it("leaves a rebase to the next agent in its workspace, and to a person elsewhere", async () => {
+    clash();
+    const tip = head(tree);
+    stops("rebase", "main");
+    await take([], tree);
+    await expect(take([tree])).rejects.toThrow(/rebase or bisect of task is under way/);
+    run(tree, "rebase", "--abort");
+    expect([on(tree), head(tree)]).toEqual(["task", tip]);
+  });
+
+  it("starts from the remote's branch where there is none here", async () => {
+    addRemote();
+    const path = other();
+    const tip = commit(tree, "b", "two\n");
+    run(tree, "push", "-q", "origin", "task");
+    run(repo, "worktree", "remove", tree);
+    run(repo, "branch", "-D", "task");
+    await take([], path, { remote: "origin" });
+    expect([on(path), head(path)]).toEqual(["task", tip]);
   });
 });
