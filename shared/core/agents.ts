@@ -2,6 +2,7 @@
 import { apply, fail, type Context, type Draft, type Result, type State } from "./change";
 import { clearAttention, isMergeFlag, moveTo, raiseAttention, reported, returnToDeveloper } from "./lifecycle";
 import type { AttentionReason, Finding, FindingResponse, Role, Task, Verdict } from "./model";
+import { statusName } from "./model";
 
 /** Flags that only a person can lift. Any other says the agent is stuck, which a report disproves. */
 const DECISIONS: readonly AttentionReason[] = ["awaiting_merge", "merge_failed", "max_rounds", "pr_closed"];
@@ -34,7 +35,7 @@ export function requestReview(
 ): Result {
   return apply(state, ctx, (draft) => {
     const task = reporting(draft, input.id, "developer");
-    if (task.status !== "in_progress") fail("not_allowed", `${task.key} is ${task.status}`);
+    if (task.status !== "in_progress") fail("not_allowed", `${task.key} is ${statusName(task.status)}`);
     const execution = draft.edit(task.id).execution!;
     if (!execution.prUrl && !input.direct) fail("not_allowed", "Record the pull request first");
     if (!input.branchPushed) fail("not_allowed", "Push the branch first");

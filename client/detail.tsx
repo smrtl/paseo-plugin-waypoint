@@ -191,6 +191,7 @@ function Body(props: {
         <Confirm
           theme={theme}
           {...asked}
+          title={`Move ${task.key} to ${STATUS[moving!].label}?`}
           action="Move"
           onConfirm={(closePr) => {
             void move(moving!, closePr);
@@ -309,21 +310,23 @@ function Body(props: {
             </View>
           ) : null}
           {task.prUrl ? <PullRequestRow theme={theme} url={task.prUrl} /> : null}
-          {!canForceDone(task) ? null : forcing ? (
-            <Confirm
-              theme={theme}
-              {...forceDoneConfirmation(task)}
-              action="Force done"
-              onConfirm={(closePr) => {
-                void act("task.force-done", { key, closePr });
-                setForcing(false);
-              }}
-              onKeep={() => setForcing(false)}
-            />
-          ) : (
+          {!canForceDone(task) ? null : (
             // No wider than its words, so that only they can be pressed.
             <View style={{ alignSelf: "flex-start" }}>
               <TextButton theme={theme} muted icon="CircleCheck" label="Force done" onPress={() => setForcing(true)} />
+              {forcing ? (
+                <Confirm
+                  theme={theme}
+                  {...forceDoneConfirmation(task)}
+                  title={`Force ${task.key} to done?`}
+                  action="Force done"
+                  onConfirm={(closePr) => {
+                    void act("task.force-done", { key, closePr });
+                    setForcing(false);
+                  }}
+                  onKeep={() => setForcing(false)}
+                />
+              ) : null}
             </View>
           )}
         </Section>

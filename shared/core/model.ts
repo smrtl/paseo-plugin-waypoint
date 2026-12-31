@@ -16,6 +16,9 @@ export const STATUSES: readonly Status[] = [
   "done",
   "cancelled",
 ];
+/** A status as written in a message to a person. */
+export const statusName = (status: string) => status.replace("_", " ");
+
 export const SUBTASK_STATUSES: readonly Status[] = ["todo", "in_progress", "done", "cancelled"];
 
 export const PRIORITIES = ["highest", "high", "medium", "low", "lowest"] as const;

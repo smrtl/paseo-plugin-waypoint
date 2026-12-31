@@ -194,25 +194,21 @@ export function AttentionBox(props: {
         {merging ? <Button theme={theme} selected={enterReworks} label="Send back to rework" disabled={underway} onPress={rework} /> : null}
       </View> : null}
       <MoreActions theme={theme}>
+        <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
+        <Button theme={theme} danger label="Cancel task" onPress={() => (asked ? setCancelling(true) : void cancel())} />
         {cancelling && asked ? (
           <Confirm
             theme={theme}
             {...asked}
+            title={`Cancel ${key}?`}
             action="Cancel task"
-            // Inside a row, where it would otherwise not wrap.
-            style={{ flexShrink: 1 }}
             onConfirm={(closePr) => {
               void cancel(closePr);
               setCancelling(false);
             }}
             onKeep={() => setCancelling(false)}
           />
-        ) : (
-          <>
-            <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
-            <Button theme={theme} danger label="Cancel task" onPress={() => (asked ? setCancelling(true) : void cancel())} />
-          </>
-        )}
+        ) : null}
       </MoreActions>
     </View>
   );

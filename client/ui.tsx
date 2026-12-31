@@ -1,10 +1,10 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import { useRef, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import type { Priority, Status } from "../shared/core/model";
 import type { PhaseName } from "../shared/core/phase";
-import { SHADOW } from "./colors";
+import { BACKDROP, SHADOW } from "./colors";
 
 export const STATUS: Record<Status, { label: string; icon: string }> = {
   proposed: { label: "Proposed", icon: "Lightbulb" },
@@ -54,11 +54,21 @@ export function Button(props: {
   disabled?: boolean;
   /** A spinner takes the label's place, at the same width, and presses are ignored. */
   busy?: boolean;
+  /** Takes the keyboard when it appears, so that Enter presses it. */
+  focused?: boolean;
 }) {
   const { theme, selected, danger, busy } = props;
+  const button = useRef<View>(null);
+  useEffect(() => {
+    if (!props.focused) return;
+    // After the dialog around it has taken the focus for itself.
+    const timer = setTimeout(() => button.current?.focus());
+    return () => clearTimeout(timer);
+  }, [props.focused]);
   const disabled = props.disabled || busy;
   return (
     <Pressable
+      ref={button}
       accessibilityRole="button"
       accessibilityState={{ selected, disabled, busy }}
       accessibilityLabel={busy ? `${props.label}, in progress` : undefined}
@@ -95,9 +105,10 @@ export function Button(props: {
   );
 }
 
-/** A question asked in place before something is thrown away. */
+/** A question asked in a dialog before something is thrown away. Enter, Escape and a press beside it keep. */
 export function Confirm(props: {
   theme: PluginTheme;
+  title: string;
   text: string;
   /** What the button that goes ahead says. */
   action: string;
@@ -105,23 +116,47 @@ export function Confirm(props: {
   offerClose: boolean;
   onConfirm(closePr: boolean): void;
   onKeep(): void;
-  style?: ViewStyle;
 }) {
   const { theme, action, offerClose } = props;
-  const { text, row } = styles(theme);
+  const { text, heading, row } = styles(theme);
   return (
-    <View style={[row, props.style]}>
-      <Text style={[text, { flexShrink: 1 }]}>{props.text}</Text>
-      {offerClose ? (
-        <>
-          <Button theme={theme} label={`${action}, leave PR open`} onPress={() => props.onConfirm(false)} />
-          <Button theme={theme} danger label={`${action} and close PR`} onPress={() => props.onConfirm(true)} />
-        </>
-      ) : (
-        <Button theme={theme} danger label={action} onPress={() => props.onConfirm(false)} />
-      )}
-      <Button theme={theme} label="Keep" onPress={props.onKeep} />
-    </View>
+    <Modal transparent visible onRequestClose={props.onKeep}>
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16 }}>
+        <Pressable
+          accessibilityLabel="Keep"
+          onPress={props.onKeep}
+          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: BACKDROP }}
+        />
+        <View
+          style={{
+            width: "100%",
+            maxWidth: 440,
+            gap: 12,
+            padding: 16,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+            backgroundColor: theme.colors.surface0,
+          }}
+        >
+          <Text accessibilityRole="header" style={heading}>
+            {props.title}
+          </Text>
+          <Text style={[text, { lineHeight: Math.round((text.fontSize ?? 14) * 1.45) }]}>{props.text}</Text>
+          <View style={[row, { justifyContent: "flex-end", marginTop: 4 }]}>
+            {offerClose ? (
+              <>
+                <Button theme={theme} label={`${action}, leave PR open`} onPress={() => props.onConfirm(false)} />
+                <Button theme={theme} danger label={`${action} and close PR`} onPress={() => props.onConfirm(true)} />
+              </>
+            ) : (
+              <Button theme={theme} danger label={action} onPress={() => props.onConfirm(false)} />
+            )}
+            <Button theme={theme} selected focused label="Keep" onPress={props.onKeep} />
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }
 

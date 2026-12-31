@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canForceDone, confirmation, forceDoneConfirmation, moveWarning } from "../client/moves";
+import { canForceDone, confirmation, dropZone, forceDoneConfirmation, moveWarning } from "../client/moves";
 
 const task = {
   key: "PRJ-1",
@@ -81,5 +81,37 @@ describe("forcing a task to done", () => {
       "PRJ-1 will be done without its pull request being merged. This unblocks PRJ-2, PRJ-3. Moving PRJ-1 stops its agent.",
     );
     expect(forceDoneConfirmation({ ...withPr, attention: closed, blocks: [] }).offerClose).toBe(false);
+  });
+});
+
+describe("a column while a task is dragged", () => {
+  const dragged = { ...task, blocked: {}, waitingOn: [] as string[] };
+
+  it("says why a move is refused", () => {
+    const refused = { ...dragged, blocked: { in_review: "The engine decides what is in review" } };
+    expect(dropZone(refused, "in_review", true)).toEqual({
+      kind: "blocked",
+      lines: ["The engine decides what is in review"],
+    });
+  });
+
+  it("lists what a move that is asked about does", () => {
+    expect(dropZone({ ...dragged, agent: "developer" }, "backlog", true)).toEqual({
+      kind: "effects",
+      lines: ["Stops its agent"],
+    });
+    expect(dropZone({ ...dragged, ...withPr, agent: null }, "cancelled", false)).toEqual({
+      kind: "effects",
+      lines: ["Its pull request may still be open"],
+    });
+  });
+
+  it("says what a running automation does with the task", () => {
+    const queued = { ...dragged, status: "todo" as const };
+    expect(dropZone(queued, "in_progress", true)).toEqual({ kind: "free", lines: ["Queues it for an agent"] });
+    expect(dropZone(queued, "in_progress", false)).toEqual({ kind: "free", lines: [] });
+    const done = { ...dragged, status: "done" as const };
+    expect(dropZone(done, "todo", true)).toEqual({ kind: "free", lines: ["An agent may pick it up"] });
+    expect(dropZone({ ...done, waitingOn: ["PRJ-2"] }, "todo", true).lines).toEqual([]);
   });
 });

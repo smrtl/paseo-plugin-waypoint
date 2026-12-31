@@ -3,6 +3,7 @@ import { apply, fail, type Context, type Draft, type Project, type Result, type 
 import { attach, cancelRun, clearAttention, holdsTask, isMergeFlag, moveTo, raiseAttention, wantedRole } from "./lifecycle";
 import type { Attachment, PresetSnapshot, Role, Task } from "./model";
 import { compareReady, readyTasks } from "./ordering";
+import { statusName } from "./model";
 
 export interface PermissionRequest {
   id: string;
@@ -271,7 +272,7 @@ function assign(draft: Draft, id: string, input: Assignment): void {
 export function startTask(state: State, ctx: Context, id: string, input: Assignment): Result {
   return apply(state, ctx, (draft) => {
     const task = draft.find(id) ?? fail("not_found", `No task ${id}`);
-    if (task.status !== "todo") fail("not_allowed", `${task.key} is ${task.status}`);
+    if (task.status !== "todo") fail("not_allowed", `${task.key} is ${statusName(task.status)}`);
     if (!draft.running) fail("not_allowed", "Automation is paused");
     moveTo(draft, id, "in_progress");
     if (!task.execution?.attachment) assign(draft, id, input);
@@ -480,7 +481,7 @@ export function setPullRequest(state: State, ctx: Context, id: string, url: stri
   return apply(state, ctx, (draft) => {
     const task = draft.edit(id);
     const execution = task.execution ?? fail("invalid", `${task.key} is a sub-task; use its parent`);
-    if (task.status === "done" || task.status === "cancelled") fail("not_allowed", `${task.key} is ${task.status}`);
+    if (task.status === "done" || task.status === "cancelled") fail("not_allowed", `${task.key} is ${statusName(task.status)}`);
     if (execution.prUrl === url) return;
     if (execution.prUrl) execution.previousPrs.push(execution.prUrl);
     execution.prUrl = url;

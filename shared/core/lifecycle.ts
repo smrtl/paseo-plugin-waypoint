@@ -1,6 +1,7 @@
 // Shared building blocks for the commands: attention, attachment and closing tasks.
 import { fail, type Draft } from "./change";
 import type { Actor, AttentionReason, Attachment, Role, Status, Task } from "./model";
+import { statusName } from "./model";
 
 export const isStarted = (status: Status) => status === "in_progress" || status === "in_review";
 export const isClosed = (status: Status) => status === "done" || status === "cancelled";
@@ -18,7 +19,7 @@ export function raiseAttention(
 ): void {
   const task = draft.edit(id);
   if (task.parentId || !isStarted(task.status)) {
-    fail("not_allowed", `${task.key} cannot need input while ${task.status}`);
+    fail("not_allowed", `${task.key} cannot need input while ${statusName(task.status)}`);
   }
   task.attention = { reason, message, raisedBy, since: draft.ctx.now };
   // A permission request pauses a turn that carries on once answered; anything else ends it.

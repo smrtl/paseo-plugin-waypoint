@@ -11,7 +11,7 @@ import {
   moveTo,
   raiseAttention,
 } from "./lifecycle";
-import { SUBTASK_STATUSES, type Status, type Surface, type Task } from "./model";
+import { statusName, SUBTASK_STATUSES, type Status, type Surface, type Task } from "./model";
 
 const find = (draft: Draft, id: string): Task => draft.find(id) ?? fail("not_found", `No task ${id}`);
 
@@ -24,13 +24,13 @@ export function moveBlocker(
 ): string | null {
   const from = task.status;
   if (task.parentId) {
-    return SUBTASK_STATUSES.includes(to) ? null : `A sub-task cannot be ${to}`;
+    return SUBTASK_STATUSES.includes(to) ? null : `A sub-task cannot be ${statusName(to)}`;
   }
   if (from === "proposed" || to === "proposed") return "Use accept, dismiss or propose";
   if (to === "done") {
     if (task.execution?.prUrl) return "A task with a PR is done when the PR is merged";
     if (options.surface !== "ui") {
-      if (isStarted(from)) return `Only the app can finish a task ${from}`;
+      if (isStarted(from)) return `Only the app can finish a task ${statusName(from)}`;
       // Or an agent could finish its own work by way of todo.
       if (task.execution?.sessions.length) return "Only the app can finish a task an agent has worked on";
     }
@@ -40,7 +40,7 @@ export function moveBlocker(
   if (options.automation === "running" && isStarted(to)) {
     // A person may queue a ready task, which the engine then starts when an agent is free.
     const queues = from === "todo" && to === "in_progress" && options.surface === "ui";
-    if (!queues) return `The engine decides what is ${to}`;
+    if (!queues) return `The engine decides what is ${statusName(to)}`;
     if (options.waitingOn?.length) return `Waits on ${options.waitingOn.join(", ")}`;
   }
   return null;
@@ -56,7 +56,7 @@ export function setStatus(
     const task = find(draft, input.id);
     const { to } = input;
     if (input.expectedFrom && task.status !== input.expectedFrom) {
-      fail("not_allowed", `${task.key} is ${task.status}, not ${input.expectedFrom}`);
+      fail("not_allowed", `${task.key} is ${statusName(task.status)}, not ${statusName(input.expectedFrom)}`);
     }
     if (task.status === to) return;
     const blocker = moveBlocker(task, to, {
@@ -68,7 +68,7 @@ export function setStatus(
     remark(draft, task.id, input.comment);
     if (task.parentId) {
       const parent = find(draft, task.parentId);
-      if (isClosed(parent.status)) fail("not_allowed", `${parent.key} is ${parent.status}`);
+      if (isClosed(parent.status)) fail("not_allowed", `${parent.key} is ${statusName(parent.status)}`);
       moveTo(draft, task.id, to);
       return;
     }
