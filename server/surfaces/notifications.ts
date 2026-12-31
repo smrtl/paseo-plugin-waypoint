@@ -15,12 +15,14 @@ function notification(task: Task): PluginNotificationSendInput {
 
 /**
  * Sends one notification each time attention is raised. What already waits at startup stays quiet,
- * and so do permission requests, which belong to the agent's conversation and so to Paseo.
+ * as does what a person raised themselves. Permission requests belong to the agent's conversation,
+ * and so to Paseo.
  */
 export function announceAttention(service: Service, notifications: PluginNotifications): () => void {
   const identity = (task: Task) => task.attention && `${task.attention.reason} ${task.attention.since}`;
   const known = new Map<string, string>();
-  for (const project of service.listProjects()) {
+  // Archived projects too: unarchiving one must not announce what was already waiting.
+  for (const project of [...service.listProjects(), ...service.listArchived()]) {
     for (const task of service.listTasks(project.id)) {
       const waiting = identity(task);
       if (waiting) known.set(task.id, waiting);
@@ -33,8 +35,10 @@ export function announceAttention(service: Service, notifications: PluginNotific
       if (!taskIds.includes(task.id)) continue;
       const waiting = identity(task);
       if (!waiting) known.delete(task.id);
-      else if (known.get(task.id) !== waiting && task.attention!.reason !== "permission") {
+      else if (known.get(task.id) !== waiting) {
         known.set(task.id, waiting);
+        const { reason, raisedBy } = task.attention!;
+        if (reason === "permission" || raisedBy.kind === "person") continue;
         notifications
           .send(notification(task))
           .catch((error) => console.error(`Waypoint could not notify about ${task.key}`, error));

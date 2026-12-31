@@ -6,9 +6,9 @@ import { announceAttention } from "../server/surfaces/notifications";
 import { raiseAttention, clearAttention } from "../shared/core/lifecycle";
 import { apply } from "../shared/core/change";
 import { Service } from "../shared/core/service";
-import type { AttentionReason } from "../shared/core/model";
+import type { Actor, AttentionReason } from "../shared/core/model";
 import { createTask } from "../shared/core/tasks";
-import { person } from "./support";
+import { engine, person } from "./support";
 
 function setup() {
   let time = 0;
@@ -18,8 +18,8 @@ function setup() {
   service.execute(project.id, person, (s, c) =>
     apply(s, c, (draft) => void (draft.edit(id).status = "in_progress")),
   );
-  const raise = (reason: AttentionReason) =>
-    service.execute(project.id, person, (s, c) => apply(s, c, (d) => raiseAttention(d, id, reason, "Why")));
+  const raise = (reason: AttentionReason, actor: Actor = engine) =>
+    service.execute(project.id, actor, (s, c) => apply(s, c, (d) => raiseAttention(d, id, reason, "Why")));
   const clear = () => service.execute(project.id, person, (s, c) => apply(s, c, (d) => clearAttention(d, id)));
   const sent: PluginNotificationSendInput[] = [];
   const listen = () =>
@@ -46,6 +46,23 @@ describe("notifications", () => {
     const { raise, sent, listen } = setup();
     listen();
     raise("permission");
+    expect(sent).toEqual([]);
+  });
+
+  it("stays quiet about what a person raised themselves", () => {
+    const { raise, sent, listen } = setup();
+    listen();
+    raise("other", person);
+    expect(sent).toEqual([]);
+  });
+
+  it("stays quiet about what was waiting in a project that was archived at startup", () => {
+    const { service, project, id, raise, sent, listen } = setup();
+    raise("question");
+    service.archiveProject(person, project.id);
+    listen();
+    service.unarchiveProject(person, project.id);
+    service.notify(project.id, [id]);
     expect(sent).toEqual([]);
   });
 
