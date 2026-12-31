@@ -86,6 +86,13 @@ export interface TaskDetail extends TaskSummary {
   activity: Activity[];
 }
 
+/** The task an agent session is linked to. */
+export interface SessionTask {
+  id: string;
+  key: string;
+  title: string;
+}
+
 export interface ChangeNotice {
   projectId: string;
   taskIds: string[];

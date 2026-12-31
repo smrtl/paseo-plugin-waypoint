@@ -12,7 +12,9 @@ import { Engine } from "../server/engine/engine";
 import { startBridge } from "../server/surfaces/bridge";
 import { createDispatcher, type Caller, type Dispatch } from "../server/surfaces/handlers";
 import type { Host } from "../server/surfaces/host";
+import { apply } from "../shared/core/change";
 import { setPullRequest } from "../shared/core/engine";
+import { attach, clearAttachment } from "../shared/core/lifecycle";
 import { Service } from "../shared/core/service";
 import { OPERATIONS, type Operation, type OperationName } from "../shared/operations";
 import { FakeWorld } from "./fake-ports";
@@ -55,7 +57,7 @@ describe("the operation table", () => {
   ];
   // Reads the rows above do not spell out: "get and list are read-only".
   const reads: OperationName[] = ["project.list", "project.get", "preset.list", "preset.get", "settings.get", "engine.status"];
-  const appHelpers: OperationName[] = ["project.paseo"];
+  const appHelpers: OperationName[] = ["project.paseo", "task.of_session"];
 
   it("offers each operation on the surfaces the spec gives it", () => {
     const expected = new Map<OperationName, readonly string[]>([
@@ -75,6 +77,7 @@ describe("surfaces", () => {
   let storage: ReturnType<typeof openSqlite>;
   let service: Service;
   let call: Dispatch;
+  let now: string;
   let bridge: Awaited<ReturnType<typeof startBridge>>;
 
   const host: Host = {
@@ -93,7 +96,8 @@ describe("surfaces", () => {
     dir = mkdtempSync(join(tmpdir(), "waypoint-"));
     storage = openSqlite(join(dir, "waypoint.db"));
     let ids = 0;
-    service = new Service(storage, () => "2026-01-01T00:00:00Z", () => `id${++ids}`);
+    now = "2026-01-01T00:00:00Z";
+    service = new Service(storage, () => now, () => `id${++ids}`);
     const engine = new Engine({ service, ...new FakeWorld().ports, now: () => 0, newSessionId: randomUUID, newWorkspaceId: randomUUID });
     call = createDispatcher(service, engine);
     bridge = await startBridge(dir, call, host);
@@ -194,6 +198,53 @@ describe("surfaces", () => {
     // Its prefixes are free again, and it starts from nothing.
     await track("paseo-2", "TWO");
     await expect(call("task.list", { project: "TWO" }, app)).resolves.toEqual([]);
+  });
+
+  /** Attaches a developer session to a task, or releases the task's session. */
+  function hold(key: string, session: string | null) {
+    const { projectId, id } = service.resolve(key);
+    service.execute(projectId, person, (s, c) =>
+      apply(s, c, (draft) => {
+        if (!session) return clearAttachment(draft, id, "released");
+        attach(draft, id, { workspace: `ws-${key}`, session, role: "developer", preset: null, attachedAt: c.now, adopted: false, nudges: 0 });
+      }),
+    );
+  }
+  const taskOf = (session: string) => call("task.of_session", { session }, app);
+
+  it("finds the task of a session, attached or past", async () => {
+    await call("task.create", { title: "First", status: "todo" }, app);
+    await expect(taskOf("dev-9")).resolves.toBeNull();
+    hold("ONE-1", "dev-9");
+    await expect(taskOf("dev-9")).resolves.toMatchObject({ key: "ONE-1", title: "First" });
+    hold("ONE-1", null);
+    await expect(taskOf("dev-9")).resolves.toMatchObject({ key: "ONE-1" });
+  });
+
+  it("prefers the task a session is attached to, then the one it worked on last", async () => {
+    for (const title of ["a", "b", "c"]) await call("task.create", { title, status: "todo" }, app);
+    const work = (key: string, day: number) => {
+      now = `2026-01-0${day}T00:00:00Z`;
+      hold(key, "dev-9");
+      hold(key, null);
+    };
+    // The latest is neither the first nor the last to be looked at.
+    work("ONE-1", 2);
+    work("ONE-2", 4);
+    work("ONE-3", 3);
+    await expect(taskOf("dev-9")).resolves.toMatchObject({ key: "ONE-2" });
+
+    now = "2026-01-01T00:00:00Z";
+    hold("ONE-3", "dev-9");
+    await expect(taskOf("dev-9")).resolves.toMatchObject({ key: "ONE-3" });
+  });
+
+  it("leaves the tasks of archived projects out of the session lookup", async () => {
+    await call("task.create", { title: "x", status: "todo" }, app);
+    hold("ONE-1", "dev-9");
+    hold("ONE-1", null);
+    await call("project.archive", { project: "ONE" }, app);
+    await expect(taskOf("dev-9")).resolves.toBeNull();
   });
 
   it("lists tasks without reading the task table for each one", async () => {
