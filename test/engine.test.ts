@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { diffTooLarge, readiness } from "../server/adapters/github";
+import { batchQuery, diffTooLarge, readBatch, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { answer, detach, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
@@ -1298,6 +1298,107 @@ describe("what GitHub says about a pull request", () => {
     ["unreadable and unstable", { ...ready, mergeStateStatus: "UNSTABLE" }, null, { checks: "pending" }],
   ])("reads a %s one", (_, pr, checks, expected) => {
     expect(readiness(pr, checks)).toMatchObject(expected);
+  });
+});
+
+describe("asking GitHub about many pull requests", () => {
+  /** Two tasks with a pull request each, one opened some seconds after the other. */
+  const two = async () => {
+    settings({ maxOpenTasks: 2, maxAgents: 2 });
+    const [a, b] = [add("a"), add("b")];
+    await tick();
+    await tick();
+    const first = await openPr(a);
+    await tick(10_000);
+    return [first, await openPr(b)];
+  };
+
+  it("asks about a project's pull requests together, at most every half minute", async () => {
+    const urls = await two();
+    await tick();
+    expect(world.asked.at(-1)).toEqual(urls);
+    world.asked = [];
+    await tick(29_000);
+    expect(world.asked).toEqual([]);
+    await tick(1000);
+    expect(world.asked).toEqual([urls]);
+  });
+
+  it("waits longer after each failure, up to ten minutes, and starts over after a success", async () => {
+    await two();
+    await tick(MINUTE);
+    world.failures.set("pullRequests", "before");
+    await tick(MINUTE);
+    const waitsFor = async (seconds: number) => {
+      world.asked = [];
+      await tick(seconds * 1000 - 1);
+      expect(world.asked).toEqual([]);
+      await tick(1);
+      expect(world.asked).toHaveLength(1);
+    };
+    for (const seconds of [30, 60, 120, 240, 480, 600, 600]) await waitsFor(seconds);
+    world.failures.clear();
+    await waitsFor(600);
+    await waitsFor(30);
+  });
+
+  it("leaves one that cannot be read to its own time, without holding back the rest", async () => {
+    const [a, b] = await two();
+    await tick(MINUTE);
+    world.prs.delete(a);
+    await tick(MINUTE);
+    await tick(30_000);
+    world.asked = [];
+    // The second failure of `a` doubled its wait; `b` is asked about as before.
+    await tick(30_000);
+    expect(world.asked).toEqual([[b]]);
+    await tick(30_000);
+    expect(world.asked.at(-1)).toEqual([a, b]);
+  });
+
+  const found = (patch: object = {}, checks: object[] | null = [], hasNextPage = false) => ({
+    url: "https://github.com/o/r/pull/1",
+    state: "OPEN" as const,
+    headRefName: "b",
+    headRefOid: "c1",
+    mergeable: "MERGEABLE" as const,
+    mergeStateStatus: "UNSTABLE",
+    commits: { nodes: [{ commit: { statusCheckRollup: checks && { contexts: { nodes: checks, pageInfo: { hasNextPage } } } } }] },
+    ...patch,
+  });
+
+  it("asks for each by its URL", () => {
+    expect(batchQuery(2)).toContain("p1: resource(url: $u1)");
+  });
+
+  it("reads each answer, in the order asked", () => {
+    const [failed, none, merged, missing, long] = readBatch(
+      {
+        data: {
+          p0: found({}, [{ name: "t", status: "COMPLETED", conclusion: "FAILURE" }]),
+          p1: found({}, null),
+          p2: found({ state: "MERGED" }),
+          p3: null,
+          p4: found({}, [], true),
+        },
+      },
+      5,
+    );
+    expect(failed).toMatchObject({ state: "open", sha: "c1", checks: "failed", failing: ["t"] });
+    // No checks at all, which is not the same as not being allowed to read them.
+    expect(none).toMatchObject({ checks: "passed" });
+    expect(merged).toMatchObject({ state: "merged" });
+    expect(missing).toBeInstanceOf(Error);
+    expect(long).toBe("alone");
+  });
+
+  it("goes by the merge state when the checks may not be read", () => {
+    const errors = [{ message: "Resource not accessible", path: ["p0", "commits", "nodes", 0, "commit", "statusCheckRollup"] }];
+    expect(readBatch({ data: { p0: found({}, null) }, errors }, 1)[0]).toMatchObject({ checks: "pending" });
+  });
+
+  it("fails as a whole when there is no answer", () => {
+    expect(() => readBatch({ errors: [{ message: "API rate limit exceeded" }] }, 1)).toThrow(/rate limit/);
   });
 });
 

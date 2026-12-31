@@ -16,6 +16,8 @@ export class FakeWorld {
   deleted: string[] = [];
   answered: { session: string; requestId: string; allow: boolean }[] = [];
   forgeProblem: string | null = null;
+  /** The URLs of every batched look at pull requests. */
+  asked: string[][] = [];
   notPushed: string | null = null;
   /** Steps that throw: before doing anything, or after the effect happened. */
   failures = new Map<string, "before" | "after">();
@@ -108,6 +110,12 @@ export class FakeWorld {
       const pr = this.prs.get(url);
       if (!pr) throw new Error(`No pull request ${url}`);
       return pr;
+    },
+    pullRequests: async (repo, urls) => {
+      this.asked.push(urls);
+      this.step("pullRequests", () => {});
+      const each = urls.map(async (url) => [url, await this.forge.pullRequest(repo, url).catch((e: Error) => e)] as const);
+      return new Map(await Promise.all(each));
     },
     diff: async (_, url) => `diff of ${url}`,
     close: async (_, url) => void (this.prs.get(url)!.state = "closed"),

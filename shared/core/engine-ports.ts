@@ -75,6 +75,11 @@ export interface Forge {
   /** Deletes the branch here and on the remote, unless it has moved past that commit. */
   deleteBranch(repo: string, branch: string, sha: string): Promise<void>;
   pullRequest(repo: string, url: string): Promise<PullRequest>;
+  /**
+   * The same for many at once, which costs the forge far less. Each URL maps to its pull request,
+   * or to why that one could not be read. Rejects when none could be asked about.
+   */
+  pullRequests(repo: string, urls: string[]): Promise<Map<string, PullRequest | Error>>;
   /** Null when it is too large to get. */
   diff(repo: string, url: string): Promise<string | null>;
   close(repo: string, url: string): Promise<void>;

@@ -40,6 +40,8 @@ import type { Command, Service } from "../../shared/core/service";
 import type { AgentStatus, EngineStatus, MergeState, TaskHold } from "../../shared/views";
 
 const PR_POLL_MS = 30_000;
+/** The longest wait before a pull request that cannot be read is tried again. */
+const PR_RETRY_MS = 10 * 60_000;
 /** How long a merge that was sent is waited for, looking at every pass, before it can be sent again. */
 const MERGE_SENT_MS = 5 * 60_000;
 const CHECK_FORGE_MS = 60_000;
@@ -90,7 +92,7 @@ export class Engine {
   /** Pull requests whose merge the forge accepted but does not show yet, by when it was sent. */
   private readonly sent = new Map<string, number>();
   /** The last look at each pull request, and at which verdict it was taken. */
-  private readonly prs = new Map<string, { pr: PullRequest | null; at: number; verdict: string }>();
+  private readonly prs = new Map<string, { pr: PullRequest | null; at: number; verdict: string; failures?: number }>();
   private readonly archiveTries = new Map<number, { count: number; after: number }>();
   /** So that a failure repeated every pass is logged once. */
   private readonly logged = new Map<string, string>();
@@ -650,9 +652,12 @@ export class Engine {
     return false;
   }
 
+  /** Asks about a project's pull requests together: one that is due takes the others along. */
   private async pollPullRequests(): Promise<void> {
     const { service, forge, now } = this.deps;
     for (const project of service.listProjects()) {
+      const asked: { taskId: string; url: string; verdict: string }[] = [];
+      let due = false;
       for (const task of service.listTasks(project.id)) {
         const url = task.execution?.prUrl;
         if (!url || task.status === "done" || task.status === "cancelled" || task.status === "proposed") continue;
@@ -664,14 +669,31 @@ export class Engine {
           this.sent.delete(url);
           service.notify(project.id, [task.id]);
         }
-        if (last && last.verdict === verdict && !this.sent.has(url) && now() - last.at < PR_POLL_MS) continue;
+        // Longer after each failure, as trying again at once helps nobody, least of all at a rate limit.
+        const failures = last?.failures ?? 0;
+        const wait = failures ? Math.min(PR_POLL_MS * 2 ** (failures - 1), PR_RETRY_MS) : PR_POLL_MS;
+        const dueNow = !last || last.verdict !== verdict || (!failures && this.sent.has(url)) || now() - last.at >= wait;
+        due ||= dueNow;
+        // One that is failing keeps its own time.
+        if (dueNow || !failures) asked.push({ taskId: task.id, url, verdict });
+      }
+      if (!due) continue;
+      let found: Map<string, PullRequest | Error>;
+      try {
+        found = await forge.pullRequests(await this.repositoryOf(project), asked.map((a) => a.url));
+      } catch (error) {
+        found = new Map(asked.map((a) => [a.url, error as Error]));
+      }
+      for (const { taskId, url, verdict } of asked) {
         try {
-          const pr = await forge.pullRequest(await this.repositoryOf(project), url);
-          this.clearErrors(project.id, "pr", task.id);
-          this.see(project.id, task.id, pr, url, verdict);
+          const pr = found.get(url) ?? new Error("The pull request was not looked up");
+          if (pr instanceof Error) throw pr;
+          this.clearErrors(project.id, "pr", taskId);
+          this.see(project.id, taskId, pr, url, verdict);
         } catch (error) {
-          this.prs.set(url, { pr: last?.pr ?? null, at: now(), verdict });
-          this.setError(project.id, "pr", task.id, message(error));
+          const last = this.prs.get(url);
+          this.prs.set(url, { pr: last?.pr ?? null, at: now(), verdict, failures: (last?.failures ?? 0) + 1 });
+          this.setError(project.id, "pr", taskId, message(error));
         }
       }
     }
