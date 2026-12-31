@@ -118,6 +118,8 @@ export interface Git {
    */
   remote(repo: string, base: string, preferGithub: boolean): Promise<Remote | null>;
   defaultBranch(repo: string, remote: string | null): Promise<string>;
+  /** What the base is called on the remote, as `remote/branch`. */
+  tracked(repo: string, base: string, remote: string): Promise<string>;
   /** Here, or on the remote if one is given. */
   branchExists(repo: string, branch: string, remote: string | null): Promise<boolean>;
   /** The ref to branch from: the base as it is on the remote now, if one is given and has it. */
@@ -131,13 +133,14 @@ export interface Git {
   /** `head` is the commit that counts as merged, by default the tip. */
   state(repo: string, input: { base: string; branch: string; remote: string | null; head?: string }): Promise<BranchState>;
   /**
-   * Merges the commit into the base, and pushes the base if a remote is given. Safe to repeat.
-   * A merge that cannot be pushed is undone. Resolves with the commit of the base that holds the work.
+   * Merges the commit into the base. With a remote, the merge is pushed before the local base moves,
+   * so that a push that fails leaves nothing behind. Safe to repeat. Resolves with the commit that
+   * holds the work, and says in `behind` why the local base could not follow it.
    */
   merge(
     repo: string,
     input: { base: string; branch: string; remote: string | null; sha: string; method: Settings["mergeMethod"]; title: string },
-  ): Promise<string>;
+  ): Promise<{ commit: string; behind?: string }>;
   /** Deletes the local branch, unless it has moved past that commit. */
   deleteBranch(repo: string, branch: string, sha: string): Promise<void>;
   /** Stops the checks that are running, for shutdown. */

@@ -16,6 +16,8 @@ export function pullRequestEvent(
     text?: string;
     /** The commit of the base branch with the work, when Waypoint merged it itself. */
     mergedSha?: string;
+    /** Something a person should know about that merge. */
+    note?: string;
     /** The server it was pushed to. */
     pushedTo?: string;
     /** The pull request is left behind: the work was merged without it. */
@@ -32,6 +34,7 @@ export function pullRequestEvent(
       cancelRun(draft, task);
       draft.log(id, "merged", (!extra.leftPr && execution.prUrl) || execution.branch!);
       const { branch, currentReview } = execution;
+      if (extra.note) draft.comment(id, { type: "system", text: extra.note });
       if (extra.mergedSha) draft.edit(id).execution!.mergedSha = extra.mergedSha;
       if (extra.pushedTo) draft.edit(id).execution!.pushedTo = extra.pushedTo;
       if (extra.leftPr && execution.prUrl) {

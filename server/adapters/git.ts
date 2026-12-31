@@ -11,12 +11,8 @@ const OUTPUT = 4000;
 /** How long the remote's default branch is remembered, and how long a failure to ask for it. */
 const HEAD_MS = 10 * 60_000;
 const HEAD_FAILED_MS = 60_000;
-/**
- * While a merge is being pushed: the commit put on the base, and the one the base was at before, by
- * the commit that was approved. A merge that is not pushed is undone, after a crash on the next one.
- */
-const UNPUSHED = "refs/waypoint/unpushed/";
-const BEFORE = "refs/waypoint/before/";
+/** A push runs the repository's hooks, which may take their time. */
+const PUSH_MS = 3 * 60_000;
 /** How long the output of a check may stay open after it has ended. */
 const DRAIN_MS = 5000;
 
@@ -106,6 +102,12 @@ async function isGithub(name: string): Promise<boolean> {
 
 const remoteRef = (remote: string, branch: string) => `refs/remotes/${remote}/${branch}`;
 
+/** What the base is called on the remote: its upstream there, or else the same name. */
+async function nameThere(repo: string, base: string, remote: string): Promise<string> {
+  const upstream = (await config(repo, `branch.${base}.remote`)) === remote ? await config(repo, `branch.${base}.merge`) : null;
+  return upstream?.startsWith("refs/heads/") ? upstream.slice("refs/heads/".length) : base;
+}
+
 /** Fetches the branch, and resolves with its commit there, or null if the remote does not have it. */
 async function fetched(repo: string, remote: string, branch: string): Promise<string | null> {
   if (!(await git(repo, "ls-remote", remote, `refs/heads/${branch}`))) return null;
@@ -180,6 +182,27 @@ async function busyWith(repo: string, branch: string): Promise<string | null> {
 }
 
 /**
+ * Why the local base could not be moved to `to`, as far as can be told without trying. Asked
+ * before a push, so that what is plainly in the way stops the merge rather than leaving the local
+ * base behind.
+ */
+async function inTheWay(repo: string, base: string, from: string, to: string): Promise<string | null> {
+  const busy = await busyWith(repo, base);
+  if (busy) return `A rebase or bisect of ${base} is under way in ${busy}. Finish it, then try again`;
+  const directory = await checkoutOf(repo, base);
+  if (!directory) return null;
+  if (await git(directory, "status", "--porcelain", "--untracked-files=no")) {
+    return `${base} is checked out in ${directory} with uncommitted changes. Commit or stash them, then try again`;
+  }
+  const added = await git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", from, to);
+  for (const file of added.split("\0").filter(Boolean)) {
+    const found = await lstat(join(directory, file)).catch(() => null);
+    if (found && !found.isDirectory()) return `${file} in ${directory} is not tracked and would be overwritten. Move it, then try again`;
+  }
+  return null;
+}
+
+/**
  * Moves the local base forward from `from` to `to`. Where it is checked out the files follow, which
  * is refused while tracked files have changes. Untracked and ignored files are never overwritten.
  */
@@ -215,34 +238,6 @@ function kill(child: ChildProcess): void {
   }
 }
 
-/**
- * Moves the local base back from `from` to `to`, to undo a merge. Refused unless it is still at
- * `from` and nothing of a person's would be touched.
- */
-async function retreat(repo: string, base: string, from: string, to: string): Promise<void> {
-  const busy = await busyWith(repo, base);
-  if (busy) throw new NeedsPerson(`a rebase or bisect of ${base} is under way in ${busy}`);
-  if ((await commitAt(repo, `refs/heads/${base}`)) !== from) throw new NeedsPerson(`${base} has moved on`);
-  const directory = await checkoutOf(repo, base);
-  if (!directory) {
-    await git(repo, "update-ref", `refs/heads/${base}`, to, from);
-    return;
-  }
-  if (await git(directory, "status", "--porcelain", "--untracked-files=no")) {
-    throw new NeedsPerson(`${directory} has uncommitted changes`);
-  }
-  // What the merge removed comes back, which must not replace a file made there since.
-  const removed = await git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", to, from);
-  for (const file of removed.split("\0").filter(Boolean)) {
-    const there = await lstat(join(directory, file)).then(
-      () => true,
-      (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
-    );
-    if (there) throw new NeedsPerson(`${file} in ${directory} is in the way`);
-  }
-  await git(directory, "reset", "--quiet", "--keep", to);
-}
-
 export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
   /** Merges of one repository take turns. */
   const queues = new Map<string, Promise<unknown>>();
@@ -254,6 +249,7 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
 
   const checks = new Set<ChildProcess>();
   const stopped = new WeakSet<ChildProcess>();
+  let stopping = false;
   const heads = new Map<string, { at: number; name?: string | null; error?: unknown }>();
 
   /** The default branch the remote names, asked now and then: every pass must not wait on it. */
@@ -281,52 +277,23 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
    * can merge. Commits that are only here are dealt with when merging.
    */
   async function target(repo: string, base: string, remote: string | null): Promise<string> {
-    const there = remote ? await commitAt(repo, remoteRef(remote, base)) : null;
+    const there = remote ? await commitAt(repo, remoteRef(remote, await nameThere(repo, base, remote))) : null;
     if (there) return there;
     const local = await commitAt(repo, `refs/heads/${base}`);
     if (local) return local;
     throw new Error(`There is no base branch ${base}`);
   }
 
-  /** The approved commits of the merges that are noted as not yet pushed. */
-  async function unpushed(repo: string): Promise<string[]> {
-    const names = await git(repo, "for-each-ref", "--format=%(refname)", UNPUSHED);
-    return names.split("\n").filter(Boolean).map((ref) => ref.slice(UNPUSHED.length));
-  }
-
-  const forget = async (repo: string, approved: string) => {
-    await git(repo, "update-ref", "-d", `${UNPUSHED}${approved}`);
-    await git(repo, "update-ref", "-d", `${BEFORE}${approved}`);
-  };
-
-  /**
-   * Undoes merges that never reached the remote, as after a crash, and forgets those that did. What
-   * cannot be undone stays on the base, for a person.
-   */
-  async function clearUnpushed(repo: string, base: string, there: string): Promise<void> {
-    // Again after each one, as one may have been put on top of another.
-    for (let undone = true; undone; ) {
-      undone = false;
-      const local = await commitAt(repo, `refs/heads/${base}`);
-      for (const approved of await unpushed(repo)) {
-        const merged = await commitAt(repo, `${UNPUSHED}${approved}`);
-        const before = await commitAt(repo, `${BEFORE}${approved}`);
-        if (!merged || !before || (await isAncestor(repo, merged, there))) await forget(repo, approved);
-        else if (merged === local) {
-          await retreat(repo, base, merged, before);
-          await forget(repo, approved);
-          undone = true;
-          break;
-        }
-      }
-    }
-  }
-
   const describe = async (repo: string, name: string): Promise<Remote> => {
-    const found = remoteHost(await git(repo, "remote", "get-url", name));
-    if (!found) return { name, host: null, github: false };
-    const host = found.ssh ? await sshHost(repo, found.host) : found.host;
-    return { name, host, github: await isGithub(host) };
+    const at = async (...args: string[]) => {
+      const found = remoteHost(await git(repo, "remote", "get-url", ...args, name));
+      if (!found) return null;
+      return found.ssh ? await sshHost(repo, found.host) : found.host;
+    };
+    const [fetchHost, pushHost] = [await at(), await at("--push")];
+    // Where pull requests are is told by where it is fetched from; where a push goes may differ.
+    const github = !!fetchHost && (await isGithub(fetchHost));
+    return { name, host: pushHost, github };
   };
 
   return {
@@ -367,19 +334,22 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
       throw new Error("Cannot tell the default branch. Set the base branch in the project settings");
     },
 
+    tracked: async (repo, base, remote) => `${remote}/${await nameThere(repo, base, remote)}`,
+
     async branchExists(repo, branch, remote) {
       if (await commitAt(repo, `refs/heads/${branch}`)) return true;
       return !!remote && !!(await git(repo, "ls-remote", remote, `refs/heads/${branch}`));
     },
 
     async startPoint(repo, base, remote) {
-      if (remote && (await fetched(repo, remote, base))) return remoteRef(remote, base);
-      return base;
+      if (!remote) return base;
+      const name = await nameThere(repo, base, remote);
+      return (await fetched(repo, remote, name)) ? remoteRef(remote, name) : base;
     },
 
     async unpublished(repo, base, remote, commits) {
       const local = await commitAt(repo, `refs/heads/${base}`);
-      const there = await fetched(repo, remote, base);
+      const there = await fetched(repo, remote, await nameThere(repo, base, remote));
       if (!local) return [];
       const found: string[] = [];
       for (const commit of commits) {
@@ -410,12 +380,13 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
     },
 
     async state(repo, { base, branch, remote, head }) {
-      if (remote) await fetched(repo, remote, base);
+      const name = remote ? await nameThere(repo, base, remote) : base;
+      if (remote) await fetched(repo, remote, name);
       const onto = await target(repo, base, remote);
       const tip = await commitAt(repo, `refs/heads/${branch}`);
       const sha = tip ?? head;
       if (!sha) throw new Error(`There is no branch ${branch}`);
-      const published = remote ? await commitAt(repo, remoteRef(remote, base)) : onto;
+      const published = remote ? await commitAt(repo, remoteRef(remote, name)) : onto;
       const asked = head ?? sha;
       const merged = !!published && !!(await commitAt(repo, asked)) && (await isAncestor(repo, asked, published));
       return { sha, merged, conflict: !merged && !(await mergeTree(repo, onto, sha)) };
@@ -423,79 +394,81 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
 
     merge: (repo, { base, branch, remote, sha, method, title }) =>
       inTurn(repo, async () => {
-        const there = remote ? await fetched(repo, remote, base) : null;
-        if (there) await clearUnpushed(repo, base, there);
-        let local = await commitAt(repo, `refs/heads/${base}`);
-        if (there && local !== there) {
-          if (!local || (await isAncestor(repo, local, there))) {
-            await advance(repo, base, local, there);
-            local = there;
-          } else if (!(await isAncestor(repo, there, local))) {
-            throw new NeedsPerson(
-              `${base} and ${remote}/${base} have diverged. Bring ${base} up to date, for instance with \`git pull --rebase\`, then try again`,
-            );
-          }
-        }
-        if (!local) throw new Error(`There is no base branch ${base}`);
+        const name = remote ? await nameThere(repo, base, remote) : base;
+        const there = remote ? await fetched(repo, remote, name) : null;
+        const local = await commitAt(repo, `refs/heads/${base}`);
+        // What the work goes on top of: the remote's base where there is a remote.
+        let onto: string;
         if (remote) {
-          if (!there) throw new NeedsPerson(`${remote} has no branch ${base} yet. Push it first, then try again`);
-          // Waypoint leaves nothing unpushed, so any such commit is a person's, also one the task has
-          // taken into its branch.
-          const others = await git(repo, "rev-list", "--count", local, "--not", there);
-          if (others !== "0") {
+          if (!there) throw new NeedsPerson(`${remote} has no branch ${name} yet. Push ${base} first, then try again`);
+          // Waypoint moves the local base only to what the remote has, so any other commit on it is
+          // a person's, also one the task has taken into its branch.
+          if (local && !(await isAncestor(repo, local, there))) {
+            if (!(await isAncestor(repo, there, local))) {
+              throw new NeedsPerson(
+                `${base} and ${remote}/${name} have diverged. Bring ${base} up to date, for instance with \`git pull --rebase\`, and push it`,
+              );
+            }
+            const others = await git(repo, "rev-list", "--count", local, "--not", there);
             const commits = others === "1" ? "a commit" : `${others} commits`;
             throw new NeedsPerson(`${base} has ${commits} that ${remote} lacks. Push ${base} first, then try again`);
           }
+          onto = there;
+        } else {
+          if (!local) throw new Error(`There is no base branch ${base}`);
+          onto = local;
         }
 
-        let next = local;
-        // It may be in already: merged by hand, or before a push that failed.
-        if (!(await isAncestor(repo, sha, local))) {
-          const tree = await mergeTree(repo, local, sha);
+        // Only commits are made here; no branch moves and no file changes until the work is in.
+        let next = onto;
+        // It may be in already: merged by hand, or before this was interrupted.
+        if (!(await isAncestor(repo, sha, onto))) {
+          const tree = await mergeTree(repo, onto, sha);
           if (!tree) throw conflict();
           // Nothing left to add, as after a squash that was not recorded.
-          if (tree !== (await git(repo, "rev-parse", `${local}^{tree}`))) {
-            const squashed = () => git(repo, "commit-tree", tree, "-p", local!, "-m", title);
+          if (tree !== (await git(repo, "rev-parse", `${onto}^{tree}`))) {
+            const squashed = () => git(repo, "commit-tree", tree, "-p", onto, "-m", title);
             // A branch that cannot be replayed without losing something goes in as one commit.
-            if (method === "rebase") next = (await rebased(repo, local, sha, tree)) ?? (await squashed());
+            if (method === "rebase") next = (await rebased(repo, onto, sha, tree)) ?? (await squashed());
             else if (method === "squash") next = await squashed();
-            else next = await git(repo, "commit-tree", tree, "-p", local, "-p", sha, "-m", `Merge branch '${branch}'\n\n${title}`);
-            // Noted first, so that a push that never happens is still known to be Waypoint's.
-            if (remote) {
-              await git(repo, "update-ref", `${BEFORE}${sha}`, local);
-              await git(repo, "update-ref", `${UNPUSHED}${sha}`, next);
-            }
-            await advance(repo, base, local, next);
+            else next = await git(repo, "commit-tree", tree, "-p", onto, "-p", sha, "-m", `Merge branch '${branch}'\n\n${title}`);
           }
         }
-        if (remote) {
-          const upstream = await config(repo, `branch.${base}.merge`);
-          const tracked = upstream && (await config(repo, `branch.${base}.remote`)) === remote;
-          const to = tracked ? upstream : `refs/heads/${base}`;
-          // The commit, not the branch: what a person commits meanwhile is theirs to push.
-          const result = await ran("git", ["push", remote, `${next}:${to}`], repo);
+
+        if (!remote) {
+          if (next !== local) await advance(repo, base, local, next);
+          return { commit: next };
+        }
+
+        if (next !== there) {
+          const blocked = local ? await inTheWay(repo, base, local, next) : null;
+          if (blocked) throw new NeedsPerson(blocked);
+          const failure = (why: string) => `The push to ${remote} failed, and nothing was merged. ${why}`;
+          // The commit alone: no tags, and nothing a person puts on the base meanwhile.
+          const result = await ran("git", ["push", "--no-follow-tags", remote, `${next}:refs/heads/${name}`], repo, PUSH_MS).catch(
+            (error: Error) => {
+              throw new (error instanceof Unreachable ? Unreachable : Error)(failure(error.message));
+            },
+          );
           if (result.code) {
             const why = result.stderr || result.stdout;
-            let left = `${base} is as it was`;
-            if (next !== local) {
-              try {
-                await retreat(repo, base, next, local);
-                await forget(repo, sha);
-              } catch (error) {
-                left = `The merge is still on ${base}, as it could not be undone: ${(error as Error).message}`;
-              }
-            }
-            const message = `The push to ${remote} failed. ${left}. ${why}`;
-            throw isUnreachable(why) ? new Unreachable(message) : new NeedsPerson(message);
-          }
-          await forget(repo, sha);
-          // An upstream is set only where the branch has none, so that nothing set up is changed.
-          if (!upstream) {
-            await git(repo, "config", `branch.${base}.remote`, remote);
-            await git(repo, "config", `branch.${base}.merge`, to);
+            throw isUnreachable(why) ? new Unreachable(failure(why)) : new NeedsPerson(failure(why));
           }
         }
-        return next;
+        // An upstream is set only where the branch has none, so that nothing set up is changed.
+        if (!(await config(repo, `branch.${base}.merge`))) {
+          await git(repo, "config", `branch.${base}.remote`, remote);
+          await git(repo, "config", `branch.${base}.merge`, `refs/heads/${name}`);
+        }
+        if (next === local) return { commit: next };
+        // The work is in by now, so a local base that cannot follow is only worth a word.
+        try {
+          await advance(repo, base, local, next);
+          return { commit: next };
+        } catch (error) {
+          const why = error instanceof Error ? error.message : String(error);
+          return { commit: next, behind: `The work is on ${remote}/${name}, but ${base} here is behind it. ${why}` };
+        }
       }),
 
     async deleteBranch(repo, branch, sha) {
@@ -510,6 +483,8 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
         throw new Error("The workspace has uncommitted changes");
       }
       return new Promise((resolve, reject) => {
+        // Asked here, as the shutdown may have come during the look at the workspace.
+        if (stopping) return reject(new Error("The check was stopped"));
         // In a process group of its own, so that all it starts can be stopped with it.
         const child = spawn(command, { cwd: directory, shell: true, detached: true, stdio: ["ignore", "pipe", "pipe"] });
         checks.add(child);
@@ -548,6 +523,7 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
     },
 
     stop() {
+      stopping = true;
       for (const child of checks) {
         stopped.add(child);
         kill(child);

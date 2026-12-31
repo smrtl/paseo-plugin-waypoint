@@ -41,7 +41,12 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const merge = (sha: string, patch: Partial<Parameters<typeof git.merge>[1]> = {}) =>
+const merge = async (sha: string, patch: Partial<Parameters<typeof git.merge>[1]> = {}) => {
+  const { commit: merged, behind } = await mergeFully(sha, patch);
+  expect(behind).toBeUndefined();
+  return merged;
+};
+const mergeFully = (sha: string, patch: Partial<Parameters<typeof git.merge>[1]> = {}) =>
   git.merge(repo, { base: "main", branch: "task", remote: null, sha, method: "merge", title: "PRJ-1 Task", ...patch });
 
 /** A bare remote with what is on main. */
@@ -252,22 +257,20 @@ describe("with a remote", () => {
     writeFileSync(hook, "#!/bin/sh\necho protected >&2\nexit 1\n", { mode: 0o755 });
     return () => rmSync(hook);
   };
-  const refs = () => run(repo, "for-each-ref", "refs/waypoint/");
-
-  it("undoes a merge whose push is refused, and merges again when asked", async () => {
+  it.each(["merge", "squash", "rebase"] as const)("changes nothing here when the push is refused (%s)", async (method) => {
     const bare = addRemote();
     const allow = refuse(bare);
     const before = run(repo, "rev-parse", "main");
     const sha = commit(tree, "b", "theirs\n");
     write(repo, "mine", "untracked\n");
-    await expect(merge(sha, { remote: "origin", method: "squash" })).rejects.toThrow(/push to origin failed. main is as it was/);
+    await expect(merge(sha, { remote: "origin", method })).rejects.toThrow(/push to origin failed, and nothing was merged/);
     expect(run(repo, "rev-parse", "main")).toBe(before);
     expect(run(repo, "status", "--porcelain")).toBe("?? mine");
-    expect(refs()).toBe("");
     allow();
-    const merged = await merge(sha, { remote: "origin", method: "squash" });
+    const merged = await merge(sha, { remote: "origin", method });
     expect(run(bare, "rev-parse", "main")).toBe(merged);
-    expect(await git.unpublished(repo, "main", "origin", [merged])).toEqual([]);
+    expect(run(repo, "rev-parse", "main")).toBe(merged);
+    expect(read(repo, "b")).toBe("theirs\n");
   });
 
   it.each(["squash", "rebase"] as const)("does not bring back what rework removed (%s)", async (method) => {
@@ -277,29 +280,54 @@ describe("with a remote", () => {
     // So that neither method can simply fast-forward.
     commit(repo, "c", "moved\n");
     run(repo, "push", "-q", "origin", "main");
-    const refused = refuse(bare);
+    const allow = refuse(bare);
     await expect(merge(first, { remote: "origin", method })).rejects.toThrow(/push/);
-    refused();
+    allow();
     run(tree, "rm", "-q", "debug.key");
     run(tree, "commit", "-qm", "Remove the key");
     await merge(run(tree, "rev-parse", "HEAD"), { remote: "origin", method });
     expect(run(bare, "ls-tree", "--name-only", "main")).not.toContain("debug.key");
   });
 
-  it("undoes on the next merge what a crash left unpushed", async () => {
+  it("says so when the push went through and the checkout could not follow", async () => {
     const bare = addRemote();
+    // A file is changed while the push runs.
+    writeFileSync(join(bare, "hooks", "pre-receive"), `#!/bin/sh\necho mine > '${join(repo, "a")}'\n`, { mode: 0o755 });
     const before = run(repo, "rev-parse", "main");
     const sha = commit(tree, "b", "theirs\n");
-    // As if it stopped between merging and pushing.
-    const left = await merge(sha, { method: "squash" });
-    run(repo, "update-ref", `refs/waypoint/before/${sha}`, before);
-    run(repo, "update-ref", `refs/waypoint/unpushed/${sha}`, left);
-    const other = join(dir, "other");
-    run(repo, "worktree", "add", "-q", "-b", "other", other, "origin/main");
-    await merge(commit(other, "o", "other\n"), { remote: "origin", branch: "other" });
-    expect(run(bare, "ls-tree", "--name-only", "main")).not.toContain("b\n");
-    expect(existsSync(join(repo, "b"))).toBe(false);
-    expect(refs()).toBe("");
+    const result = await mergeFully(sha, { remote: "origin" });
+    expect(result.behind).toMatch(/main here is behind/);
+    expect(run(bare, "rev-parse", "main")).toBe(result.commit);
+    expect(run(repo, "rev-parse", "main")).toBe(before);
+    expect(read(repo, "a")).toBe("mine\n");
+    // Once it is out of the way, the next merge catches up.
+    run(repo, "checkout", "-q", "a");
+    rmSync(join(bare, "hooks", "pre-receive"));
+    expect(await merge(sha, { remote: "origin" })).toBe(result.commit);
+    expect(run(repo, "rev-parse", "main")).toBe(result.commit);
+  });
+
+  it("pushes no tags along", async () => {
+    const bare = addRemote();
+    run(repo, "config", "push.followTags", "true");
+    run(repo, "tag", "-a", "-m", "mine", "private");
+    await merge(commit(tree, "b", "theirs\n"), { remote: "origin" });
+    expect(run(bare, "tag", "--list")).toBe("");
+  });
+
+  it("goes by the name the base has on the remote", async () => {
+    const bare = addRemote();
+    run(repo, "push", "-q", "-u", "origin", "main:trunk");
+    await merge(commit(tree, "b", "one\n"), { remote: "origin" });
+    const merged = await merge(commit(tree, "b", "two\n"), { remote: "origin" });
+    expect(run(bare, "rev-parse", "trunk")).toBe(merged);
+    expect(await git.tracked(repo, "main", "origin")).toBe("origin/trunk");
+  });
+
+  it("tells the host a push goes to", async () => {
+    run(repo, "remote", "add", "origin", "https://fetch.test/o/r.git");
+    run(repo, "remote", "set-url", "--push", "origin", "https://push.test/o/r.git");
+    expect(await git.remote(repo, "main", true)).toMatchObject({ host: "push.test" });
   });
 
   it("does not push a commit of a person that the task took into its branch", async () => {
@@ -360,6 +388,14 @@ describe("the check command", () => {
     const found = await git.check(tree, command, sha);
     expect(found.output).toContain("still running");
     expect(Date.now() - started).toBeLessThan(15_000);
+  });
+
+  it("starts none once stopped", async () => {
+    const sha = commit(tree, "b", "theirs\n");
+    const own = localGit();
+    own.stop();
+    await expect(own.check(tree, "touch ran", sha)).rejects.toThrow(/stopped/);
+    expect(existsSync(join(tree, "ran"))).toBe(false);
   });
 
   it("says nothing about one that was stopped", async () => {

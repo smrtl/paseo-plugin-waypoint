@@ -25,6 +25,8 @@ export class FakeWorld {
   mergedHere: Parameters<Git["merge"]>[1][] = [];
   /** Merged commits the remote lacks. */
   unpublished: string[] = [];
+  /** Why the local base could not follow a merge. */
+  behind: string | undefined;
   notCommitted: string | null = null;
   /** What the check command says, and on which commits it ran. */
   checkResult = { passed: true, output: "" };
@@ -176,6 +178,7 @@ export class FakeWorld {
   private git: Git = {
     remote: async () => this.remote,
     defaultBranch: async () => "main",
+    tracked: async (_, base, remote) => `${remote}/${base}`,
     branchExists: async (_, branch) => this.branches.has(branch),
     startPoint: async (_, base, remote) => (remote ? `${remote}/${base}` : base),
     unpublished: async () => this.unpublished,
@@ -187,7 +190,7 @@ export class FakeWorld {
       await this.duringMerge?.();
       if (this.mergeError) throw this.mergeError;
       this.mergedHere.push(input);
-      return "m1";
+      return { commit: "m1", behind: this.behind };
     },
     deleteBranch: async (_, branch) => {
       this.branches.delete(branch);

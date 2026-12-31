@@ -158,6 +158,15 @@ describe("a project without a remote", () => {
     expect(task(id).status).toBe("done");
   });
 
+  it("says on the task that the local base is behind what was pushed", async () => {
+    world.remote = { ...PLAIN, host: null };
+    world.behind = "main here is behind";
+    const id = await approve();
+    await engine.mergeNow(id);
+    expect(task(id).status).toBe("done");
+    expect(service.comments(id).at(-1)!.text).toBe("main here is behind");
+  });
+
   it("finishes a task merged by hand", async () => {
     const id = await approve();
     world.branchState.merged = true;

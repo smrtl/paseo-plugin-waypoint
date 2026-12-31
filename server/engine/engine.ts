@@ -93,6 +93,8 @@ interface Seen {
   remote: string | null;
   /** The server it is on, or null for a path. */
   host: string | null;
+  /** The base on the remote, as `remote/branch`. */
+  tracked: string | null;
   base: string;
 }
 
@@ -294,7 +296,8 @@ export class Engine {
         const from = route === "remote" ? (remote?.name ?? null) : null;
         base = await git.defaultBranch(repo, from).catch(() => "");
       }
-      this.repos.set(project.id, { detected, remote: remote?.name ?? null, host: remote?.host ?? null, base });
+      const tracked = remote && base ? await git.tracked(repo, base, remote.name) : null;
+      this.repos.set(project.id, { detected, remote: remote?.name ?? null, host: remote?.host ?? null, base, tracked });
       this.clearErrors(project.id, "repository", project.id);
     } catch (error) {
       // What was seen before still holds. Without that, this is reported by what needs the repository.
@@ -928,7 +931,9 @@ export class Engine {
     if (!base) return undefined;
     if (this.routeOf(project, task) === "github") return `origin/${base}`;
     const remote = this.remoteOf(project);
-    return remote ? `${remote}/${base}` : base;
+    if (!remote) return base;
+    const seen = this.repos.get(project.id);
+    return seen?.tracked && seen.base === base ? seen.tracked : `${remote}/${base}`;
   }
 
   /**
@@ -1520,10 +1525,10 @@ export class Engine {
         method: project.settings.mergeMethod,
         title: `${task.key} ${task.title}`,
       };
-      const mergedSha = await this.deps.git.merge(repo, input);
+      const { commit: mergedSha, behind: note } = await this.deps.git.merge(repo, input);
       const leftPr = !!task.execution!.prUrl;
       const pushedTo = (input.remote && this.repos.get(project.id)?.host) || undefined;
-      this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "merged", [], { mergedSha, pushedTo, leftPr }));
+      this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "merged", [], { mergedSha, pushedTo, leftPr, note }));
       this.prs.delete(url);
     } finally {
       this.sent.delete(url);
