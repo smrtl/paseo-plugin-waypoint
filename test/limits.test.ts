@@ -67,6 +67,20 @@ describe("Codex", () => {
     expect(usageLimit(report({ ...spark, id: "code_review:weekly", label: "Code review · Weekly" }), "gpt-5.3-codex", now, "certain")).toBeNull();
   });
 
+  it("waits for a spend cap only when nothing else explains the limit", () => {
+    const month = "2026-02-01T00:00:00.000Z";
+    const capped = (window: number, cap: number) =>
+      report(
+        { ...five, usedPct: window },
+        { id: "individual_limit", label: "Individual spend limit", summary: true, usedPct: cap, resetsAt: month },
+      );
+    expect(usageLimit(capped(100, 100), null, now, "certain")?.until).toBe(soon);
+    expect(usageLimit(capped(98, 99), null, now, "certain")?.until).toBe(soon);
+    expect(usageLimit(capped(20, 100), null, now, "possible")).toBeNull();
+    expect(usageLimit(capped(100, 100), null, now, "possible")?.until).toBe(soon);
+    expect(usageLimit(capped(20, 100), null, now, "certain")).toEqual({ until: month, reason: "Individual spend limit" });
+  });
+
   it("goes past a full window on credits", () => {
     const entry = report({ ...five, usedPct: 100 })[0].report;
     const credits = (remaining: number) => [{ report: { ...entry, balances: [{ id: "credits", remaining }] } }];

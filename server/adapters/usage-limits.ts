@@ -82,6 +82,11 @@ export interface UsageEntry {
 const CLAUDE_MODEL = "weekly_model_";
 /** A quota that some Codex models have instead of the account's. */
 const CODEX_MODEL = "limit:";
+/**
+ * What a member of a Codex workspace may spend, listed like a window of the account. It is taken to
+ * cover only paid use past the windows, so it can reset weeks after work could go on.
+ */
+const SPEND_CAP = "individual_limit";
 /** Codex refuses turns while its report still says 97 to 99 percent. */
 const NEARLY_FULL = 95;
 
@@ -125,9 +130,11 @@ export function usageLimit(entries: UsageEntry[], model: string | null, now: num
     )
     .filter((w) => used(w) >= (certain ? NEARLY_FULL : 100) && w.resetsAt && Date.parse(w.resetsAt) > now);
   const own = windows.filter((w) => isOf(model, w));
-  const account = windows.filter((w) => w.summary);
+  const account = windows.filter((w) => w.summary && w.id !== SPEND_CAP);
+  // Only where nothing else explains a limit that was named. A short throttle says nothing about it.
+  const cap = certain ? windows.filter((w) => w.id === SPEND_CAP) : [];
   const separate = own.filter((w) => w.id.startsWith(CODEX_MODEL));
-  const found = separate.length ? separate : account.length ? account : own;
+  const found = [separate, account, own, cap].find((list) => list.length) ?? [];
   // With several full, nothing runs before the last of them resets. Of those nearly full it is the fullest.
   const full = found.filter((w) => used(w) >= 100);
   const [limit] = full.length
