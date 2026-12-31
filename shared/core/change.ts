@@ -18,12 +18,17 @@ export interface Context {
   actor: Actor;
 }
 
+/** Takes back the effects of a type that a task still has waiting. */
+export type Withdrawal = Pick<Effect, "taskId" | "type">;
+
 export interface Changes {
   /** New and changed tasks. */
   tasks: Task[];
   comments: Comment[];
   activity: Activity[];
   effects: Effect[];
+  /** Effects asked for earlier that are not wanted any more. */
+  withdrawn: Withdrawal[];
   /** Set when a task key was allocated. */
   nextNumber: number;
 }
@@ -53,6 +58,7 @@ export class Draft {
   private readonly comments: Comment[] = [];
   private readonly activity: Activity[] = [];
   private readonly effects: Effect[] = [];
+  private readonly withdrawn: Withdrawal[] = [];
   private nextNumber: number;
 
   constructor(
@@ -123,12 +129,17 @@ export class Draft {
     this.effects.push(effect);
   }
 
+  withdraw(withdrawal: Withdrawal): void {
+    this.withdrawn.push(withdrawal);
+  }
+
   changes(): Changes {
     return {
       tasks: [...this.touched.values()],
       comments: this.comments,
       activity: this.activity,
       effects: this.effects,
+      withdrawn: this.withdrawn,
       nextNumber: this.nextNumber,
     };
   }

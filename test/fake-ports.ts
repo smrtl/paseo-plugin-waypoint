@@ -118,6 +118,7 @@ export class FakeWorld {
     problem: async () => this.forgeProblem,
     defaultBranch: async () => "main",
     branchExists: async (_, branch) => this.branches.has(branch),
+    onRemote: async (_, branch) => this.branches.has(branch),
     startPoint: async (_, base) => `origin/${base}`,
     unpushed: async () => this.notPushed,
     headOf: async () => this.head,

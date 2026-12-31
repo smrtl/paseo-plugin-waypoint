@@ -781,6 +781,17 @@ describe("review", () => {
     expect(service.activity(projectId, id).map((a) => a.kind)).toContain("handover_cancelled");
   });
 
+  it("waits before it cuts off again a turn that still shows after the cancel", async () => {
+    const { id } = await toReview();
+    const cancel = vi.spyOn(world.ports.runtime, "cancel").mockResolvedValue();
+    await tick(2 * MINUTE);
+    for (let i = 0; i < 20; i++) await tick(250);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(service.activity(projectId, id).filter((a) => a.kind === "handover_cancelled")).toHaveLength(1);
+    await tick(2 * MINUTE);
+    expect(cancel).toHaveBeenCalledTimes(2);
+  });
+
   it("does not let a developer approve its own work", async () => {
     const { id, developer } = await toReview();
     await expect(engine.submitReview(developer, "approved", [])).rejects.toThrow(/Only the reviewer/);
@@ -1559,6 +1570,14 @@ describe("asking GitHub about many pull requests", () => {
     ["error connecting to api.github.com\ncheck your internet connection", true],
     ['Post "https://api.github.com/graphql": dial tcp: connect: connection refused', true],
     ["gh: HTTP 502", true],
+    ["fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com", true],
+    ["fatal: unable to access 'https://github.com/a/b/': Failed to connect to github.com port 443 after 75000 ms: Couldn't connect to server", true],
+    ["ssh: Could not resolve hostname github.com: nodename nor servname provided, or not known\nfatal: Could not read from remote repository.", true],
+    ["ssh: Could not resolve hostname github.com: Temporary failure in name resolution", true],
+    ["ssh: connect to host github.com port 22: Operation timed out", true],
+    ["ssh: connect to host github.com port 22: No route to host", true],
+    ["git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", false],
+    ["remote: error: GH013: Repository rule violations found for refs/heads/x", false],
     ["gh: Bad credentials (HTTP 401)", false],
     ["API rate limit exceeded", false],
   ])("tells a lost connection from a refusal: %s", (text, lost) => {
@@ -2406,6 +2425,88 @@ describe("cleaning up on the forge", () => {
     expect(world.prs.get(url)!.state).toBe("open");
     expect(service.pendingEffects()).toEqual([]);
   });
+
+  it("does not close it later either, when the task is cancelled again without asking for that", async () => {
+    const close = failing(new Error("no"));
+    const { id, url } = await cancelAndClose();
+    await tick();
+    run((s, c) => setStatus(s, c, { id, to: "backlog", surface: "ui" }));
+    run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui" }));
+    close.mockRestore();
+    await minutes(30);
+    expect(world.prs.get(url)!.state).toBe("open");
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("keeps showing one failure when something else of the task succeeds", async () => {
+    failing(new Error("Not allowed"));
+    world.archiveRefusal = "Busy";
+    await cancelAndClose();
+    await tick();
+    world.archiveRefusal = null;
+    await tick(MINUTE);
+    expect(service.pendingEffects().map((p) => p.effect.type)).toEqual(["close_pr"]);
+    expect(engine.status(projectId).errors).toEqual([{ key: "PRJ-1", message: "Not allowed" }]);
+  });
+
+  it("stops saying that a pull request was left open once a person closed it", async () => {
+    failing(new Error("Not allowed"));
+    const { url } = await cancelAndClose();
+    await minutes(30);
+    expect(engine.status(projectId).errors).toHaveLength(1);
+    world.prs.get(url)!.state = "closed";
+    await minutes(6);
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("shows at once that a workspace could not be looked at, and never gives up on it", async () => {
+    await cancelAndClose();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const archive = vi.spyOn(world.ports.workspaces, "archive").mockRejectedValue(new Error("No answer"));
+    await tick();
+    expect(engine.status(projectId).errors).toEqual([{ key: "PRJ-1", message: "No answer" }]);
+    await minutes(60);
+    archive.mockRestore();
+    await tick();
+    expect([...world.spaces.values()].every((w) => w.archived)).toBe(true);
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  describe("when a deleted project's effect id is given out again", () => {
+    /** Deletes the project with its waiting effect, and asks for a cancel in another, under the same id. */
+    const reuse = async () => {
+      const [old] = service.pendingEffects().filter((p) => p.effect.type === "close_pr");
+      service.archiveProject(person, projectId);
+      service.deleteProject(projectId);
+      const other = service.createProject(person, { paseoProjectId: "q", name: "Q", prefix: "QQQ" }).id;
+      while ((service.pendingEffects().at(-1)?.id ?? 0) < old.id) {
+        storage.addEffect(other, { type: "cancel_run", taskId: "t", session: `other-${service.pendingEffects().length}` });
+      }
+      expect(service.pendingEffects().at(-1)).toMatchObject({ id: old.id, effect: { type: "cancel_run" } });
+      return service.pendingEffects().length;
+    };
+
+    it("runs the new one without the old one's wait", async () => {
+      failing(new Error("no"));
+      await cancelAndClose();
+      await tick();
+      const count = await reuse();
+      world.cancelled = [];
+      await tick();
+      expect(world.cancelled).toHaveLength(count);
+    });
+
+    it("does not lose the new one when the old one finishes", async () => {
+      let answer = () => {};
+      vi.spyOn(world.ports.forge, "close").mockReturnValue(new Promise<void>((resolve) => (answer = resolve)));
+      await cancelAndClose();
+      await engine.tick();
+      const count = await reuse();
+      answer();
+      await engine.polled();
+      expect(service.pendingEffects()).toHaveLength(count);
+    });
+  });
 });
 
 describe("a person acting during the wait for a retry", () => {
@@ -2463,6 +2564,19 @@ describe("what is remembered of pull requests and agents", () => {
     pr.state = "open";
     await tick(MINUTE);
     pr.state = "closed";
+    await tick(MINUTE);
+    expect(task(id).attention?.reason).toBe("pr_closed");
+  });
+
+  it("raises a pull request that was closed before the work started", async () => {
+    const id = run((s, c) => createTask(s, c, { title: "One" })).changes.tasks[0].id;
+    const url = "https://forge.test/pr/early";
+    world.prs.set(url, { ...openPullRequest(url, "early"), state: "closed" });
+    await engine.setPullRequest(id, url, person);
+    await tick(MINUTE);
+    expect(task(id)).toMatchObject({ status: "backlog", attention: null });
+    run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+    await tick(MINUTE);
     await tick(MINUTE);
     expect(task(id).attention?.reason).toBe("pr_closed");
   });

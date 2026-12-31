@@ -77,6 +77,8 @@ export function setStatus(
     if (isStarted(task.status) || !isStarted(to)) cancelRun(draft, task);
     // A merged PR must not stay recorded, or the watcher would mark the task done again.
     if (task.status === "done") reopen(draft, task.id);
+    // Restored, it goes on with the pull request that was to be closed.
+    if (task.status === "cancelled" && !isClosed(to)) draft.withdraw({ taskId: task.id, type: "close_pr" });
     if (input.closePr && to === "cancelled" && task.execution?.prUrl) {
       draft.effect({ type: "close_pr", taskId: task.id, prUrl: task.execution.prUrl });
     }

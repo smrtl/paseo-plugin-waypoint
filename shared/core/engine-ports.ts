@@ -67,6 +67,8 @@ export interface Forge {
   problem(repo: string): Promise<string | null>;
   defaultBranch(repo: string): Promise<string>;
   branchExists(repo: string, branch: string): Promise<boolean>;
+  /** Whether the remote has the branch, whatever there is here. */
+  onRemote(repo: string, branch: string): Promise<boolean>;
   /** The ref to branch from: the base as it is on the remote now, if it is there. */
   startPoint(repo: string, base: string): Promise<string>;
   /** Why the work in a directory is not all pushed to the branch, or null. */

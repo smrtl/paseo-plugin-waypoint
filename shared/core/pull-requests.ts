@@ -35,9 +35,9 @@ export function pullRequestEvent(
       // Backlog and todo tasks cannot need input; a flagged task keeps its reason.
       const waitingToMerge = ["awaiting_merge", "merge_failed"].includes(task.attention?.reason ?? "");
       const told = task.attention?.reason === "pr_closed";
-      if (isStarted(task.status) && task.attention && !waitingToMerge && !told) return;
+      if (!isStarted(task.status) || (task.attention && !waitingToMerge && !told)) return;
       if (execution.closedPr !== execution.prUrl) draft.edit(id).execution!.closedPr = execution.prUrl;
-      if (!isStarted(task.status) || told) return;
+      if (told) return;
       clearAttention(draft, id);
       raiseAttention(draft, id, "pr_closed", "The PR was closed without merging");
       cancelRun(draft, task);
