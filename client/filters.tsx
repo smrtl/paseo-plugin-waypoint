@@ -10,10 +10,11 @@ import { needsInput, priorityColor } from "./colors";
 import { MenuItem, Popover, PRIORITY_ICON, styles } from "./ui";
 
 type Group = "priority" | "label" | "only";
-export type Sort = "default" | "rank" | "created" | "updated";
+export type Sort = "default" | "priority" | "rank" | "created" | "updated";
 
 export const SORTS: { value: Sort; label: string; hint?: string }[] = [
   { value: "default", label: "Default", hint: "Priority, then your order. Done: latest first" },
+  { value: "priority", label: "Priority", hint: "In every column, Done too" },
   { value: "rank", label: "Manual order" },
   { value: "created", label: "Newest" },
   { value: "updated", label: "Recently updated" },
@@ -70,7 +71,7 @@ export function applyFilters(tasks: Item[], { search, chosen }: Filters): Item[]
 export function compare(sort: Sort, status?: Status) {
   if (sort === "default" && status === "done") sort = "updated";
   return (a: Item, b: Item): number => {
-    if (sort === "default") return compareReady(a as unknown as Task, b as unknown as Task);
+    if (sort === "default" || sort === "priority") return compareReady(a as unknown as Task, b as unknown as Task);
     if (sort === "created") return b.createdAt.localeCompare(a.createdAt);
     if (sort === "updated") return b.updatedAt.localeCompare(a.updatedAt);
     return a.rank - b.rank;
