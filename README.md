@@ -17,7 +17,7 @@ See [what it does and what it needs](OVERVIEW.md).
 
 ## Install
 
-Needs Paseo 0.23.0 or later (checked on 0.23.0 and 0.23.1) with plugins enabled, and `git` and a signed in `gh` on the daemon machine.
+Needs Paseo 0.23.0 or later (checked on 0.23.0 and 0.23.1) with plugins enabled, and `git` 2.40 or later on the daemon machine. Projects on GitHub also need a signed in `gh`.
 
 ```bash
 paseo plugin install github:smrtl/paseo-plugin-waypoint
@@ -33,7 +33,23 @@ Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Global se
 - **By hand.** While paused, **Run** in a task's panel (under **Agent**) starts its developer or reviewer, one step at a time.
 - **Jumping the queue.** While running, drag a task from To Do to In Progress to queue it. **Run now** in its panel starts it past the agent limit, for one step. Queuing a task by hand also goes past the limit on open tasks.
 - **Merging.** By default you merge, on GitHub or with **Merge now**. In the project settings, `auto` mode merges once the review is approved and checks pass, while automation is running.
+- **Without GitHub.** Waypoint goes by the remote of the base branch; see [below](#without-github).
+- **Your own check.** A **Check before merging** command in the project settings runs in the task's workspace on the approved commit. The task shows **Waiting for checks**, and asks you to merge only once it has passed; if it fails, the task goes back to the developer with its output.
 - **Inbox.** Questions, permission requests, approvals and failures that need you. Waypoint sends a notification for these, except permission requests and what you raise yourself; mute them under Paseo's **Settings** → **Notifications**.
+
+## Without GitHub
+
+| The repository has | After approval |
+| --- | --- |
+| A GitHub remote | A pull request, as above |
+| Another remote | Waypoint merges into the base branch and pushes it |
+| No remote | Waypoint merges into the local base branch |
+
+**How work is merged**, in the project settings, overrides this. A GitHub Enterprise server counts as GitHub once `gh` is signed in to it.
+
+- There is no pull request, so task branches are not pushed. Look at the changes in the task's workspace. Merging the branch yourself also finishes the task; after a squash or rebase by hand, use force done.
+- A base branch that is checked out is updated there, unless tracked files have changes. Untracked and ignored files are never overwritten.
+- Adding or removing a remote is fine. Reviews waiting without a pull request go back to get one. A pull request whose remote is gone can be merged here with **Merge now**, or waits until you restore the remote.
 
 ## Development
 

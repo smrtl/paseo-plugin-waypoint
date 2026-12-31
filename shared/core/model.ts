@@ -133,6 +133,8 @@ export interface Execution {
   reviewRounds: number;
   currentReview: CurrentReview | null;
   previousPrs: string[];
+  /** The commit on the base branch that holds the work, when Waypoint merged it without a pull request. */
+  mergedSha?: string;
   sessions: SessionRecord[];
   engine: {
     retries: Record<string, number>;
@@ -193,6 +195,12 @@ export interface Activity {
   detail: string;
 }
 
+/**
+ * How finished work reaches the base branch. `github`: a pull request. `remote`: Waypoint merges and
+ * pushes the base branch. `local`: Waypoint merges, and nothing leaves the machine.
+ */
+export type Route = "github" | "remote" | "local";
+
 export interface Settings {
   maxAgents: number;
   maxOpenTasks: number;
@@ -213,6 +221,10 @@ export interface Settings {
   doneDays: number;
   /** Tell agents that the worktree's setup script may not have finished. */
   setupNotice: boolean;
+  /** `auto` goes by the configured remote of the repository. */
+  forge: "auto" | Route;
+  /** A shell command that must pass on an approved commit before it is merged. Empty for none. */
+  checkCommand: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -231,6 +243,8 @@ export const DEFAULT_SETTINGS: Settings = {
   baseBranch: "",
   doneDays: 7,
   setupNotice: false,
+  forge: "auto",
+  checkCommand: "",
 };
 
 /** Settings for the whole host, across projects. */

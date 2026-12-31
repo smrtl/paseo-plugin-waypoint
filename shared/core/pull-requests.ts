@@ -11,17 +11,31 @@ export function pullRequestEvent(
   event: PrEvent,
   /** Names of the failed checks, when known. */
   failing: string[] = [],
+  extra: {
+    /** What to tell the developer, where the usual words about a pull request do not fit. */
+    text?: string;
+    /** The commit of the base branch with the work, when Waypoint merged it itself. */
+    mergedSha?: string;
+    /** The pull request is left behind: the work was merged without it. */
+    leftPr?: boolean;
+  } = {},
 ): Result {
   return apply(state, ctx, (draft) => {
     const task = draft.find(id) ?? fail("not_found", `No task ${id}`);
     const execution = task.execution;
-    if (!execution?.prUrl || task.status === "done" || task.status === "cancelled") return;
+    if (!(execution?.prUrl || execution?.branch) || task.status === "done" || task.status === "cancelled") return;
 
     if (event === "merged") {
       if (task.status === "proposed") return;
       cancelRun(draft, task);
-      draft.log(id, "merged", execution.prUrl);
+      draft.log(id, "merged", (!extra.leftPr && execution.prUrl) || execution.branch!);
       const { branch, currentReview } = execution;
+      if (extra.mergedSha) draft.edit(id).execution!.mergedSha = extra.mergedSha;
+      if (extra.leftPr && execution.prUrl) {
+        const left = draft.edit(id).execution!;
+        left.previousPrs.push(left.prUrl!);
+        left.prUrl = null;
+      }
       moveTo(draft, id, "done");
       // After the workspace is archived, so the branch is no longer checked out.
       const head = currentReview?.mergeSha ?? currentReview?.head;
@@ -32,11 +46,12 @@ export function pullRequestEvent(
     }
 
     if (event === "closed") {
+      if (!execution.prUrl) return;
       // Backlog and todo tasks cannot need input; a flagged task keeps its reason.
       const waitingToMerge = ["awaiting_merge", "merge_failed"].includes(task.attention?.reason ?? "");
       const told = task.attention?.reason === "pr_closed";
       if (!isStarted(task.status) || (task.attention && !waitingToMerge && !told)) return;
-      if (execution.closedPr !== execution.prUrl) draft.edit(id).execution!.closedPr = execution.prUrl;
+      if (execution.closedPr !== execution.prUrl) draft.edit(id).execution!.closedPr = execution.prUrl!;
       if (told) return;
       clearAttention(draft, id);
       raiseAttention(draft, id, "pr_closed", "The PR was closed without merging");
@@ -49,9 +64,10 @@ export function pullRequestEvent(
     const reason = task.attention?.reason;
     if (reason && reason !== "awaiting_merge" && reason !== "merge_failed") return;
     const what =
-      event === "conflict"
+      extra.text ??
+      (event === "conflict"
         ? "The PR has a merge conflict. Merge the latest base branch from origin into your branch, resolve it, test and push."
-        : `The PR checks failed${failing.length ? `: ${failing.join(", ")}` : ""}. Fix them and push.`;
+        : `The PR checks failed${failing.length ? `: ${failing.join(", ")}` : ""}. Fix them and push.`);
     draft.comment(id, { type: "system", text: what });
     clearAttention(draft, id);
     returnToDeveloper(draft, id, what);
@@ -78,6 +94,24 @@ export function startMerge(state: State, ctx: Context, id: string, sha: string):
     // commit: a merge that fails must not leave later commits looking reviewed.
     review.mergeSha = sha;
     draft.log(id, "merge_started");
+  });
+}
+
+/**
+ * For a review without a pull request, in a project that has come to use them: it goes back to the
+ * developer to open one. That is nobody's fault, so it costs no review round.
+ */
+export function needsPullRequest(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    const task = draft.find(id);
+    if (task?.status !== "in_review" || !task.execution?.currentReview || task.execution.prUrl) return;
+    draft.comment(id, {
+      type: "system",
+      text: "This project now uses pull requests. Push the branch, open a pull request and record it with `task_execution_set_pr`, then ask for a review again.",
+    });
+    clearAttention(draft, id);
+    draft.edit(id).execution!.currentReview = null;
+    moveTo(draft, id, "in_progress");
   });
 }
 

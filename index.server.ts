@@ -1,6 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { randomBytes, randomUUID } from "node:crypto";
 import { delimiter, join } from "node:path";
+import { localGit } from "./server/adapters/git";
 import { githubForge } from "./server/adapters/github";
 import { paseoHost } from "./server/adapters/paseo-host";
 import { paseoRuntime, paseoWorkspaces } from "./server/adapters/paseo-runtime";
@@ -25,6 +26,7 @@ export default async function contribute(server: PluginServerContext) {
     runtime,
     workspaces: paseoWorkspaces(server.paseo),
     forge: githubForge(),
+    git: localGit(),
     repository: async (id) => (await host.projects()).find((p) => p.id === id)?.path ?? null,
     now: Date.now,
     newSessionId: randomUUID,

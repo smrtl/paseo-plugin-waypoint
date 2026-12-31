@@ -215,6 +215,8 @@ export function handRun(input: {
   waitingOn: string[];
   /** Its agent is in a turn now. */
   working: boolean;
+  /** Its branch is reviewed as it is, without a pull request. */
+  direct?: boolean;
 }): HandRun | null {
   const { task, project, waitingOn, working } = input;
   if (project.automation === "running" || task.parentId || task.attention || working) return null;
@@ -228,7 +230,9 @@ export function handRun(input: {
     return attachment?.adopted && attachment.role === "developer" ? null : { role: "developer", blocked: null };
   }
   if (task.status !== "in_review" || task.execution?.currentReview?.verdict) return null;
-  return { role: "reviewer", blocked: task.execution?.prUrl ? null : "There is no pull request to review" };
+  const reviewable = task.execution?.prUrl || (input.direct && task.execution?.branch);
+  const missing = input.direct ? "There is no branch to review" : "There is no pull request to review";
+  return { role: "reviewer", blocked: reviewable ? null : missing };
 }
 
 export function branchName(pattern: string, task: Task): string {
@@ -317,12 +321,12 @@ export function reattachDeveloper(state: State, ctx: Context, id: string, worksp
 }
 
 /** A task in review that nobody asked a review for gets one, or goes back without a PR. */
-export function reconcileReview(state: State, ctx: Context, id: string): Result {
+export function reconcileReview(state: State, ctx: Context, id: string, direct = false): Result {
   return apply(state, ctx, (draft) => {
     const task = draft.edit(id);
     const execution = task.execution;
     if (task.status !== "in_review" || !execution || execution.currentReview) return;
-    if (!execution.prUrl) return moveTo(draft, id, "in_progress");
+    if (!execution.prUrl && !(direct && execution.branch)) return moveTo(draft, id, "in_progress");
     execution.currentReview = { round: execution.reviewRounds + 1, requestedAt: ctx.now, verdict: null };
   });
 }

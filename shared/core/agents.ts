@@ -30,13 +30,13 @@ export const findingLine = (f: Finding) => `- ${f.id} [${f.severity}] ${f.locati
 export function requestReview(
   state: State,
   ctx: Context,
-  input: { id: string; summary: string; responses?: FindingResponse[]; branchPushed: boolean; head?: string },
+  input: { id: string; summary: string; responses?: FindingResponse[]; branchPushed: boolean; head?: string; direct?: boolean },
 ): Result {
   return apply(state, ctx, (draft) => {
     const task = reporting(draft, input.id, "developer");
     if (task.status !== "in_progress") fail("not_allowed", `${task.key} is ${task.status}`);
     const execution = draft.edit(task.id).execution!;
-    if (!execution.prUrl) fail("not_allowed", "Record the pull request first");
+    if (!execution.prUrl && !input.direct) fail("not_allowed", "Record the pull request first");
     if (!input.branchPushed) fail("not_allowed", "Push the branch first");
     const round = execution.reviewRounds + 1;
     execution.currentReview = { round, requestedAt: ctx.now, verdict: null, ...(input.head ? { head: input.head } : {}) };
@@ -53,7 +53,7 @@ export function requestReview(
 export function submitReview(
   state: State,
   ctx: Context,
-  input: { id: string; verdict: Verdict; findings: Finding[] },
+  input: { id: string; verdict: Verdict; findings: Finding[]; direct?: boolean; checkFirst?: boolean },
 ): Result {
   return apply(state, ctx, (draft) => {
     // A reviewer may withdraw its approval until the merge, such as after talking with a person.
@@ -107,8 +107,9 @@ export function submitReview(
     }
     const approved = draft.edit(task.id).execution!.currentReview!;
     approved.verdict = "approved";
-    if (draft.settings.mergeMode === "manual") {
-      raiseAttention(draft, task.id, "awaiting_merge", "Approved. Merge the PR.", {
+    // With a check still to run, a person is asked once it has passed.
+    if (draft.settings.mergeMode === "manual" && !input.checkFirst) {
+      raiseAttention(draft, task.id, "awaiting_merge", input.direct ? "Approved. Merge it." : "Approved. Merge the PR.", {
         kind: "engine",
       });
     }

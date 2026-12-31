@@ -1,12 +1,13 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
+import type { EngineStatus } from "../shared/views";
 import { useGlobalSettings, usePresets, useRefresh } from "./data";
 import { DangerZone, FORM_WIDTH, FormRow, FormSection, Select, sectionTitle, Toggle } from "./form";
 import { doneOptions } from "./done";
@@ -16,6 +17,8 @@ import { Button, Field, PageHeader, styles } from "./ui";
 type NumberKey = {
   [K in keyof Settings]: Settings[K] extends number ? K : never;
 }[keyof Settings];
+
+const ROUTES = { github: "GitHub pull requests", remote: "Push the base branch", local: "Merge locally" } as const;
 
 /** Label, and how many milliseconds or items one typed unit stands for. */
 const MAIN: [NumberKey, string, number][] = [
@@ -51,6 +54,12 @@ export function ProjectSettings(props: {
   const refresh = useRefresh();
   const presets = usePresets();
   const cap = useGlobalSettings().data?.maxAgents;
+  const getStatus = useRpc(RPC["engine.status"]);
+  const status = useQuery({
+    queryKey: ["waypoint", "status", project.id, "settings"],
+    queryFn: () => getStatus({ project: project.id }) as Promise<EngineStatus>,
+  });
+  const detected = status.data?.forge.detected;
   const [name, setName] = useState(project.name);
   const [prefix, setPrefix] = useState(project.prefix);
   const [draft, setDraft] = useState<Partial<Settings>>({});
@@ -158,16 +167,37 @@ export function ProjectSettings(props: {
           <View style={{ alignItems: "flex-end" }}>
             <Button theme={theme} label="Manage agent presets" onPress={() => setManaging(true)} />
           </View>
+          <FormRow theme={theme} label="How work is merged" hint="Automatic goes by the repository's remote.">
+            <Select
+              theme={theme}
+              label="How work is merged"
+              value={value.forge}
+              options={[
+                { value: "auto", label: detected ? `Automatic (${ROUTES[detected]})` : "Automatic" },
+                ...(["github", "remote", "local"] as const).map((v) => ({ value: v, label: ROUTES[v] })),
+              ]}
+              onChange={(forge) => set({ forge })}
+            />
+          </FormRow>
           <FormRow theme={theme} label="Merging">
             <Select
               theme={theme}
               label="Merging"
               value={value.mergeMode}
               options={[
-                { label: "I merge approved pull requests", value: "manual" },
+                { label: "I merge approved work", value: "manual" },
                 { label: "Merge automatically", value: "auto" },
               ]}
               onChange={(mergeMode) => set({ mergeMode })}
+            />
+          </FormRow>
+          <FormRow theme={theme} label="Check before merging" hint="A shell command run in the task's workspace. It must pass for an approval to be merged.">
+            <Field
+              key={`check-${resets}`}
+              theme={theme}
+              label="Check before merging"
+              initial={value.checkCommand}
+              onChange={(t) => set({ checkCommand: t.trim() })}
             />
           </FormRow>
           {numbers(MAIN)}
