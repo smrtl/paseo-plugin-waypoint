@@ -170,11 +170,6 @@ function isAnswer(output: string | undefined): boolean {
   }
 }
 
-/** Whether getting a diff failed for its size, which trying again cannot change. */
-export function diffTooLarge(message: string): boolean {
-  return /HTTP 406|too_large|diff exceeded the maximum|maxBuffer length exceeded/.test(message);
-}
-
 export function githubForge(): Forge {
   const git = (repo: string, ...args: string[]) => run("git", args, repo);
   const onRemote = async (repo: string, branch: string) =>
@@ -300,11 +295,6 @@ export function githubForge(): Forge {
       // Still checked out if its workspace was kept, which is fine.
       if (local === sha) await succeeds(git(repo, "branch", "-D", branch));
     },
-    diff: (repo, url) =>
-      run("gh", ["pr", "diff", requireUrl(url)], repo).catch((error: Error) => {
-        if (diffTooLarge(error.message)) return null;
-        throw error;
-      }),
     async close(repo, url) {
       await run("gh", ["pr", "close", requireUrl(url)], repo).catch(async (error) => {
         if ((await forge.pullRequest(repo, url)).state === "open") throw error;

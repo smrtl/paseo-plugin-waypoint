@@ -72,13 +72,16 @@ export function startMerge(state: State, ctx: Context, id: string, sha: string):
 }
 
 /** An approval covers the commits that were reviewed, not ones pushed since. */
-export function reviewAgain(state: State, ctx: Context, id: string): Result {
+export function reviewAgain(state: State, ctx: Context, id: string, head: string): Result {
   return apply(state, ctx, (draft) => {
     const task = draft.edit(id);
     const execution = task.execution;
     if (task.status !== "in_review" || execution?.currentReview?.verdict !== "approved") return;
-    draft.comment(id, { type: "system", text: "Commits were pushed after the approval, so they are reviewed too." });
+    const text = execution.currentReview.head
+      ? "Commits were pushed after the approval, so they are reviewed too."
+      : "The reviewed commit is not known, so it is reviewed again before the merge.";
+    draft.comment(id, { type: "system", text });
     clearAttention(draft, id);
-    execution.currentReview = { round: execution.reviewRounds + 1, requestedAt: ctx.now, verdict: null };
+    execution.currentReview = { round: execution.reviewRounds + 1, requestedAt: ctx.now, verdict: null, head };
   });
 }

@@ -85,16 +85,11 @@ This is a git worktree on branch \`${branch}\`, based on \`${base}\`. Work only 
 ${PROTOCOL}${input.instructions ? `\n\n## Project instructions\n\n${input.instructions}` : ""}`;
 }
 
-const MAX_DIFF = 60_000;
+/** How a reviewer gets the commit under review into its workspace, and sees what it changes. */
+function commitToReview(commit: string, base: string): string {
+  return `Review commit \`${commit}\`. Run \`git fetch origin\`, then \`git merge --ff-only ${commit}\`, so that the workspace has it. If that fails, call \`request_input\` and say why.
 
-function diffBlock(diff: string | null, base: string): string {
-  const command = `\`git diff origin/${base}...HEAD\``;
-  if (diff === null) return `The diff is too large to include here. Read it with ${command}.`;
-  const cut = diff.length > MAX_DIFF;
-  const fence = "`".repeat(4);
-  return `${fence}diff
-${cut ? diff.slice(0, MAX_DIFF) : diff}
-${fence}${cut ? `\n\nThe diff is cut off here. See the rest with ${command}.` : ""}`;
+See the changes with \`git diff origin/${base}...${commit}\`. Start with \`--stat\`, and skip generated files.`;
 }
 
 export function reviewerPrompt(input: {
@@ -103,12 +98,12 @@ export function reviewerPrompt(input: {
   comments: Comment[];
   base: string;
   branch: string;
-  /** Null when it is too large to get. */
-  diff: string | null;
+  /** The commit under review. */
+  commit: string;
   instructions: string;
   setupNotice?: boolean;
 }): string {
-  const { task, subtasks, base, branch, diff } = input;
+  const { task, subtasks, base, branch, commit } = input;
   const steps = stepList(subtasks);
   return `You are the reviewer for task ${task.key}: ${task.title}
 
@@ -124,11 +119,11 @@ ${task.acceptance || "(none given; go by the description)"}${steps}${history(inp
 
 ${task.execution?.prUrl ?? "(none)"}, from branch \`${branch}\` into \`${base}\`. This is review ${(task.execution?.reviewRounds ?? 0) + 1}.
 
-${diffBlock(diff, base)}
+${commitToReview(commit, base)}
 
 ## How to review
 
-The workspace has the branch checked out. Read the code around the changes and run the tests. To compare, use \`origin/${base}\`: the local \`${base}\` may be out of date. Do not edit, commit or push: the developer makes the changes.${input.setupNotice ? SETUP_NOTICE : ""}
+The workspace has the branch checked out. Read the code around the changes and run the tests. To compare, use \`origin/${base}\`: the local \`${base}\` may be out of date. Do not edit, commit or push, apart from updating to that commit as above: the developer makes the changes.${input.setupNotice ? SETUP_NOTICE : ""}
 
 Judge the work against the description and the acceptance criteria, including those of each step. A finding is \`blocking\` when the task is not done or something is broken without it; anything else is \`non_blocking\`. Where an earlier finding was disputed, weigh the reason and drop it if it holds.
 
@@ -142,9 +137,19 @@ Judge the work against the description and the acceptance criteria, including th
 - Never merge the pull request.${input.instructions ? `\n\n## Project instructions\n\n${input.instructions}` : ""}`;
 }
 
-export function resumePrompt(task: Task, comments: Comment[], role: Role = "developer"): string {
+export function resumePrompt(
+  task: Task,
+  comments: Comment[],
+  role: Role = "developer",
+  /** Needed to tell a reviewer how to see the changes of the commit under review. */
+  base?: string,
+): string {
   const head = `Continue ${role === "reviewer" ? "reviewing" : "task"} ${task.key}: ${task.title}. It may have changed since you last saw it, so read it again with \`task_get\`.${history(comments.slice(-6))}`;
-  if (role === "reviewer") return `${head}\n\nFinish with \`submit_review\`, or \`request_input\` if you need a person.`;
+  if (role === "reviewer") {
+    const commit = task.execution?.currentReview?.head;
+    const changes = commit && base ? `\n\n${commitToReview(commit, base)}` : "";
+    return `${head}${changes}\n\nFinish with \`submit_review\`, or \`request_input\` if you need a person.`;
+  }
   return `${head}${openFindings(comments)}
 
 Finish with \`request_review\`, or \`request_input\` if you need a person.`;
@@ -175,5 +180,5 @@ export function builtInPrompt(role: Role): string {
     branch: "<task branch>",
     instructions: "<the preset's instructions>",
   };
-  return role === "reviewer" ? reviewerPrompt({ ...brief, diff: "<the pull request's diff>" }) : developerPrompt(brief);
+  return role === "reviewer" ? reviewerPrompt({ ...brief, commit: "<commit>" }) : developerPrompt(brief);
 }

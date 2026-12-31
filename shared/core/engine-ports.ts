@@ -83,7 +83,5 @@ export interface Forge {
    * or to why it could not be read, so that a failure for some does not lose the rest.
    */
   pullRequests(repo: string, urls: string[]): Promise<Map<string, PullRequest | Error>>;
-  /** Null when it is too large to get. */
-  diff(repo: string, url: string): Promise<string | null>;
   close(repo: string, url: string): Promise<void>;
 }

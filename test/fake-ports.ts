@@ -156,7 +156,6 @@ export class FakeWorld {
       if (this.holds?.(urls)) await new Promise<void>((resolve) => this.held.push(resolve));
       return answer;
     },
-    diff: async (_, url) => `diff of ${url}`,
     close: async (_, url) => void (this.prs.get(url)!.state = "closed"),
   };
 
