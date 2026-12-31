@@ -49,11 +49,12 @@ describe("the operation table", () => {
       ["task.attention.flag", "task.attention.answer", "task.attention.resolve"],
     ],
     ["Permission approve or deny", "ui", ["task.permission", "task.run", "task.merge", "task.force-done"]],
+    ["Global settings", "ui", ["settings.update"]],
     ["Agent reporting tools", "none", []],
     ["Agent tool `propose_task", "all", []],
   ];
   // Reads the rows above do not spell out: "get and list are read-only".
-  const reads: OperationName[] = ["project.list", "project.get", "preset.list", "preset.get", "engine.status"];
+  const reads: OperationName[] = ["project.list", "project.get", "preset.list", "preset.get", "settings.get", "engine.status"];
   const appHelpers: OperationName[] = ["project.paseo"];
 
   it("offers each operation on the surfaces the spec gives it", () => {

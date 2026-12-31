@@ -2,6 +2,7 @@
 import { usePaseo, useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { GlobalSettings } from "../shared/core/model";
 import type { Preset, ProjectRecord } from "../shared/core/ports";
 import type { Input, OperationName } from "../shared/operations";
 import { changes, RPC } from "../shared/rpc";
@@ -55,6 +56,14 @@ export function usePresets() {
   return useQuery({
     queryKey: ["waypoint", "presets"],
     queryFn: () => listPresets({}) as Promise<Preset[]>,
+  });
+}
+
+export function useGlobalSettings() {
+  const getSettings = useRpc(RPC["settings.get"]);
+  return useQuery({
+    queryKey: ["waypoint", "settings"],
+    queryFn: () => getSettings({}) as Promise<GlobalSettings>,
   });
 }
 

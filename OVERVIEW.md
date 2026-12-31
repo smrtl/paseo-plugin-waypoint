@@ -38,7 +38,7 @@ Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real
 
 ## What you can set
 
-For each project: how many agents work at once, how many review rounds run before you are asked, when non-blocking findings are fixed (never, in the first review, or while rounds are left), manual or automatic merging and the merge method, the base branch and branch names, and whether finished workspaces are archived. Agent presets (model, mode, thinking level and instructions) are shared by all projects.
+For each project: how many agents work at once, how many review rounds run before you are asked, when non-blocking findings are fixed (never, in the first review, or while rounds are left), manual or automatic merging and the merge method, the base branch and branch names, and whether finished workspaces are archived. Agent presets (model, mode, thinking level and instructions) are shared by all projects, and are in the global settings.
 
 ## Data, permissions and limits
 
@@ -48,4 +48,4 @@ Task text, comments, review findings and pull request diffs are sent in prompts 
 
 Agents run with your user's permissions, in the mode their preset sets. Plugins are not sandboxed. The `waypoint` command and its MCP server talk to the plugin over a loopback port protected by a token.
 
-At most four agents run at once on a host.
+At most four agents run at once on a host, unless you change that in the global settings.

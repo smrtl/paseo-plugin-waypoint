@@ -45,6 +45,7 @@ describe.each(readdirSync(fixtures))("a database from %s", (name) => {
     const call = createDispatcher(service, engine);
     const app: Caller = { surface: "ui", actor: person, host: { projects: async () => [], projectOfAgent: async () => null, checkProvider: async () => {} } };
     const [project] = service.listProjects();
+    expect(service.globalSettings()).toEqual({ maxAgents: 4 });
     const all = () => Promise.all(service.listTasks(project.id).map((t) => call("task.get", { key: t.key }, app) as Promise<TaskDetail>));
 
     const before = await all();

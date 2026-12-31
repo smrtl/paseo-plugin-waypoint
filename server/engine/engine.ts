@@ -35,7 +35,6 @@ import { pullRequestEvent, reviewAgain, startMerge } from "../../shared/core/pul
 import type { Command, Service } from "../../shared/core/service";
 import type { EngineStatus, MergeState } from "../../shared/views";
 
-export const MAX_AGENTS_PER_HOST = 4;
 const PR_POLL_MS = 30_000;
 /** How long a merge that was sent is waited for, looking at every pass, before it can be sent again. */
 const MERGE_SENT_MS = 5 * 60_000;
@@ -139,7 +138,7 @@ export class Engine {
       tasks: new Map(service.listTasks(projectId).map((t) => [t.id, t])),
       observed: this.observed,
       now: this.deps.now(),
-      free: Math.max(0, Math.min(project.settings.maxAgents - active(projectId), MAX_AGENTS_PER_HOST - hostActive)),
+      free: Math.max(0, Math.min(project.settings.maxAgents - active(projectId), service.globalSettings().maxAgents - hostActive)),
       skip,
     });
     let freed = false;
@@ -903,7 +902,7 @@ export class Engine {
     return {
       automation: project.automation,
       activeAgents: all.filter((t) => isActive(t, this.observed.get(t.id))).length,
-      maxAgents: Math.min(project.settings.maxAgents, MAX_AGENTS_PER_HOST),
+      maxAgents: Math.min(project.settings.maxAgents, this.deps.service.globalSettings().maxAgents),
       openTasks: all.filter((t) => !t.parentId && (t.status === "in_progress" || t.status === "in_review")).length,
       maxOpenTasks: project.settings.maxOpenTasks,
       working: keys(all.filter((t) => this.observed.get(t.id)?.state === "working")),

@@ -174,6 +174,9 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       return {};
     },
 
+    "settings.get": () => service.globalSettings(),
+    "settings.update": (input, caller) => service.updateGlobalSettings(caller.actor, input),
+
     "preset.list": async () => service.listPresets(),
     "preset.get": async (input) =>
       service.listPresets().find((p) => p.name === input.name) ?? fail("not_found", `No preset ${input.name}`),

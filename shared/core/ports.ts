@@ -1,5 +1,5 @@
 import type { Project } from "./change";
-import type { Activity, Comment, Effect, Task } from "./model";
+import type { Activity, Comment, Effect, GlobalSettings, Task } from "./model";
 
 export interface ProjectRecord extends Project {
   id: string;
@@ -59,6 +59,10 @@ export interface Storage {
   presets(): Preset[];
   savePreset(preset: Preset): void;
   deletePreset(id: string): void;
+
+  /** Only what was saved; the rest has its default. */
+  globalSettings(): Partial<GlobalSettings>;
+  saveGlobalSettings(settings: GlobalSettings): void;
 
   addEffect(projectId: string, effect: Effect): void;
   pendingEffects(): PendingEffect[];

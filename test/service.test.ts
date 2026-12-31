@@ -151,6 +151,24 @@ describe("presets", () => {
   });
 });
 
+describe("global settings", () => {
+  it("defaults to four agents, and keeps what is saved across a restart", () => {
+    const service = open();
+    expect(service.globalSettings()).toEqual({ maxAgents: 4 });
+    service.updateGlobalSettings(person, { maxAgents: 7 });
+    expect(open().globalSettings()).toEqual({ maxAgents: 7 });
+  });
+
+  it("refuses values that make no sense", () => {
+    const service = open();
+    for (const maxAgents of [0, 1.5, Number.NaN]) {
+      expect(() => service.updateGlobalSettings(person, { maxAgents })).toThrow(/cannot be/);
+    }
+    expect(() => service.updateGlobalSettings(person, { other: 1 } as never)).toThrow(/Unknown setting/);
+    expect(service.globalSettings()).toEqual({ maxAgents: 4 });
+  });
+});
+
 describe("writes", () => {
   it("rejects a stale version, also from a second connection", () => {
     const first = open();
