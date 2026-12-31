@@ -110,6 +110,12 @@ export interface BranchState {
 }
 
 /** Git on this machine, for work that is merged without pull requests. */
+export interface FormerWorkspace {
+  directory: string;
+  /** Whether a developer worked there. What a reviewer leaves behind is not the task's work. */
+  developer: boolean;
+}
+
 export interface Git {
   /**
    * The remote the base branch is pushed to, or else `origin`, or else the first. Null without any.
@@ -131,11 +137,16 @@ export interface Git {
   headOf(directory: string): Promise<string>;
   tip(repo: string, branch: string): Promise<string>;
   /**
-   * Frees the branch for a developer, as git has it checked out in one directory at most. Of the
-   * directories in `own` it is let go, with their files as they are; any other is a person's to deal
-   * with. With `directory`, the branch is then checked out there, with the commits made there.
+   * Frees the branch for a developer, as git has it checked out in one worktree at most. In the
+   * task's `former` workspaces it is let go, with their files as they are; any other worktree is a
+   * person's to deal with. Commits a former developer made on a copy of the branch are added to it.
+   * With `directory`, the branch is then checked out there, with the commits made there.
    */
-  takeBranch(repo: string, branch: string, own: string[], directory?: string): Promise<void>;
+  takeBranch(
+    repo: string,
+    branch: string,
+    input: { former: FormerWorkspace[]; directory?: string; remote: string | null },
+  ): Promise<void>;
   /** `head` is the commit that counts as merged, by default the tip. */
   state(repo: string, input: { base: string; branch: string; remote: string | null; head?: string }): Promise<BranchState>;
   /**

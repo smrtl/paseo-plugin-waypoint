@@ -190,10 +190,10 @@ export class FakeWorld {
     uncommitted: async () => this.notCommitted,
     headOf: async () => this.head,
     tip: async () => this.head,
-    takeBranch: async (_, branch, own, directory) => {
+    takeBranch: async (_, branch, { former, directory }) => {
       const [id, space] = this.holder(branch) ?? [];
       if (space && `/work/${id}` !== directory) {
-        if (!own.includes(`/work/${id}`)) throw new NeedsPerson(`${branch} is checked out in /work/${id}`);
+        if (!former.some((f) => f.directory === `/work/${id}`)) throw new NeedsPerson(`${branch} is checked out in /work/${id}`);
         space.on = null;
       }
       if (directory) this.spaces.get(directory.slice("/work/".length))!.on = branch;

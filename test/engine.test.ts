@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { batchQuery, isUnreachable, readBatch, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
+import { createDispatcher } from "../server/surfaces/handlers";
 import { answer, detach, flag, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
 import { recordFailure } from "../shared/core/engine";
 import { Unreachable } from "../shared/core/engine-ports";
@@ -1792,6 +1793,23 @@ describe("polling beside the engine pass", () => {
       pr.conflict = false;
     };
     await engine.mergeNow(id);
+    expect(task(id).status).toBe("done");
+  });
+
+  it("refuses to send a task back during a merge, which would go through all the same", async () => {
+    const { id } = await approved("manual");
+    await finishTurn(id);
+    const call = createDispatcher(service, engine);
+    const app = { surface: "ui", actor: person, host: {} as never } as const;
+    const { key } = task(id);
+    let asked = 0;
+    world.duringMerge = async () => {
+      asked++;
+      await expect(call("task.attention.answer", { key, text: "Wait" }, app)).rejects.toThrow(/has been sent/);
+      await expect(call("task.attention.resolve", { key, action: "rework", comment: "Wait" }, app)).rejects.toThrow(/has been sent/);
+    };
+    await engine.mergeNow(id);
+    expect(asked).toBe(1);
     expect(task(id).status).toBe("done");
   });
 

@@ -23,7 +23,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "runNow" | "limits" | "queued" | "release" | "direct" | "awaitingCheck">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "refuseOnceSent" | "runNow" | "limits" | "queued" | "release" | "direct" | "awaitingCheck">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -312,15 +312,19 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     "task.detach": (input, caller) => onTask(input.key, caller, (id) => (s, c) => detach(s, c, id)),
     "task.attention.flag": (input, caller) =>
       onTask(input.key, caller, (id) => (s, c) => flag(s, c, id, input.message)),
-    "task.attention.answer": (input, caller) =>
-      onTask(input.key, caller, (id) => (s, c) => answer(s, c, id, input.text)),
-    "task.attention.resolve": (input, caller) =>
-      onTask(input.key, caller, (id) => (s, c) => {
+    "task.attention.answer": (input, caller) => {
+      engine.refuseOnceSent(input.key);
+      return onTask(input.key, caller, (id) => (s, c) => answer(s, c, id, input.text));
+    },
+    "task.attention.resolve": (input, caller) => {
+      if (input.action === "rework") engine.refuseOnceSent(input.key);
+      return onTask(input.key, caller, (id) => (s, c) => {
         if (input.action === "retry") return retry(s, c, id, input.comment);
         if (input.action === "rework") return sendBackToRework(s, c, id, input.comment ?? "");
         const to = input.action === "todo" ? "todo" : "cancelled";
         return setStatus(s, c, { id, to, surface: caller.surface, comment: input.comment });
-      }),
+      });
+    },
     "task.permission": async (input, caller) => {
       await engine.answerPermission(input.key, input.requestId, input.allow, input.answers, caller.actor);
       return detail(input.key);
