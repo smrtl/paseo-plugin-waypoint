@@ -586,6 +586,47 @@ describe("usage limits", () => {
     expect(holdOf(id)?.preset).toBe("Developer");
   });
 
+  it.each([true, false])("count for whoever takes up a task moved back to todo, agent gone: %s", async (gone) => {
+    service.createPreset(person, { name: "Other", provider: "codex/m" });
+    const id = add("a");
+    await tick();
+    await cutOff(id);
+    engine.pause(projectId);
+    run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+    run((s, c) => updateTask(s, c, id, { developerPreset: "Other" }));
+    if (gone) world.agents.delete(attached(id).session);
+    engine.start(projectId);
+    for (let i = 0; i < 3; i++) await tick(MINUTE);
+    if (gone) {
+      expect(attached(id).preset!.name).toBe("Other");
+      expect(agentOf(id).state).toBe("working");
+    } else {
+      expect(task(id).status).toBe("todo");
+      expect(holdOf(id)?.preset).toBe("Developer");
+    }
+  });
+
+  it.each([true, false])("count for whoever takes up a review moved back to todo, developer gone: %s", async (gone) => {
+    service.createPreset(person, { name: "Other", provider: "codex/m" });
+    const id = add("a");
+    await tick();
+    const first = attached(id).session;
+    await openPr(id);
+    await engine.requestReview(first, "Done");
+    await finishTurn(id);
+    expect(attached(id).role).toBe("reviewer");
+    service.holdPreset(person, "Developer", limit);
+    engine.pause(projectId);
+    run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+    run((s, c) => updateTask(s, c, id, { developerPreset: "Other" }));
+    agentOf(id).state = "idle";
+    if (gone) world.agents.delete(first);
+    engine.start(projectId);
+    for (let i = 0; i < 3; i++) await tick(MINUTE);
+    if (gone) expect(attached(id).preset!.name).toBe("Other");
+    else expect(holdOf(id)?.preset).toBe("Developer");
+  });
+
   it.each([true, false])("count for whoever does the rework, developer gone: %s", async (gone) => {
     service.createPreset(person, { name: "Other", provider: "codex/m" });
     const id = add("a");

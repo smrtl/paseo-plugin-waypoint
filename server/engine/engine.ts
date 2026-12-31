@@ -256,7 +256,8 @@ export class Engine {
     if (!service.listPresets().some((p) => p.hold)) return gone;
     for (const project of service.listProjects()) {
       for (const task of service.listTasks(project.id)) {
-        if (!task.execution?.attachment || holdsTask(task) || wantedRole(task) !== "developer") continue;
+        if (!task.execution?.attachment || holdsTask(task)) continue;
+        if (task.status !== "todo" && wantedRole(task) !== "developer") continue;
         const before = developerBefore(task);
         // One that cannot be looked at now is taken to be there.
         const there = await this.formerDeveloper(task).catch(() => true);
@@ -394,8 +395,10 @@ export class Engine {
     // The agent that goes on with it, if there is one and it still exists. It keeps the model it
     // started with, whatever became of its preset.
     let used: PresetSnapshot | null | undefined;
-    if (attachment && holdsTask(task)) {
-      if (this.observed.get(task.id)?.state !== "missing") {
+    // A task moved back to todo keeps its developer when it starts again.
+    if (attachment && (holdsTask(task) || (task.status === "todo" && attachment.role === role))) {
+      // One not created yet is missing too, but will be, as it was meant to.
+      if (attachment.provisioned === false || this.observed.get(task.id)?.state !== "missing") {
         used = attachment.preset;
         const own = active(attachment.hold);
         if (own) return { ...own, preset: (used && presetOf(used, presets)?.name) ?? used?.name ?? "its agent", own: true };
