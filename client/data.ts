@@ -77,6 +77,7 @@ export function useAct() {
     "task.dismiss": useRpc(RPC["task.dismiss"]),
     "task.detach": useRpc(RPC["task.detach"]),
     "task.permission": useRpc(RPC["task.permission"]),
+    "task.release": useRpc(RPC["task.release"]),
     "task.run": useRpc(RPC["task.run"]),
     "task.merge": useRpc(RPC["task.merge"]),
     "task.force-done": useRpc(RPC["task.force-done"]),
@@ -91,6 +92,7 @@ export function useAct() {
     "preset.create": useRpc(RPC["preset.create"]),
     "preset.update": useRpc(RPC["preset.update"]),
     "preset.delete": useRpc(RPC["preset.delete"]),
+    "preset.release": useRpc(RPC["preset.release"]),
   };
   const refresh = useRefresh();
   const toast = useToast();

@@ -3,7 +3,7 @@ import { blocks, waitingOn } from "../../shared/core/dependencies";
 import { handRun } from "../../shared/core/engine";
 import { answer, detach, flag, forceDone, moveBlocker, retry, sendBackToRework, setStatus } from "../../shared/core/manual";
 import { STATUSES, type Actor, type Settings, type Task } from "../../shared/core/model";
-import { nextReady } from "../../shared/core/ordering";
+import { nextReady, readyTasks } from "../../shared/core/ordering";
 import { phase } from "../../shared/core/phase";
 import type { ProjectRecord } from "../../shared/core/ports";
 import { accept, dismiss, propose, similarTasks } from "../../shared/core/proposals";
@@ -11,7 +11,7 @@ import type { Command, Service } from "../../shared/core/service";
 import type { Engine } from "../engine/engine";
 import { addComment, createBatch, createTask, updateTask, type BatchItem } from "../../shared/core/tasks";
 import { OPERATIONS, type Input, type OperationName, type SurfaceName } from "../../shared/operations";
-import type { TaskDetail, TaskSummary } from "../../shared/views";
+import type { TaskDetail, TaskHold, TaskSummary } from "../../shared/views";
 import type { Host } from "./host";
 
 export interface Caller {
@@ -23,7 +23,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "runNow">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "runNow" | "limits" | "release">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -47,10 +47,24 @@ export function createDispatcher(service: Service, engine: EngineControl) {
 
   const idOf = (ref: string) => service.resolve(ref).id;
 
-  function summary(projectId: string, task: Task, tasks = service.listTasks(projectId)): TaskSummary {
-    const byId = new Map(tasks.map((t) => [t.id, t]));
-    const keyOf = (id: string) => byId.get(id)?.key ?? id;
+  /** Summarizes tasks of a project. What is about all of them is worked out once. */
+  function summaries(projectId: string, tasks: Task[], all = service.listTasks(projectId)): TaskSummary[] {
     const project = service.getProject(projectId);
+    const byId = new Map(all.map((t) => [t.id, t]));
+    const holds = engine.limits(projectId, all);
+    const next = readyTasks(byId).find((t) => !holds.has(t.id))?.id ?? null;
+    return tasks.map((task) => summary(project, task, all, byId, holds, next));
+  }
+
+  function summary(
+    project: ProjectRecord,
+    task: Task,
+    tasks: Task[],
+    byId: ReadonlyMap<string, Task>,
+    holds: ReadonlyMap<string, TaskHold>,
+    next: string | null,
+  ): TaskSummary {
+    const keyOf = (id: string) => byId.get(id)?.key ?? id;
     const children = tasks.filter((t) => t.parentId === task.id && t.status !== "cancelled");
     const blocked: TaskSummary["blocked"] = {};
     for (const to of STATUSES) {
@@ -85,7 +99,8 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         task.attention?.reason === "awaiting_merge"
           ? ([...service.comments(task.id)].reverse().find((c) => c.review)?.text ?? null)
           : null,
-      next: task.status === "todo" && nextReady(byId)?.id === task.id,
+      next: next === task.id,
+      hold: holds.get(task.id) ?? null,
       blocked,
       proposal:
         task.status === "proposed" && task.proposal
@@ -120,13 +135,14 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     const { projectId, id } = service.resolve(ref);
     const tasks = service.listTasks(projectId);
     const task = tasks.find((t) => t.id === id)!;
+    const [own, ...subtasks] = summaries(projectId, [task, ...tasks.filter((t) => t.parentId === id)], tasks);
     return {
-      ...summary(projectId, task, tasks),
+      ...own,
       description: task.description,
       execution: task.execution,
       version: task.version,
       blocks: blocks(task, tasks).map((t) => t.key),
-      subtasks: tasks.filter((t) => t.parentId === id).map((t) => summary(projectId, t, tasks)),
+      subtasks,
       comments: service.comments(id),
       activity: service.activity(projectId, id),
     };
@@ -192,6 +208,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       service.deletePreset(caller.actor, input.name);
       return {};
     },
+    "preset.release": async (input, caller) => service.releasePreset(caller.actor, input.name),
     "preset.set-default": async (input, caller) => {
       const { id } = await findProject(input.project, caller);
       const field = input.role === "developer" ? "defaultDeveloperPreset" : "defaultReviewerPreset";
@@ -221,21 +238,21 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         createBatch(state, ctx, items.map(translate), input.status),
       );
       const tasks = service.listTasks(projectId);
-      return ids.map((id) => summary(projectId, tasks.find((t) => t.id === id)!, tasks));
+      return summaries(projectId, ids.map((id) => tasks.find((t) => t.id === id)!), tasks);
     },
     "task.get": (input) => detail(input.key),
     "task.list": async (input, caller) => {
       const { id } = await findProject(input.project, caller);
       const tasks = service.listTasks(id);
-      return tasks
+      const wanted = tasks
         .filter((t) =>
           input.status
             ? t.status === input.status
             : input.all || (t.status !== "proposed" && t.status !== "cancelled"),
         )
         .filter((t) => !input.label || t.labels.includes(input.label))
-        .sort((a, b) => a.rank - b.rank)
-        .map((t) => summary(id, t, tasks));
+        .sort((a, b) => a.rank - b.rank);
+      return summaries(id, wanted, tasks);
     },
     "task.next": async (input, caller) => {
       const { id } = await findProject(input.project, caller);
@@ -286,6 +303,10 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       }),
     "task.permission": async (input, caller) => {
       await engine.answerPermission(input.key, input.requestId, input.allow);
+      return detail(input.key);
+    },
+    "task.release": (input, caller) => {
+      engine.release(input.key, caller.actor);
       return detail(input.key);
     },
     "task.run": async (input) => {

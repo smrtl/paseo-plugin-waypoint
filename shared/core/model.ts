@@ -52,6 +52,8 @@ export interface Attention {
 }
 
 export interface PresetSnapshot {
+  /** Finds the preset after a rename. Snapshots taken before this was kept have none. */
+  id?: string;
   name: string;
   provider: string;
   prompt: string;
@@ -75,6 +77,10 @@ export interface Attachment {
   reportedAt?: string;
   /** A person started this run while automation was paused, so it is looked after regardless. */
   byHand?: boolean;
+  /** Its usage limit, when its preset is on another model by now and so is not held for it. */
+  hold?: { until: string; reason: string };
+  /** Not created yet, and out of its slot while its preset is on hold. */
+  parked?: boolean;
 }
 
 export interface SessionRecord {

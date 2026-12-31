@@ -1,5 +1,6 @@
 // What operations return. Tasks refer to each other by key.
 import type { HandRun, PermissionRequest } from "./core/engine";
+import type { PresetHold } from "./core/ports";
 import type { Phase } from "./core/phase";
 import type { Activity, Attention, Comment, Priority, Role, Status, Task } from "./core/model";
 
@@ -15,6 +16,22 @@ export interface MergeState {
   sent: boolean;
 }
 
+/** What a task waits for when its agent has reached a usage limit. */
+export interface TaskHold extends PresetHold {
+  preset: string;
+  /** Only this agent waits: its preset is on another model by now. */
+  own: boolean;
+}
+
+/** An agent preset a project uses now. */
+export interface AgentStatus {
+  /** Null for an adopted agent, which has no preset. */
+  preset: string | null;
+  hold: PresetHold | null;
+  /** Keys of the project's tasks it is working on. */
+  working: string[];
+}
+
 export interface TaskSummary {
   id: string;
   key: string;
@@ -28,6 +45,8 @@ export interface TaskSummary {
   waitingOn: string[];
   attention: Attention | null;
   phase: Phase | null;
+  /** Set while the task would go on but for a usage limit. */
+  hold: TaskHold | null;
   rank: number;
   createdAt: string;
   updatedAt: string;
@@ -80,6 +99,8 @@ export interface EngineStatus {
   maxOpenTasks: number;
   /** Keys of tasks whose agent is in a turn. */
   working: string[];
+  /** The project's default presets first, then others that open tasks ask for. */
+  agents: AgentStatus[];
   /** Keys that would start, best first. */
   queue: string[];
   /** Approved tasks the forge is not ready to merge. */

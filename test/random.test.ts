@@ -197,10 +197,14 @@ async function simulate(seed: number) {
         const agents = [...world.agents];
         if (!agents.length) return;
         const [session, agent] = rng.pick(agents);
-        const what = rng.pick(["stops", "crashes", "vanishes", "asks", "asks you", "goes quiet", "answered"]);
+        const what = rng.pick(["stops", "crashes", "is limited", "vanishes", "asks", "asks you", "goes quiet", "answered"]);
         note(`${session} ${what}`);
         if (what === "stops" && agent.state === "working") agent.state = "idle";
         if (what === "crashes" && agent.state === "working") agent.state = "error";
+        if (what === "is limited" && agent.state === "working") {
+          agent.state = "error";
+          world.limits.set(session, { until: new Date(clock + rng.below(300) * MINUTE).toISOString(), reason: "Session limit" });
+        } else if (what === "crashes") world.limits.delete(session);
         if (what === "vanishes") world.agents.delete(session);
         if (what === "asks" && agent.state === "working") {
           agent.permission = { id: `p${++ids}`, title: "Bash", detail: "x", answerable: true };

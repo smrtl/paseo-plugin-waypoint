@@ -9,15 +9,16 @@ import { useRef, useState } from "react";
 import { Platform, Pressable, Text, useWindowDimensions, View, type ViewProps } from "react-native";
 import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
-import type { EngineStatus } from "../shared/views";
+import type { AgentStatus, EngineStatus } from "../shared/views";
 import type { Act } from "./data";
 import { automationColor, shade } from "./colors";
+import { limitLabel, resetTime } from "./limits";
 import { MenuItem, Popover, styles } from "./ui";
 
 /** Wide enough for project names. */
 const PANEL = 300;
-/** The figures of a single project. */
-const SINGLE = 220;
+/** The figures and agents of a single project. */
+const SINGLE = 280;
 
 export function useEngineStatuses(projects: ProjectRecord[]) {
   const getStatus = useRpc(RPC["engine.status"]);
@@ -48,9 +49,11 @@ export function Automation(props: {
   const known = statuses.flatMap((s) => (s ? [s] : []));
   const running = known.filter((s) => s.automation === "running").length;
   const troubled = known.some((s) => s.errors.length);
+  // Agents of paused projects are not waited for.
+  const limit = limitLabel(known.flatMap((s) => (s.automation === "running" ? s.agents : [])));
   const { text } = styles(theme);
-  const color = automationColor(theme, troubled ? "troubled" : running ? "running" : "paused");
-  const label = !running ? "Paused" : running === known.length ? "Running" : `${running}/${known.length} running`;
+  const color = automationColor(theme, troubled ? "troubled" : limit ? "limited" : running ? "running" : "paused");
+  const label = !running ? "Paused" : running < known.length ? `${running}/${known.length} running` : (limit ?? "Running");
   const single = projects.length === 1;
   const pill = {
     flexDirection: "row" as const,
@@ -166,7 +169,7 @@ export function Automation(props: {
               backgroundColor: theme.colors.surface1,
             }}
           >
-            {single && status ? <Stats theme={theme} status={status} /> : details()}
+            {single && status ? <Stats theme={theme} status={status} act={act} /> : details()}
           </View>
         </View>
       ) : null}
@@ -175,14 +178,13 @@ export function Automation(props: {
 }
 
 /** One figure per line, the values in a column of their own. */
-function Stats({ theme, status }: { theme: PluginTheme; status: EngineStatus }) {
+function Stats({ theme, status, act }: { theme: PluginTheme; status: EngineStatus; act: Act }) {
   const { muted, error } = styles(theme);
   // Room for the longest name, at any text size.
   const names = muted.fontSize * 6.5;
   const lines: [string, string][] = [
     ["Agents", `${status.activeAgents}/${status.maxAgents}`],
     ["Open tasks", `${status.openTasks}/${status.maxOpenTasks}`],
-    ...(status.working.length ? [["Working on", status.working.join(", ")] as [string, string]] : []),
     ["Next", status.queue[0] ?? "nothing ready"],
   ];
   return (
@@ -193,6 +195,11 @@ function Stats({ theme, status }: { theme: PluginTheme; status: EngineStatus }) 
           <Text style={[muted, { flex: 1 }]}>{value}</Text>
         </View>
       ))}
+      <View style={{ alignSelf: "stretch", gap: 2, marginTop: 6 }}>
+        {status.agents.map((agent) => (
+          <AgentLine key={agent.preset ?? ""} theme={theme} agent={agent} act={act} />
+        ))}
+      </View>
       {status.waiting.map((w) => (
         <Text key={w.key} style={muted}>
           {w.key}: {w.message}
@@ -204,6 +211,30 @@ function Stats({ theme, status }: { theme: PluginTheme; status: EngineStatus }) 
           {e.message}
         </Text>
       ))}
+    </View>
+  );
+}
+
+/** What an agent is doing, or what it waits for. */
+export function agentState({ hold, working }: Pick<AgentStatus, "hold" | "working">): string {
+  // One that was already in a turn when the limit was found may still be finishing.
+  if (hold) return `${hold.reason} · ${resetTime(hold.until)}`;
+  return working.length ? `Working on ${working.join(", ")}` : "Idle";
+}
+
+/** One agent: its name over its state, so that neither has to be cut short. */
+function AgentLine({ theme, agent, act }: { theme: PluginTheme; agent: AgentStatus; act: Act }) {
+  const { muted } = styles(theme);
+  const { preset, hold } = agent;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flex: 1 }}>
+        <Text style={[muted, { fontWeight: "700", color: theme.colors.foreground }]}>{preset ?? "Adopted agent"}</Text>
+        <Text style={[muted, hold ? { color: automationColor(theme, "limited") } : null]}>{agentState(agent)}</Text>
+      </View>
+      {hold && preset ? (
+        <Badge theme={theme} icon="Play" label="Try now" color={automationColor(theme, "limited")} onPress={() => act("preset.release", { name: preset })} />
+      ) : null}
     </View>
   );
 }
@@ -242,7 +273,7 @@ function ProjectAutomation(props: {
         {project.name}
         <Text style={[muted, { fontWeight: "400" }]}> · {running ? "running" : "paused"}</Text>
       </Text>
-      <Stats theme={theme} status={status} />
+      <Stats theme={theme} status={status} act={act} />
       <View style={row}>
         {running ? (
           <>
