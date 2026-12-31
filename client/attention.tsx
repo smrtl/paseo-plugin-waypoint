@@ -117,16 +117,8 @@ export function AttentionBox(props: {
   const highlight = attentionColors(theme, attention).mark;
 
   return (
-    <View
-      style={[
-        { gap: 12, padding: 12, borderRadius: 8 },
-        // A list holds only what needs a person, so the wash is enough there. In a task's panel
-        // the border sets this apart from everything else.
-        props.heading
-          ? { backgroundColor: shade(theme, highlight, "card").backgroundColor }
-          : { borderWidth: 1, ...shade(theme, highlight, "faint"), borderColor: highlight },
-      ]}
-    >
+    // No border: the wash is enough to set this apart, in a list and in a task's panel alike.
+    <View style={{ gap: 12, padding: 12, borderRadius: 8, backgroundColor: shade(theme, highlight, "card").backgroundColor }}>
       {/* The panel of a task says the rest itself. */}
       {props.heading ? (
         <View style={{ gap: 4 }}>
