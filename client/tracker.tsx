@@ -50,6 +50,8 @@ export function Tracker(props: {
   scope: string;
   projects: ProjectRecord[];
   navigation?: Navigation;
+  /** A task to show, asked for from outside. A new `at` asks again. */
+  request?: { id: string; at?: string };
 }) {
   const { theme, projects } = props;
   const { muted, error, text } = styles(theme);
@@ -104,6 +106,14 @@ export function Tracker(props: {
   const drawerWidth = Math.min(drawer, Math.max(DRAWER.min, width - DRAWER.rest));
   const [resizing, setResizing] = useState(false);
   const root = useRef<View>(null);
+  const requested = props.request?.id;
+  const requestedAt = props.request?.at;
+  useEffect(() => {
+    if (!requested) return;
+    setTab("board");
+    setPage(null);
+    setOpen({ id: requested, edit: false });
+  }, [requested, requestedAt]);
   const opened = !!open;
   useEffect(() => (opened ? onEscape(() => root.current, () => setOpen(null)) : undefined), [opened]);
 

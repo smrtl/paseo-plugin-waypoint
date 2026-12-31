@@ -11,7 +11,7 @@ import type { Command, Service } from "../../shared/core/service";
 import type { Engine } from "../engine/engine";
 import { addComment, createBatch, createTask, updateTask, type BatchItem } from "../../shared/core/tasks";
 import { OPERATIONS, type Input, type OperationName, type SurfaceName } from "../../shared/operations";
-import type { TaskDetail, TaskHold, TaskSummary } from "../../shared/views";
+import type { SessionTask, TaskDetail, TaskHold, TaskSummary } from "../../shared/views";
 import type { Host } from "./host";
 
 export interface Caller {
@@ -146,6 +146,22 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     };
   }
 
+  /** The task a session is attached to, or else the one it worked on last. Archived projects are left out. */
+  function taskOfSession(session: string): SessionTask | null {
+    let last: { task: Task; startedAt: string } | null = null;
+    for (const project of service.listProjects()) {
+      for (const task of service.listTasks(project.id)) {
+        if (task.execution?.attachment?.session === session) return { id: task.id, key: task.key, title: task.title };
+        for (const record of task.execution?.sessions ?? []) {
+          if (record.session === session && (!last || record.startedAt > last.startedAt)) {
+            last = { task, startedAt: record.startedAt };
+          }
+        }
+      }
+    }
+    return last && { id: last.task.id, key: last.task.key, title: last.task.title };
+  }
+
   /** Runs a command on the project that owns the task, and returns the task as it is now. */
   function onTask(ref: string, caller: Caller, command: (id: string) => Command<object>): TaskDetail {
     const { projectId, id } = service.resolve(ref);
@@ -254,6 +270,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         .sort((a, b) => a.rank - b.rank);
       return summaries(id, wanted, tasks);
     },
+    "task.of_session": (input) => taskOfSession(input.session),
     "task.next": async (input, caller) => {
       const { id } = await findProject(input.project, caller);
       const task = nextReady(new Map(service.listTasks(id).map((t) => [t.id, t])));

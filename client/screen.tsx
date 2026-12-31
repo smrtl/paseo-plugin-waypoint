@@ -7,7 +7,7 @@ import { Projects } from "./projects";
 import { Tracker } from "./tracker";
 import { styles } from "./ui";
 
-export function WaypointScreen({ theme, layout, navigation }: PluginScreenProps) {
+export function WaypointScreen({ theme, layout, navigation, params }: PluginScreenProps) {
   const { projects, archived, paseo } = useProjects();
   const { muted, error } = styles(theme);
   const all = projects.data ?? [];
@@ -30,5 +30,6 @@ export function WaypointScreen({ theme, layout, navigation }: PluginScreenProps)
       </ScrollView>
     );
   }
-  return <Tracker theme={theme} compact={layout.compact} scope="all" navigation={navigation} projects={all} />;
+  const request = typeof params?.task === "string" ? { id: params.task, at: params.at } : undefined;
+  return <Tracker theme={theme} compact={layout.compact} scope="all" navigation={navigation} projects={all} request={request} />;
 }

@@ -12,7 +12,9 @@ import { Engine } from "../server/engine/engine";
 import { startBridge } from "../server/surfaces/bridge";
 import { createDispatcher, type Caller, type Dispatch } from "../server/surfaces/handlers";
 import type { Host } from "../server/surfaces/host";
+import { apply } from "../shared/core/change";
 import { setPullRequest } from "../shared/core/engine";
+import { attach, clearAttachment } from "../shared/core/lifecycle";
 import { Service } from "../shared/core/service";
 import { OPERATIONS, type Operation, type OperationName } from "../shared/operations";
 import { FakeWorld } from "./fake-ports";
@@ -55,7 +57,7 @@ describe("the operation table", () => {
   ];
   // Reads the rows above do not spell out: "get and list are read-only".
   const reads: OperationName[] = ["project.list", "project.get", "preset.list", "preset.get", "settings.get", "engine.status"];
-  const appHelpers: OperationName[] = ["project.paseo"];
+  const appHelpers: OperationName[] = ["project.paseo", "task.of_session"];
 
   it("offers each operation on the surfaces the spec gives it", () => {
     const expected = new Map<OperationName, readonly string[]>([
@@ -194,6 +196,21 @@ describe("surfaces", () => {
     // Its prefixes are free again, and it starts from nothing.
     await track("paseo-2", "TWO");
     await expect(call("task.list", { project: "TWO" }, app)).resolves.toEqual([]);
+  });
+
+  it("finds the task of a session, attached or past", async () => {
+    await call("task.create", { title: "First", status: "todo" }, app);
+    await call("task.create", { title: "Second", status: "todo" }, app);
+    const find = (session: string) => call("task.of_session", { session }, app);
+    await expect(find("dev-9")).resolves.toBeNull();
+
+    const attachment = { workspace: "w1", session: "dev-9", role: "developer" as const, preset: null, attachedAt: "2026-01-01T00:00:00Z", adopted: false, nudges: 0 };
+    const { projectId, id } = service.resolve("ONE-1");
+    service.execute(projectId, person, (s, c) => apply(s, c, (draft) => attach(draft, id, attachment)));
+    await expect(find("dev-9")).resolves.toMatchObject({ key: "ONE-1", title: "First" });
+
+    service.execute(projectId, person, (s, c) => apply(s, c, (draft) => clearAttachment(draft, id, "released")));
+    await expect(find("dev-9")).resolves.toMatchObject({ key: "ONE-1" });
   });
 
   it("lists tasks without reading the task table for each one", async () => {
