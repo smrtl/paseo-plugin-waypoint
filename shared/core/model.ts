@@ -75,6 +75,8 @@ export interface Attachment {
   awaiting?: boolean;
   /** When it handed the task on. The next agent waits for its turn to end. */
   reportedAt?: string;
+  /** When its turn was last cancelled for going on too long after that. */
+  cutOffAt?: string;
   /** A person started this run while automation was paused, so it is looked after regardless. */
   byHand?: boolean;
   /** Its usage limit, when its preset is on another model by now and so is not held for it. */
@@ -126,6 +128,8 @@ export interface Execution {
   attachment: Attachment | null;
   branch: string | null;
   prUrl: string | null;
+  /** The pull request a person was told is closed, so that it is said once. Absent until then. */
+  closedPr?: string;
   reviewRounds: number;
   currentReview: CurrentReview | null;
   previousPrs: string[];

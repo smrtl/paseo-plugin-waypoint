@@ -29,7 +29,11 @@ export function moveBlocker(
   if (from === "proposed" || to === "proposed") return "Use accept, dismiss or propose";
   if (to === "done") {
     if (task.execution?.prUrl) return "A task with a PR is done when the PR is merged";
-    if (isStarted(from) && options.surface !== "ui") return `Only the app can finish a task ${from}`;
+    if (options.surface !== "ui") {
+      if (isStarted(from)) return `Only the app can finish a task ${from}`;
+      // Or an agent could finish its own work by way of todo.
+      if (task.execution?.sessions.length) return "Only the app can finish a task an agent has worked on";
+    }
     if (from === "cancelled" && options.automation === "running") return "Restore the task first";
     return null;
   }
@@ -45,7 +49,7 @@ export function moveBlocker(
 export function setStatus(
   state: State,
   ctx: Context,
-  input: { id: string; to: Status; expectedFrom?: Status; surface: Surface; closePr?: boolean },
+  input: { id: string; to: Status; expectedFrom?: Status; surface: Surface; closePr?: boolean; comment?: string },
 ): Result {
   return apply(state, ctx, (draft) => {
     if (input.closePr && input.surface !== "ui") fail("not_allowed", "Only the app can close a pull request");
@@ -61,6 +65,7 @@ export function setStatus(
       waitingOn: waitingOn(task, (id) => draft.find(id)).map((t) => t.key),
     });
     if (blocker) fail("not_allowed", blocker);
+    remark(draft, task.id, input.comment);
     if (task.parentId) {
       const parent = find(draft, task.parentId);
       if (isClosed(parent.status)) fail("not_allowed", `${parent.key} is ${parent.status}`);
@@ -72,6 +77,8 @@ export function setStatus(
     if (isStarted(task.status) || !isStarted(to)) cancelRun(draft, task);
     // A merged PR must not stay recorded, or the watcher would mark the task done again.
     if (task.status === "done") reopen(draft, task.id);
+    // Restored, it goes on with the pull request that was to be closed.
+    if (task.status === "cancelled" && !isClosed(to)) draft.withdraw({ taskId: task.id, type: "close_pr" });
     if (input.closePr && to === "cancelled" && task.execution?.prUrl) {
       draft.effect({ type: "close_pr", taskId: task.id, prUrl: task.execution.prUrl });
     }
@@ -87,6 +94,11 @@ export function setStatus(
       if (isMergeFlag(draft.find(task.id)!)) clearAttention(draft, task.id);
     }
   });
+}
+
+/** Keeps what a person typed along with an action that does not need it. */
+function remark(draft: Draft, id: string, text?: string): void {
+  if (text?.trim()) draft.comment(id, { type: "comment", text });
 }
 
 function reopen(draft: Draft, id: string): void {
@@ -143,13 +155,14 @@ export function answer(state: State, ctx: Context, id: string, text: string): Re
 }
 
 /** Carry on without an answer: after a failure, or once it was settled in the agent's conversation. */
-export function retry(state: State, ctx: Context, id: string): Result {
+export function retry(state: State, ctx: Context, id: string, comment?: string): Result {
   return apply(state, ctx, (draft) => {
     const task = find(draft, id);
     const reason = task.attention?.reason ?? fail("not_allowed", `${task.key} does not need input`);
     if (reason === "awaiting_merge" || reason === "max_rounds") {
       fail("not_allowed", `Retrying does not resolve ${reason}`);
     }
+    remark(draft, id, comment);
     clearAttention(draft, id);
   });
 }

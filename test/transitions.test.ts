@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { answer, detach, flag, forceDone, moveBlocker, retry, sendBackToRework, setStatus } from "../shared/core/manual";
 import { STATUSES, type Status, type Surface } from "../shared/core/model";
 import { accept, dismiss } from "../shared/core/proposals";
-import { refused, World } from "./support";
+import { dev, refused, World } from "./support";
 
 const move = (w: World, id: string, to: Status, surface: Surface = "ui") =>
   setStatus(w.state, w.ctx(), { id, to, surface });
@@ -280,4 +280,12 @@ describe("accept and dismiss", () => {
     refused(accept(w.state, w.ctx(), { id: "A", to: "todo" }), /Only a proposal/);
     refused(dismiss(w.state, w.ctx(), "A"), /Only a proposal/);
   });
+});
+
+it("lets no agent finish its own work by way of todo", () => {
+  const w = new World();
+  w.started("A", "in_progress", { pr: false });
+  w.run(setStatus(w.state, w.ctx(dev), { id: "A", to: "todo", surface: "mcp" }));
+  refused(setStatus(w.state, w.ctx(dev), { id: "A", to: "done", surface: "mcp" }), /Only the app/);
+  w.run(setStatus(w.state, w.ctx(), { id: "A", to: "done", surface: "ui" }));
 });

@@ -52,6 +52,10 @@ const started = (t: Task) => !t.parentId && (t.status === "in_progress" || t.sta
 /** How long an agent may keep working after its report before it is cut off (spec 8.2). */
 export const HANDOVER_MS = 2 * 60_000;
 
+/** From when the handover is waited for. A cancel takes a moment to show, so it starts the wait anew. */
+const handoverSince = ({ reportedAt, attachedAt, cutOffAt }: Attachment) =>
+  Math.max(Date.parse(reportedAt ?? attachedAt), cutOffAt ? Date.parse(cutOffAt) : 0);
+
 /** Whether the task's agent holds a slot (spec 7.2). */
 export function isActive(task: Task, observed: Observation | undefined): boolean {
   const attachment = task.execution?.attachment;
@@ -152,7 +156,7 @@ export function decide(input: {
     if (!holds) {
       if (!seen && attachment.provisioned !== false) continue;
       if (seen?.state !== "working") fill(wanted === "reviewer" ? "review" : "rework", task);
-      else if ((running || attachment.byHand) && due(task, now) && now - Date.parse(attachment.reportedAt ?? attachment.attachedAt) >= HANDOVER_MS) {
+      else if ((running || attachment.byHand) && due(task, now) && now - handoverSince(attachment) >= HANDOVER_MS) {
         act("cut_off", task);
       }
       continue;
@@ -333,7 +337,7 @@ export function recordReviewHead(state: State, ctx: Context, id: string, head: s
 
 export function recordCutOff(state: State, ctx: Context, id: string): Result {
   return apply(state, ctx, (draft) => {
-    draft.edit(id);
+    attachmentOf(draft, id).cutOffAt = ctx.now;
     draft.log(id, "handover_cancelled", "The turn did not end after the report, so it was cancelled");
   });
 }

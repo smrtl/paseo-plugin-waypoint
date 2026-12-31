@@ -30,14 +30,14 @@ import {
 } from "../../shared/core/engine";
 import { Unreachable, type AgentRuntime, type Forge, type PullRequest, type Workspaces } from "../../shared/core/engine-ports";
 import { requestInput, requestReview, submitReview } from "../../shared/core/agents";
-import { holdsTask, wantedRole } from "../../shared/core/lifecycle";
+import { holdsTask, isClosed, wantedRole } from "../../shared/core/lifecycle";
 import { setStatus } from "../../shared/core/manual";
 import type { Actor, Attachment, Finding, FindingResponse, PresetSnapshot, Role, SessionRecord, Task, Verdict } from "../../shared/core/model";
 import { waitingOn } from "../../shared/core/dependencies";
 import { compareReady, readyTasks } from "../../shared/core/ordering";
 import type { PendingEffect, Preset, PresetHold, ProjectRecord } from "../../shared/core/ports";
 import { developerPrompt, nudgePrompt, resumePrompt, reviewerPrompt } from "../../shared/core/prompts";
-import { pullRequestEvent, reviewAgain, startMerge } from "../../shared/core/pull-requests";
+import { pullRequestEvent, pullRequestReopened, reviewAgain, startMerge } from "../../shared/core/pull-requests";
 import type { Command, Service } from "../../shared/core/service";
 import type { AgentStatus, EngineStatus, MergeState, TaskHold } from "../../shared/views";
 
@@ -47,7 +47,10 @@ const PR_RETRY_MS = 10 * 60_000;
 /** How long a merge that was sent is waited for, looking at every pass, before it can be sent again. */
 const MERGE_SENT_MS = 5 * 60_000;
 const CHECK_FORGE_MS = 60_000;
-const ARCHIVE_RETRIES = [60_000, 300_000, 900_000];
+/** The waits before cleaning up is tried again, after which it is given up. */
+const CLEANUP_RETRIES = [60_000, 300_000, 900_000];
+/** How often to see whether a person has dealt with what was given up. */
+const LEFT_MS = 5 * 60_000;
 const ENGINE: Actor = { kind: "engine" };
 type ErrorSource = "action" | "observe" | "effect" | "cleanup" | "pr";
 
@@ -78,15 +81,18 @@ interface Look {
   retryIn?: number;
 }
 
+/** Tells effects apart for good: the id alone is given out again once the row is gone. */
+const effectKey = (p: PendingEffect) => JSON.stringify([p.id, p.projectId, p.effect]);
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** What puts an agent to work, and so waits while its preset is on hold. */
 const WORK = new Set<Action["type"]>(["start", "resume", "review", "rework", "nudge", "provision", "lost"]);
 
-/** The preset an agent was started with, as it is now. */
 /** What `decide` asks for only while an agent is free. */
 const FILL = new Set<Action["type"]>(["resume", "review", "rework", "provision", "lost"]);
 
+/** The preset an agent was started with, as it is now. */
 const presetOf = (used: PresetSnapshot, presets: Preset[]) =>
   presets.find((p) => (used.id ? p.id === used.id : p.name === used.name));
 
@@ -106,9 +112,8 @@ export class Engine {
   /** Former developers that rework cannot go back to. Only kept while a preset is on hold. */
   private gone = new Set<string>();
   private readonly idleSince = new Map<string, number>();
-  /** By project, then by `source:taskId`. */
-  private readonly errors = new Map<string, Map<string, string>>();
-  private readonly prStates = new Map<string, PullRequest["state"]>();
+  /** By project, then by source and what it is about: a task, or one effect of it. */
+  private readonly errors = new Map<string, Map<string, { taskId: string; text: string }>>();
   /** Pull requests whose merge the forge accepted but does not show yet, by when it was sent. */
   private readonly sent = new Map<string, number>();
   /** Replaced, never changed, so that a poll can tell whether someone else looked meanwhile. */
@@ -119,7 +124,12 @@ export class Engine {
   private readonly merging = new Set<string>();
   /** Set on shutdown, after which storage may be closed at any time. */
   private closing = false;
-  private readonly archiveTries = new Map<number, { count: number; after: number }>();
+  /** Effects that failed, by `effectKey`: how often, and when to try again. */
+  private readonly tries = new Map<string, { count: number; after: number }>();
+  /** Work on the forge under way, by `effectKey`. Passes do not wait for it, as for polls. */
+  private readonly cleaning = new Map<string, Promise<void>>();
+  /** Effects given up, by `effectKey`, and when to look again whether they still matter. */
+  private readonly left = new Map<string, { given: PendingEffect; after: number }>();
   /** So that a failure repeated every pass is logged once. */
   private readonly logged = new Map<string, string>();
   private readonly forgeChecked = new Map<string, { at: number; problem: string | null }>();
@@ -153,8 +163,8 @@ export class Engine {
   }
 
   /**
-   * For shutdown: resolves when no pass is running. Polls are not waited for, as one may hang; none
-   * is started any more, and those running leave their results alone.
+   * For shutdown: resolves when no pass is running. Polls and effects on the forge are not waited
+   * for, as one may hang; none is started any more, and those running leave their results alone.
    */
   async idle(): Promise<void> {
     this.closing = true;
@@ -162,9 +172,9 @@ export class Engine {
     await this.current?.catch(() => undefined);
   }
 
-  /** Resolves when no poll is running. */
+  /** Resolves when no poll and no effect on the forge is running. */
   async polled(): Promise<void> {
-    while (this.polls.size) await Promise.all(this.polls.values());
+    while (this.polls.size || this.cleaning.size) await Promise.all([...this.polls.values(), ...this.cleaning.values()]);
   }
 
   private async pass(): Promise<void> {
@@ -321,7 +331,11 @@ export class Engine {
       for (const task of service.listTasks(project.id)) {
         const attachment = task.execution?.attachment;
         // One still being created is left alone, unless the task has moved past it.
-        if (!attachment || (attachment.provisioned === false && holdsTask(task))) continue;
+        if (!attachment || (attachment.provisioned === false && holdsTask(task))) {
+          // Nobody is looked at any more, so a failure to do so is no longer news.
+          this.clearErrors(project.id, "observe", task.id);
+          continue;
+        }
         try {
           const seen = await runtime.observe(attachment.session);
           this.clearErrors(project.id, "observe", task.id);
@@ -733,53 +747,150 @@ export class Engine {
   }
 
   private async runEffects(): Promise<void> {
-    const { service } = this.deps;
-    for (const pending of service.pendingEffects()) {
-      try {
-        if (await this.runEffect(pending)) service.completeEffect(pending.id);
-        this.clearErrors(pending.projectId, "effect", pending.effect.taskId);
-      } catch (error) {
-        this.setError(pending.projectId, "effect", pending.effect.taskId, message(error));
+    const { service, now } = this.deps;
+    const all = service.pendingEffects();
+    this.forgetEffects(new Set(all.map(effectKey)));
+    for (const pending of all) {
+      const key = effectKey(pending);
+      const tries = this.tries.get(key);
+      if (tries && now() < tries.after) continue;
+      const { type } = pending.effect;
+      if (type === "close_pr" || type === "delete_branch") this.beside(key, () => this.settle(pending));
+      else await this.settle(pending);
+    }
+    for (const [key, { given, after }] of this.left) {
+      if (now() >= after) this.beside(key, () => this.lookAgain(given));
+    }
+  }
+
+  /** Does work on the forge without the pass waiting for it, unless it is under way already. */
+  private beside(key: string, work: () => Promise<void>): void {
+    if (this.closing || this.cleaning.has(key)) return;
+    const running = work()
+      .catch((error) => console.error("Waypoint engine: cleaning up failed", error))
+      .finally(() => this.cleaning.delete(key));
+    this.cleaning.set(key, running);
+  }
+
+  /** Drops what is known of effects that are gone, such as with their project. */
+  private forgetEffects(pending: Set<string>): void {
+    for (const key of this.tries.keys()) if (!pending.has(key)) this.tries.delete(key);
+    for (const errors of this.errors.values()) {
+      for (const at of errors.keys()) {
+        if (at.startsWith("effect:") && !pending.has(at.slice("effect:".length))) errors.delete(at);
       }
     }
   }
 
-  /** Returns whether the effect is finished with. */
-  private async runEffect({ id, projectId, effect }: PendingEffect): Promise<boolean> {
-    const { service, runtime, workspaces, forge, now } = this.deps;
+  private isPending(key: string): boolean {
+    return this.deps.service.pendingEffects().some((p) => effectKey(p) === key);
+  }
+
+  /** Carries out an effect, and forgets it once it is finished with or given up. */
+  private async settle(pending: PendingEffect): Promise<void> {
+    const { service, now } = this.deps;
+    const { id, projectId, effect } = pending;
+    const key = effectKey(pending);
+    let outcome: "done" | "later" | { refused: string };
+    let thrown = false;
+    let passing = false;
+    try {
+      outcome = await this.runEffect(pending);
+    } catch (error) {
+      outcome = { refused: message(error) };
+      thrown = true;
+      passing = error instanceof Unreachable;
+    }
+    // Left for the next start: storage may be closed by now, and doing it twice does no harm.
+    if (this.closing && this.cleaning.has(key)) return;
+    // Withdrawn or deleted meanwhile, and its id may be another's by now.
+    if (!this.isPending(key)) return;
+    if (outcome === "later") return this.clearErrors(projectId, "effect", key);
+    if (outcome === "done") {
+      service.completeEffect(id);
+      return this.clearErrors(projectId, "effect", key);
+    }
+    const { refused } = outcome;
+    // The host failed to answer, which says nothing about the workspace. And a turn that should not
+    // run is not left running for a wait, nor is a later one cut off by it.
+    if (effect.type === "cancel_run" || (effect.type === "archive_workspace" && thrown)) {
+      return this.setError(projectId, "effect", effect.taskId, refused, key);
+    }
+    const before = this.tries.get(key)?.count ?? 0;
+    // Being offline says nothing about whether it can be done.
+    const count = passing ? before : before + 1;
+    if (count > CLEANUP_RETRIES.length) {
+      const what = { archive_workspace: "The workspace was left in place", close_pr: "The pull request was left open", delete_branch: "The branch was left in place" };
+      service.completeEffect(id);
+      this.clearErrors(projectId, "effect", key);
+      this.setError(projectId, "cleanup", effect.taskId, `${what[effect.type]}: ${refused}`, key);
+      this.left.set(key, { given: pending, after: now() + LEFT_MS });
+      return;
+    }
+    this.tries.set(key, { count, after: now() + CLEANUP_RETRIES[Math.max(0, count - 1)] });
+    // An archive that is refused is often just early.
+    if (effect.type === "archive_workspace") this.clearErrors(projectId, "effect", key);
+    else this.setError(projectId, "effect", effect.taskId, refused, key);
+  }
+
+  /** Stops saying that something was left once it is gone, or its task is in use again. Changes nothing. */
+  private async lookAgain(given: PendingEffect): Promise<void> {
+    const { now } = this.deps;
+    const key = effectKey(given);
+    this.left.set(key, { given, after: now() + LEFT_MS });
+    // What cannot be looked at now is taken to be there still.
+    if (await this.isLeft(given).catch(() => true)) return;
+    this.left.delete(key);
+    this.clearErrors(given.projectId, "cleanup", key);
+  }
+
+  private async isLeft({ projectId, effect }: PendingEffect): Promise<boolean> {
+    const { service, workspaces, forge } = this.deps;
+    const project = this.projectOf(projectId);
+    const task = project && service.listTasks(projectId).find((t) => t.id === effect.taskId);
+    if (!task || !isClosed(task.status)) return false;
+    if (effect.type === "archive_workspace") return !!(await workspaces.get(effect.workspace));
+    const repo = await this.repositoryOf(project);
+    if (effect.type === "close_pr") return (await forge.pullRequest(repo, effect.prUrl)).state === "open";
+    return effect.type === "delete_branch" && (await forge.onRemote(repo, effect.branch));
+  }
+
+  /** Also an archived one: what was asked for before that is still carried out. */
+  private projectOf(id: string): ProjectRecord | undefined {
+    const { service } = this.deps;
+    return [...service.listProjects(), ...service.listArchived()].find((p) => p.id === id);
+  }
+
+  /** Does what an effect asks for. "later" when its time has not come. */
+  private async runEffect(pending: PendingEffect): Promise<"done" | "later" | { refused: string }> {
+    const { service, runtime, workspaces, forge } = this.deps;
+    const { projectId, effect } = pending;
     if (effect.type === "cancel_run") {
       await runtime.cancel(effect.session);
-      return true;
+      return "done";
     }
-    const project = service.listProjects().find((p) => p.id === projectId);
-    if (!project) return true;
+    const project = this.projectOf(projectId);
+    if (!project) return "done";
+    const task = service.listTasks(projectId).find((t) => t.id === effect.taskId);
     if (effect.type === "close_pr") {
-      await forge.close(await this.repositoryOf(project), effect.prUrl);
-      return true;
+      const repo = await this.repositoryOf(project);
+      // The task may have been restored during the wait, which withdraws this.
+      if (this.isPending(effectKey(pending))) await forge.close(repo, effect.prUrl);
+      return "done";
     }
     if (effect.type === "delete_branch") {
       const archiving = service
         .pendingEffects()
         .some((p) => p.effect.type === "archive_workspace" && p.effect.taskId === effect.taskId);
-      if (archiving) return false;
+      if (archiving) return "later";
       await forge.deleteBranch(await this.repositoryOf(project), effect.branch, effect.head);
-      return true;
+      return "done";
     }
-    const task = service.listTasks(projectId).find((t) => t.id === effect.taskId);
-    const tries = this.archiveTries.get(id);
-    if (tries && now() < tries.after) return false;
     // Let the agent finish its turn first.
     const session = task?.execution?.sessions.at(-1)?.session;
-    if (session && (await runtime.observe(session)).state === "working") return false;
-    const refusal = await workspaces.archive(effect.workspace);
-    if (!refusal) return true;
-    const count = (tries?.count ?? 0) + 1;
-    if (count > ARCHIVE_RETRIES.length) {
-      this.setError(projectId, "cleanup", effect.taskId, `The workspace was left in place: ${refusal}`);
-      return true;
-    }
-    this.archiveTries.set(id, { count, after: now() + ARCHIVE_RETRIES[count - 1] });
-    return false;
+    if (session && (await runtime.observe(session)).state === "working") return "later";
+    const refused = await workspaces.archive(effect.workspace);
+    return refused ? { refused } : "done";
   }
 
   /**
@@ -883,22 +994,21 @@ export class Engine {
     this.prs.set(url, { pr, at: this.deps.now(), verdict });
     if (pr.state !== "open") this.sent.delete(url);
     if (JSON.stringify(before) !== JSON.stringify(pr)) this.deps.service.notify(projectId, [taskId]);
+    const told = this.deps.service.getTask(taskId).execution?.closedPr === url;
     if (pr.state === "open") {
+      if (told) this.run(projectId, (s, c) => pullRequestReopened(s, c, taskId));
       // Only an approved task is moved by these; the rule is in the event itself.
       if (verdict === "approved" && (pr.conflict || pr.checks === "failed")) {
         const event = pr.conflict ? "conflict" : "checks_failed";
         this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, event, pr.failing));
       }
-    } else if (this.prStates.get(url) !== pr.state || (pr.state === "closed" && verdict === "approved")) {
-      // Each change is acted on once, so a person can resolve a closed PR. An approval of one
-      // that stays closed leads nowhere, though, so that is said again.
-      this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, pr.state as "merged" | "closed"));
-      // A closed one that could not be raised yet, because of another question, is raised later.
-      const task = this.deps.service.getTask(taskId);
-      const later = pr.state === "closed" && !!task.attention && task.attention.reason !== "pr_closed";
-      if (later) return;
+      return;
     }
-    this.prStates.set(url, pr.state);
+    // Closing is said once, so a person can resolve it. An approval of one that stays closed leads
+    // nowhere, though, so that is said again.
+    if (pr.state === "closed" && told && verdict !== "approved") return;
+    const event = pr.state;
+    this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, event));
   }
 
   /** The reviewer may still be writing; the merge waits for its turn to end (spec 8.2). */
@@ -1214,18 +1324,24 @@ export class Engine {
     task = service.getTask(id);
     // Ask the rules what a running engine would do for this task alone. An agent that stopped
     // without reporting is resumed at once rather than reminded later.
-    const attachment = task.execution?.attachment;
-    const asked =
-      attachment?.awaiting && attachment.provisioned !== false
-        ? { ...task, execution: { ...task.execution!, attachment: { ...attachment, awaiting: false } } }
-        : task;
+    // Nor does a person who asks wait for the next retry.
+    const execution = task.execution!;
+    const { attachment } = execution;
+    const asked: Task = {
+      ...task,
+      execution: {
+        ...execution,
+        engine: { ...execution.engine, nextRetryAt: null },
+        attachment: attachment && attachment.provisioned !== false ? { ...attachment, awaiting: false } : attachment,
+      },
+    };
     const [action] = decide({
       project: { ...project, automation: "running" },
       tasks: new Map([[id, asked]]),
       observed: this.observed,
       now: this.deps.now(),
       free: 1,
-    }).filter((a) => ["resume", "review", "rework", "provision", "lost"].includes(a.type));
+    }).filter((a) => FILL.has(a.type));
     if (!action) throw new Error(`The agent of ${task.key} cannot be started yet. Try again in a moment`);
     await this.perform(project, action);
     // Unless it was stopped meanwhile.
@@ -1290,8 +1406,8 @@ export class Engine {
         return [{ key: t.key, message: `Waiting for ${what}` }];
       }),
       lastTick: this.lastTick === null ? null : new Date(this.lastTick).toISOString(),
-      errors: [...(this.errors.get(projectId) ?? [])].map(([at, text]) => ({
-        key: tasks.get(at.slice(at.indexOf(":") + 1))?.key ?? null,
+      errors: [...(this.errors.get(projectId) ?? [])].map(([, { taskId, text }]) => ({
+        key: tasks.get(taskId)?.key ?? null,
         message: text,
       })),
     };
@@ -1330,19 +1446,20 @@ export class Engine {
     return !attachment.adopted && !attachment.awaiting && (attachment.provisioned !== false || !!attachment.parked);
   }
 
-  private setError(projectId: string, source: ErrorSource, taskId: string, text: string): void {
-    const errors = this.errors.get(projectId) ?? new Map<string, string>();
-    const at = `${source}:${taskId}`;
+  /** `about` is what the error is of, where a task can have several. */
+  private setError(projectId: string, source: ErrorSource, taskId: string, text: string, about = taskId): void {
+    const errors = this.errors.get(projectId) ?? new Map<string, { taskId: string; text: string }>();
+    const at = `${source}:${about}`;
     if (this.logged.get(at) !== text) console.error(`Waypoint engine: ${taskId}: ${text}`);
     this.logged.set(at, text);
-    errors.set(at, text);
+    errors.set(at, { taskId, text });
     this.errors.set(projectId, errors);
   }
 
-  private clearErrors(projectId: string, source: ErrorSource, taskId?: string): void {
+  private clearErrors(projectId: string, source: ErrorSource, about?: string): void {
     const errors = this.errors.get(projectId);
     for (const at of errors?.keys() ?? []) {
-      if (taskId ? at === `${source}:${taskId}` : at.startsWith(`${source}:`)) errors!.delete(at);
+      if (about ? at === `${source}:${about}` : at.startsWith(`${source}:`)) errors!.delete(at);
     }
   }
 }

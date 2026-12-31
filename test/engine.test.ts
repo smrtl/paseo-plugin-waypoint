@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { batchQuery, isUnreachable, readBatch, readiness } from "../server/adapters/github";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
-import { answer, detach, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
+import { answer, detach, flag, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
+import { recordFailure } from "../shared/core/engine";
 import { Unreachable } from "../shared/core/engine-ports";
 import type { Settings, Task } from "../shared/core/model";
 import { Service, type Command } from "../shared/core/service";
@@ -778,6 +779,17 @@ describe("review", () => {
     await tick();
     expect(attached(id).role).toBe("reviewer");
     expect(service.activity(projectId, id).map((a) => a.kind)).toContain("handover_cancelled");
+  });
+
+  it("waits before it cuts off again a turn that still shows after the cancel", async () => {
+    const { id } = await toReview();
+    const cancel = vi.spyOn(world.ports.runtime, "cancel").mockResolvedValue();
+    await tick(2 * MINUTE);
+    for (let i = 0; i < 20; i++) await tick(250);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(service.activity(projectId, id).filter((a) => a.kind === "handover_cancelled")).toHaveLength(1);
+    await tick(2 * MINUTE);
+    expect(cancel).toHaveBeenCalledTimes(2);
   });
 
   it("does not let a developer approve its own work", async () => {
@@ -1558,6 +1570,14 @@ describe("asking GitHub about many pull requests", () => {
     ["error connecting to api.github.com\ncheck your internet connection", true],
     ['Post "https://api.github.com/graphql": dial tcp: connect: connection refused', true],
     ["gh: HTTP 502", true],
+    ["fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com", true],
+    ["fatal: unable to access 'https://github.com/a/b/': Failed to connect to github.com port 443 after 75000 ms: Couldn't connect to server", true],
+    ["ssh: Could not resolve hostname github.com: nodename nor servname provided, or not known\nfatal: Could not read from remote repository.", true],
+    ["ssh: Could not resolve hostname github.com: Temporary failure in name resolution", true],
+    ["ssh: connect to host github.com port 22: Operation timed out", true],
+    ["ssh: connect to host github.com port 22: No route to host", true],
+    ["git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", false],
+    ["remote: error: GH013: Repository rule violations found for refs/heads/x", false],
     ["gh: Bad credentials (HTTP 401)", false],
     ["API rate limit exceeded", false],
   ])("tells a lost connection from a refusal: %s", (text, lost) => {
@@ -2330,5 +2350,249 @@ describe("the agent limit", () => {
     await tick();
     await tick();
     expect([...world.agents.values()].filter((agent) => agent.state === "working")).toHaveLength(2);
+  });
+});
+
+describe("cleaning up on the forge", () => {
+  const cancelAndClose = async () => {
+    const id = add("One");
+    await tick();
+    const url = await openPr(id);
+    run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui", closePr: true }));
+    return { id, url };
+  };
+  /** Makes closing fail, and counts the tries. */
+  const failing = (error: Error) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    return vi.spyOn(world.ports.forge, "close").mockRejectedValue(error);
+  };
+  const minutes = async (count: number) => {
+    for (let i = 0; i < count * 2; i++) await tick(MINUTE / 2);
+  };
+
+  it("waits longer after each failure, then gives up and says so", async () => {
+    const close = failing(new Error("Not allowed"));
+    await cancelAndClose();
+    await tick();
+    await tick(5000);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(engine.status(projectId).errors).toEqual([{ key: "PRJ-1", message: "Not allowed" }]);
+    await minutes(60);
+    expect(close).toHaveBeenCalledTimes(4);
+    expect(service.pendingEffects()).toEqual([]);
+    expect(engine.status(projectId).errors).toEqual([
+      { key: "PRJ-1", message: "The pull request was left open: Not allowed" },
+    ]);
+  });
+
+  it("does not give up while the forge cannot be reached", async () => {
+    const close = failing(new Unreachable("offline"));
+    const { url } = await cancelAndClose();
+    await minutes(60);
+    expect(service.pendingEffects()).toHaveLength(1);
+    close.mockRestore();
+    await minutes(2);
+    expect(world.prs.get(url)!.state).toBe("closed");
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("does not hold up other work while the forge hangs", async () => {
+    let answer = () => {};
+    const close = vi.spyOn(world.ports.forge, "close").mockReturnValue(new Promise<void>((resolve) => (answer = resolve)));
+    await cancelAndClose();
+    const other = add("Two");
+    await engine.tick();
+    await engine.tick();
+    expect(task(other).status).toBe("in_progress");
+    expect(close).toHaveBeenCalledTimes(1);
+    answer();
+    await engine.polled();
+    expect(service.pendingEffects()).toEqual([]);
+  });
+
+  it("is still done after the project was archived", async () => {
+    const { url } = await cancelAndClose();
+    service.archiveProject(person, projectId);
+    await tick();
+    expect(world.prs.get(url)!.state).toBe("closed");
+    expect([...world.spaces.values()].every((w) => w.archived)).toBe(true);
+  });
+
+  it("leaves the pull request of a task that was restored meanwhile", async () => {
+    const { id, url } = await cancelAndClose();
+    run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+    await tick();
+    expect(world.prs.get(url)!.state).toBe("open");
+    expect(service.pendingEffects()).toEqual([]);
+  });
+
+  it("does not close it later either, when the task is cancelled again without asking for that", async () => {
+    const close = failing(new Error("no"));
+    const { id, url } = await cancelAndClose();
+    await tick();
+    run((s, c) => setStatus(s, c, { id, to: "backlog", surface: "ui" }));
+    run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui" }));
+    close.mockRestore();
+    await minutes(30);
+    expect(world.prs.get(url)!.state).toBe("open");
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("keeps showing one failure when something else of the task succeeds", async () => {
+    failing(new Error("Not allowed"));
+    await cancelAndClose();
+    // Still ending its turn, so its workspace is archived only later, while closing waits for a retry.
+    vi.spyOn(world.ports.runtime, "cancel").mockResolvedValue();
+    await tick();
+    expect(service.pendingEffects().map((p) => p.effect.type)).toEqual(["close_pr", "archive_workspace"]);
+    for (const agent of world.agents.values()) agent.state = "idle";
+    await tick(5000);
+    expect(service.pendingEffects().map((p) => p.effect.type)).toEqual(["close_pr"]);
+    expect(engine.status(projectId).errors).toEqual([{ key: "PRJ-1", message: "Not allowed" }]);
+  });
+
+  it("stops saying that a pull request was left open once a person closed it", async () => {
+    failing(new Error("Not allowed"));
+    const { url } = await cancelAndClose();
+    await minutes(30);
+    expect(engine.status(projectId).errors).toHaveLength(1);
+    world.prs.get(url)!.state = "closed";
+    await minutes(6);
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("shows at once that a workspace could not be looked at, and never gives up on it", async () => {
+    await cancelAndClose();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const archive = vi.spyOn(world.ports.workspaces, "archive").mockRejectedValue(new Error("No answer"));
+    await tick();
+    expect(engine.status(projectId).errors).toEqual([{ key: "PRJ-1", message: "No answer" }]);
+    await minutes(60);
+    archive.mockRestore();
+    await tick();
+    expect([...world.spaces.values()].every((w) => w.archived)).toBe(true);
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  describe("when a deleted project's effect id is given out again", () => {
+    /** Deletes the project with its waiting effect, and asks for a cancel in another, under the same id. */
+    const reuse = async () => {
+      const [old] = service.pendingEffects().filter((p) => p.effect.type === "close_pr");
+      service.archiveProject(person, projectId);
+      service.deleteProject(projectId);
+      const other = service.createProject(person, { paseoProjectId: "q", name: "Q", prefix: "QQQ" }).id;
+      while ((service.pendingEffects().at(-1)?.id ?? 0) < old.id) {
+        storage.addEffect(other, { type: "cancel_run", taskId: "t", session: `other-${service.pendingEffects().length}` });
+      }
+      expect(service.pendingEffects().at(-1)).toMatchObject({ id: old.id, effect: { type: "cancel_run" } });
+      return service.pendingEffects().length;
+    };
+
+    it("runs the new one without the old one's wait", async () => {
+      failing(new Error("no"));
+      await cancelAndClose();
+      await tick();
+      const count = await reuse();
+      world.cancelled = [];
+      await tick();
+      expect(world.cancelled).toHaveLength(count);
+    });
+
+    it("does not lose the new one when the old one finishes", async () => {
+      let answer = () => {};
+      vi.spyOn(world.ports.forge, "close").mockReturnValue(new Promise<void>((resolve) => (answer = resolve)));
+      await cancelAndClose();
+      await engine.tick();
+      const count = await reuse();
+      answer();
+      await engine.polled();
+      expect(service.pendingEffects()).toHaveLength(count);
+    });
+  });
+});
+
+describe("a person acting during the wait for a retry", () => {
+  /** An agent that failed three times, and is tried again only in ten minutes. */
+  const waiting = async () => {
+    const id = add("One");
+    await tick();
+    agentOf(id).state = "idle";
+    for (let i = 0; i < 3; i++) run((s, c) => recordFailure(s, c, id, "agent", "Crashed"));
+    await tick(1000);
+    expect(agentOf(id).inbox).toHaveLength(1);
+    return id;
+  };
+
+  it("resumes at once when a request for input is answered", async () => {
+    const id = await waiting();
+    run((s, c) => flag(s, c, id, "Look at this"));
+    run((s, c) => answer(s, c, id, "Go on"));
+    await tick(1000);
+    expect(agentOf(id).inbox).toHaveLength(2);
+  });
+
+  it("runs at once when asked by hand", async () => {
+    const id = await waiting();
+    engine.pause(projectId);
+    await engine.runNow(id);
+    expect(agentOf(id).inbox).toHaveLength(2);
+  });
+});
+
+describe("what is remembered of pull requests and agents", () => {
+  it("finishes every task of a pull request they share", async () => {
+    const url = "https://forge.test/pr/shared";
+    world.prs.set(url, openPullRequest(url, "both"));
+    const ids = ["a", "b"].map((title) => run((s, c) => createTask(s, c, { title })).changes.tasks[0].id);
+    for (const id of ids) await engine.setPullRequest(id, url, person);
+    await tick();
+    world.prs.get(url)!.state = "merged";
+    await tick(MINUTE);
+    expect(ids.map((id) => task(id).status)).toEqual(["done", "done"]);
+  });
+
+  it("does not raise a closed pull request again after a restart, unless it was reopened", async () => {
+    const id = add("One");
+    await tick();
+    const pr = world.prs.get(await openPr(id))!;
+    pr.state = "closed";
+    await tick(MINUTE);
+    expect(task(id).attention?.reason).toBe("pr_closed");
+    run((s, c) => retryAttention(s, c, id));
+    engine = build();
+    await tick(MINUTE);
+    expect(task(id).attention).toBeNull();
+
+    pr.state = "open";
+    await tick(MINUTE);
+    pr.state = "closed";
+    await tick(MINUTE);
+    expect(task(id).attention?.reason).toBe("pr_closed");
+  });
+
+  it("raises a pull request that was closed before the work started", async () => {
+    const id = run((s, c) => createTask(s, c, { title: "One" })).changes.tasks[0].id;
+    const url = "https://forge.test/pr/early";
+    world.prs.set(url, { ...openPullRequest(url, "early"), state: "closed" });
+    await engine.setPullRequest(id, url, person);
+    await tick(MINUTE);
+    expect(task(id)).toMatchObject({ status: "backlog", attention: null });
+    run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+    await tick(MINUTE);
+    await tick(MINUTE);
+    expect(task(id).attention?.reason).toBe("pr_closed");
+  });
+
+  it("forgets that an agent could not be looked at once it is detached", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = add("One");
+    await tick();
+    const observe = vi.spyOn(world.ports.runtime, "observe").mockRejectedValue(new Error("No answer"));
+    await tick(1000);
+    expect(engine.status(projectId).errors).toEqual([{ key: "PRJ-1", message: "No answer" }]);
+    observe.mockRestore();
+    run((s, c) => detach(s, c, id));
+    await tick(1000);
+    expect(engine.status(projectId).errors).toEqual([]);
   });
 });

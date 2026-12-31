@@ -9,6 +9,8 @@ const TIMEOUT = /HTTP 50[24]|respond to your request in time|something went wron
 export function isUnreachable(message: string): boolean {
   return (
     TIMEOUT.test(message) ||
+    // What git says over https, and ssh, which words these in its own way.
+    /could not resolve (host|proxy)|name resolution|failed to connect to|could(n't| not) connect to server|(connection|operation) timed out|no route to host|connection closed by/i.test(message) ||
     /error connecting to|dial tcp|i\/o timeout|TLS handshake timeout|connection (refused|reset)|network is unreachable|unexpected EOF|HTTP 503/i.test(message)
   );
 }
@@ -229,6 +231,7 @@ export function githubForge(): Forge {
       if (await succeeds(git(repo, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`))) return true;
       return (await onRemote(repo, branch)) !== null;
     },
+    onRemote: async (repo, branch) => (await onRemote(repo, branch)) !== null,
     async startPoint(repo, base) {
       if ((await onRemote(repo, base)) === null) return base;
       await git(repo, "fetch", "origin", base);

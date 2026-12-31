@@ -334,6 +334,11 @@ export class Service {
         touch(projectId, comment.taskId);
       }
       for (const entry of changes.activity) this.storage.addActivity(projectId, entry);
+      for (const { taskId, type } of changes.withdrawn) {
+        for (const { id, effect } of this.storage.pendingEffects()) {
+          if (effect.taskId === taskId && effect.type === type) this.storage.removeEffect(id);
+        }
+      }
       for (const effect of changes.effects) this.storage.addEffect(projectId, effect);
       if (changes.nextNumber !== project.nextNumber) {
         this.storage.saveProject({ ...project, nextNumber: changes.nextNumber });

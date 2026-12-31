@@ -34,7 +34,10 @@ export function pullRequestEvent(
     if (event === "closed") {
       // Backlog and todo tasks cannot need input; a flagged task keeps its reason.
       const waitingToMerge = ["awaiting_merge", "merge_failed"].includes(task.attention?.reason ?? "");
-      if (!isStarted(task.status) || (task.attention && !waitingToMerge)) return;
+      const told = task.attention?.reason === "pr_closed";
+      if (!isStarted(task.status) || (task.attention && !waitingToMerge && !told)) return;
+      if (execution.closedPr !== execution.prUrl) draft.edit(id).execution!.closedPr = execution.prUrl;
+      if (told) return;
       clearAttention(draft, id);
       raiseAttention(draft, id, "pr_closed", "The PR was closed without merging");
       cancelRun(draft, task);
@@ -52,6 +55,13 @@ export function pullRequestEvent(
     draft.comment(id, { type: "system", text: what });
     clearAttention(draft, id);
     returnToDeveloper(draft, id, what);
+  });
+}
+
+/** A closed pull request is open again, so closing it once more is news. */
+export function pullRequestReopened(state: State, ctx: Context, id: string): Result {
+  return apply(state, ctx, (draft) => {
+    if (draft.find(id)?.execution?.closedPr) delete draft.edit(id).execution!.closedPr;
   });
 }
 

@@ -119,6 +119,31 @@ describe("surfaces", () => {
     await expect(call("task.create", { title: "x", nonsense: true }, agent)).rejects.toThrow(/nonsense/);
   });
 
+  it("refuses to accept a proposal over an edit its reader has not seen", async () => {
+    await call("task.propose", { title: "Tidy", description: "", rationale: "Messy" }, app);
+    await call("task.update", { key: "ONE-1", acceptance: "All tidy" }, app);
+    const accept = (seen: string) =>
+      call("task.accept", { key: "ONE-1", to: "backlog", acceptance: `${seen}!`, was: { acceptance: seen } }, app);
+    await expect(accept("")).rejects.toThrow(/acceptance changed/);
+    await expect(accept("All tidy")).resolves.toMatchObject({ status: "backlog", acceptance: "All tidy!" });
+  });
+
+  it.each(["retry", "todo"])("keeps what was typed when a request for input is resolved with %s", async (action) => {
+    await call("task.create", { title: "x", status: "todo" }, app);
+    await call("task.set_status", { key: "ONE-1", status: "in_progress" }, app);
+    await call("task.attention.flag", { key: "ONE-1", message: "Which?" }, app);
+    await expect(
+      call("task.attention.resolve", { key: "ONE-1", action, comment: "The first" }, app),
+    ).resolves.toMatchObject({ attention: null, comments: [{ text: "The first" }] });
+  });
+
+  it("checks the model of a preset only when it changes", async () => {
+    service.updatePreset(person, "Developer", { provider: "claude/retired" });
+    const save = (provider: string) => call("preset.update", { name: "Developer", provider, prompt: "New" }, app);
+    await expect(save("claude/retired")).resolves.toMatchObject({ prompt: "New" });
+    await expect(save("claude/other")).rejects.toThrow(/no model claude\/other/);
+  });
+
   it("finds the project from the calling agent, or asks which", async () => {
     await track("paseo-2", "TWO");
     await expect(call("task.create", { title: "x" }, app)).rejects.toThrow(/Say which project: ONE, TWO/);

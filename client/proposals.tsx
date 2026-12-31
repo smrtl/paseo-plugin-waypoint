@@ -68,12 +68,22 @@ function Proposal(props: {
   const { theme, task, act } = props;
   const { text, muted, row } = styles(theme);
   const [mode, setMode] = useState<"accept" | "dismiss" | null>(null);
+  // What the form started from, as the task can be edited beside it.
+  const [was, setWas] = useState({ title: task.title, acceptance: task.acceptance });
   const [title, setTitle] = useState(task.title);
-  const [priority, setPriority] = useState<Priority>(task.priority);
+  /** Null until chosen, so that one changed elsewhere is kept. */
+  const [priority, setPriority] = useState<Priority | null>(null);
   const [acceptance, setAcceptance] = useState(task.acceptance);
   const [reason, setReason] = useState("");
+  const edit = () => {
+    setWas({ title: task.title, acceptance: task.acceptance });
+    setTitle(task.title);
+    setPriority(null);
+    setAcceptance(task.acceptance);
+    setMode("accept");
+  };
   const accept = (to: "backlog" | "todo") =>
-    act("task.accept", { key: task.id, to, title, priority, acceptance });
+    act("task.accept", { key: task.id, to, title, priority: priority ?? undefined, acceptance, was });
 
   return (
     <View style={{ gap: 12, padding: 12, borderRadius: 8, backgroundColor: theme.colors.surface1 }}>
@@ -98,7 +108,7 @@ function Proposal(props: {
             <Dropdown<Priority>
               theme={theme}
               label="Priority"
-              value={priority}
+              value={priority ?? task.priority}
               options={PRIORITIES.map((p) => ({ value: p, label: p }))}
               onChange={setPriority}
             />
@@ -119,7 +129,7 @@ function Proposal(props: {
         </View>
       ) : (
         <View style={row}>
-          <Button theme={theme} label="Accept…" onPress={() => setMode("accept")} />
+          <Button theme={theme} label="Accept…" onPress={edit} />
           <Button theme={theme} label="Dismiss…" onPress={() => setMode("dismiss")} />
         </View>
       )}
