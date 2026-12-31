@@ -112,10 +112,11 @@ export interface BranchState {
 /** Git on this machine, for work that is merged without pull requests. */
 export interface Git {
   /**
-   * The remote the base branch is pushed to, or else `origin`, or else the first. `origin` also
-   * where only it is one for pull requests. Null without any.
+   * The remote the base branch is pushed to, or else `origin`, or else the first. Null without any.
+   * With `preferGithub`, `origin` also where only it is one for pull requests and nothing says
+   * where to push.
    */
-  remote(repo: string, base: string): Promise<Remote | null>;
+  remote(repo: string, base: string, preferGithub: boolean): Promise<Remote | null>;
   defaultBranch(repo: string, remote: string | null): Promise<string>;
   /** Here, or on the remote if one is given. */
   branchExists(repo: string, branch: string, remote: string | null): Promise<boolean>;
@@ -131,7 +132,7 @@ export interface Git {
   state(repo: string, input: { base: string; branch: string; remote: string | null; head?: string }): Promise<BranchState>;
   /**
    * Merges the commit into the base, and pushes the base if a remote is given. Safe to repeat.
-   * Resolves with the commit of the base that holds the work.
+   * A merge that cannot be pushed is undone. Resolves with the commit of the base that holds the work.
    */
   merge(
     repo: string,

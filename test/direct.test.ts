@@ -130,6 +130,16 @@ describe("a project without a remote", () => {
     expect(task(second).status).toBe("done");
   });
 
+  it("does not count what was merged here as pushed to a server", async () => {
+    const first = await approve();
+    await engine.mergeNow(first);
+    world.remote = PLAIN;
+    settings({ mergeMode: "auto" });
+    const second = await approve();
+    expect(world.mergedHere).toHaveLength(1);
+    expect(task(second).attention?.message).toContain("has not pushed to git.test");
+  });
+
   it("pushes to a server once it was chosen in the settings", async () => {
     world.remote = PLAIN;
     settings({ mergeMode: "auto", forge: "remote" });
@@ -225,6 +235,54 @@ describe("the check command", () => {
     expect(world.mergedHere).toEqual([]);
     await engine.mergeNow(id);
     expect(task(id).status).toBe("done");
+  });
+
+  it.each(["manual", "auto"] as const)("reviews again what was committed after the approval (%s)", async (mergeMode) => {
+    settings({ mergeMode, checkCommand: "npm test" });
+    world.ports.git.check = async () => {
+      throw new Error("The workspace does not have the approved commit checked out");
+    };
+    const id = add("Greet");
+    await tick();
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    await tick();
+    await engine.submitReview(attached(id).session, "approved", []);
+    world.branchState.sha = "c2";
+    await finishTurn(id);
+    await tick();
+    expect(task(id).execution!.currentReview).toMatchObject({ verdict: null, head: "c2" });
+    expect(world.mergedHere).toEqual([]);
+  });
+
+  it("does not merge by hand what was committed after the approval", async () => {
+    settings({ checkCommand: "npm test" });
+    const id = await approve();
+    await tick();
+    world.branchState.sha = "c2";
+    await expect(engine.mergeNow(id)).rejects.toThrow(/reviewed and checked first/);
+    expect(world.mergedHere).toEqual([]);
+    expect(task(id).execution!.currentReview).toMatchObject({ verdict: null, head: "c2" });
+  });
+
+  it("takes nothing from a check that the shutdown stopped", async () => {
+    settings({ mergeMode: "auto", checkCommand: "npm test" });
+    let stop!: () => void;
+    world.ports.git.check = () => new Promise((_, reject) => (stop = () => reject(new Error("The check was stopped"))));
+    const id = add("Greet");
+    await tick();
+    await engine.requestReview(attached(id).session, "Done");
+    await finishTurn(id);
+    await tick();
+    await engine.submitReview(attached(id).session, "approved", []);
+    agent(id).state = "idle";
+    await engine.tick();
+    const idle = engine.idle();
+    stop();
+    await idle;
+    await engine.polled();
+    expect(task(id).status).toBe("in_review");
+    expect(task(id).attention).toBeNull();
   });
 
   it("is tried again on Retry, and merges once it passes", async () => {

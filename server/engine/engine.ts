@@ -261,8 +261,8 @@ export class Engine {
   private unsettled(project: ProjectRecord): string | null {
     const host = this.repos.get(project.id)?.host;
     if (project.settings.forge !== "auto" || this.route(project) !== "remote" || !host) return null;
-    const merged = this.deps.service.listTasks(project.id).some((t) => t.execution?.mergedSha);
-    return merged ? null : host;
+    const pushed = this.deps.service.listTasks(project.id).some((t) => t.execution?.pushedTo === host);
+    return pushed ? null : host;
   }
 
   /** What stands for the task's pull request, real or not. Null if there is nothing to merge yet. */
@@ -276,7 +276,7 @@ export class Engine {
     try {
       const { git } = this.deps;
       const repo = await this.repositoryOf(project);
-      const remote = await git.remote(repo, project.settings.baseBranch);
+      const remote = await git.remote(repo, project.settings.baseBranch, project.settings.forge === "auto");
       let detected: Route = !remote ? "local" : remote.github ? "github" : "remote";
       // A host that pull requests were recorded on is a forge, even if `gh` has no login for it now.
       const onHost = (url: string | null) => !!url && !!remote?.host && url.startsWith(`https://${remote.host}/`);
@@ -385,7 +385,7 @@ export class Engine {
         const found = this.checks.get(task.id);
         let told = false;
         if (found?.key === key) {
-          if (found.state === "failed" && !found.told) {
+          if (found.state === "failed" && !found.told && !this.closing) {
             found.told = true;
             const text = `The check command \`${project.settings.checkCommand.trim()}\` failed. Fix the cause and commit.\n\n${found.output}`;
             this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "checks_failed", [], { text }));
@@ -408,12 +408,16 @@ export class Engine {
         this.checks.set(task.id, checked);
         const running = this.check(project, task)
           .then(({ passed, output }) => {
+            if (this.closing) return;
             // What was asked of a person because it could not run no longer holds.
             if (passed && checked.told && !this.closing) this.run(project.id, (s, c) => dropMergeFlag(s, c, task.id));
             Object.assign(checked, { state: passed ? "passed" : "failed", output, at: now(), told: false });
             this.clearErrors(project.id, "check", task.id);
           })
-          .catch((error) => {
+          .catch(async (error) => {
+            if (this.closing) return;
+            // A check that finds another commit than was approved is no reason to go without one.
+            if (await this.reviewAgainIfMoved(project, task).catch(() => false)) return;
             Object.assign(checked, { state: "unable", output: message(error), at: now() });
             this.setError(project.id, "check", task.id, `The check command cannot run: ${message(error)}`);
           })
@@ -424,6 +428,18 @@ export class Engine {
         this.checking.set(task.id, running);
       }
     }
+  }
+
+  /** Sends an approval back to review if the branch has moved on from the commit approved. */
+  private async reviewAgainIfMoved(project: ProjectRecord, task: Task): Promise<boolean> {
+    const url = this.refOf(project, task);
+    const pr = await this.read(project, task, await this.repositoryOf(project));
+    const now = this.deps.service.getTask(task.id);
+    const head = now.execution?.currentReview?.head;
+    if (this.closing || !this.approved(now) || this.refOf(project, now) !== url) return false;
+    if (!head || pr.state !== "open" || pr.sha === head) return false;
+    this.run(project.id, (s, c) => reviewAgain(s, c, task.id, pr.sha));
+    return true;
   }
 
   private async check(project: ProjectRecord, task: Task): Promise<{ passed: boolean; output: string }> {
@@ -1459,6 +1475,12 @@ export class Engine {
     // A person may go without a check that cannot run, never one that failed.
     const pr = byHand && this.unchecked(project, fresh) ? found : this.withCheck(project, fresh, found);
     if (pr.state === "merged" || !this.approved(fresh)) return;
+    // The check ran, or could not, on the approved commit; it says nothing about later ones.
+    const approved = fresh.execution!.currentReview!.head;
+    if (project.settings.checkCommand.trim() && approved && found.state === "open" && found.sha !== approved) {
+      this.run(project.id, (s, c) => reviewAgain(s, c, task.id, found.sha));
+      throw new Error("Commits were added after the approval, so they are reviewed and checked first");
+    }
     const current = this.projectNow(project.id);
     if (!byHand && !(current && this.merges(current))) return;
     if (pr.state !== "open") throw new Error("The pull request is closed");
@@ -1500,7 +1522,8 @@ export class Engine {
       };
       const mergedSha = await this.deps.git.merge(repo, input);
       const leftPr = !!task.execution!.prUrl;
-      this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "merged", [], { mergedSha, leftPr }));
+      const pushedTo = (input.remote && this.repos.get(project.id)?.host) || undefined;
+      this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "merged", [], { mergedSha, pushedTo, leftPr }));
       this.prs.delete(url);
     } finally {
       this.sent.delete(url);

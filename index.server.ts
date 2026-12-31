@@ -83,8 +83,10 @@ export default async function contribute(server: PluginServerContext) {
     stopLoop();
     unwake();
     unannounce();
+    // The engine first, so that what stopping does to a check is not taken as its result.
+    const idle = engine.idle();
     git.stop();
-    await engine.idle();
+    await idle;
     await bridge.close();
     storage.close();
   };

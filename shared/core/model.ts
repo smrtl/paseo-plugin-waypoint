@@ -135,6 +135,8 @@ export interface Execution {
   previousPrs: string[];
   /** The commit on the base branch that holds the work, when Waypoint merged it without a pull request. */
   mergedSha?: string;
+  /** The server that merge was pushed to. */
+  pushedTo?: string;
   sessions: SessionRecord[];
   engine: {
     retries: Record<string, number>;
