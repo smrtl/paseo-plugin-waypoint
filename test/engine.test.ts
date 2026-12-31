@@ -2435,3 +2435,48 @@ describe("a person acting during the wait for a retry", () => {
     expect(agentOf(id).inbox).toHaveLength(2);
   });
 });
+
+describe("what is remembered of pull requests and agents", () => {
+  it("finishes every task of a pull request they share", async () => {
+    const url = "https://forge.test/pr/shared";
+    world.prs.set(url, openPullRequest(url, "both"));
+    const ids = ["a", "b"].map((title) => run((s, c) => createTask(s, c, { title })).changes.tasks[0].id);
+    for (const id of ids) await engine.setPullRequest(id, url, person);
+    await tick();
+    world.prs.get(url)!.state = "merged";
+    await tick(MINUTE);
+    expect(ids.map((id) => task(id).status)).toEqual(["done", "done"]);
+  });
+
+  it("does not raise a closed pull request again after a restart, unless it was reopened", async () => {
+    const id = add("One");
+    await tick();
+    const pr = world.prs.get(await openPr(id))!;
+    pr.state = "closed";
+    await tick(MINUTE);
+    expect(task(id).attention?.reason).toBe("pr_closed");
+    run((s, c) => retryAttention(s, c, id));
+    engine = build();
+    await tick(MINUTE);
+    expect(task(id).attention).toBeNull();
+
+    pr.state = "open";
+    await tick(MINUTE);
+    pr.state = "closed";
+    await tick(MINUTE);
+    expect(task(id).attention?.reason).toBe("pr_closed");
+  });
+
+  it("forgets that an agent could not be looked at once it is detached", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = add("One");
+    await tick();
+    const observe = vi.spyOn(world.ports.runtime, "observe").mockRejectedValue(new Error("No answer"));
+    await tick(1000);
+    expect(engine.status(projectId).errors).toEqual([{ key: "PRJ-1", message: "No answer" }]);
+    observe.mockRestore();
+    run((s, c) => detach(s, c, id));
+    await tick(1000);
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+});

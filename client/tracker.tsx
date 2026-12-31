@@ -31,7 +31,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 
 /** Below this the four columns are too narrow to read, so the list is shown. */
 const NARROW = 720;
-/** Below this the bar has no room for the words on its controls. */
+/** The width of the task panel, and what it leaves of the view at least. */
 const DRAWER = { min: 340, start: 540, rest: 320 };
 
 /** Display choices, remembered while the app is open. */
@@ -360,7 +360,7 @@ export function Tracker(props: {
           {tab === "board" ? (
             <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
           ) : tab === "backlog" ? (
-            <Backlog theme={theme} tasks={visible} filters={filters} act={act} onOpen={onOpen} />
+            <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} onOpen={onOpen} />
           ) : (
             <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} onOpen={onOpen} />
           )}

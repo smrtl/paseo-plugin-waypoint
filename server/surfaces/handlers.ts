@@ -199,7 +199,9 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       return service.createPreset(caller.actor, preset);
     },
     "preset.update": async ({ name, newName, ...patch }, caller) => {
-      if (patch.provider) await caller.host.checkProvider(patch.provider);
+      // One that is kept is not checked, so that the rest can be changed while the host lacks it.
+      const current = service.listPresets().find((p) => p.name === name)?.provider;
+      if (patch.provider && patch.provider !== current) await caller.host.checkProvider(patch.provider);
       return service.updatePreset(caller.actor, name, newName ? { ...patch, name: newName } : patch);
     },
     "preset.delete": async (input, caller) => {

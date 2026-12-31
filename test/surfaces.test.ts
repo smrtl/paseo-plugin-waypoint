@@ -137,6 +137,13 @@ describe("surfaces", () => {
     ).resolves.toMatchObject({ attention: null, comments: [{ text: "The first" }] });
   });
 
+  it("checks the model of a preset only when it changes", async () => {
+    service.updatePreset(person, "Developer", { provider: "claude/retired" });
+    const save = (provider: string) => call("preset.update", { name: "Developer", provider, prompt: "New" }, app);
+    await expect(save("claude/retired")).resolves.toMatchObject({ prompt: "New" });
+    await expect(save("claude/other")).rejects.toThrow(/no model claude\/other/);
+  });
+
   it("finds the project from the calling agent, or asks which", async () => {
     await track("paseo-2", "TWO");
     await expect(call("task.create", { title: "x" }, app)).rejects.toThrow(/Say which project: ONE, TWO/);

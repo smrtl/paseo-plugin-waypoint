@@ -126,6 +126,8 @@ export interface Execution {
   attachment: Attachment | null;
   branch: string | null;
   prUrl: string | null;
+  /** The pull request a person was told is closed, so that it is said once. Absent until then. */
+  closedPr?: string;
   reviewRounds: number;
   currentReview: CurrentReview | null;
   previousPrs: string[];

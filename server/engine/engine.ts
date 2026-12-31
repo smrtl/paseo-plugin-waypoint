@@ -37,7 +37,7 @@ import { waitingOn } from "../../shared/core/dependencies";
 import { compareReady, readyTasks } from "../../shared/core/ordering";
 import type { PendingEffect, Preset, PresetHold, ProjectRecord } from "../../shared/core/ports";
 import { developerPrompt, nudgePrompt, resumePrompt, reviewerPrompt } from "../../shared/core/prompts";
-import { pullRequestEvent, reviewAgain, startMerge } from "../../shared/core/pull-requests";
+import { pullRequestEvent, pullRequestReopened, reviewAgain, startMerge } from "../../shared/core/pull-requests";
 import type { Command, Service } from "../../shared/core/service";
 import type { AgentStatus, EngineStatus, MergeState, TaskHold } from "../../shared/views";
 
@@ -84,10 +84,10 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 /** What puts an agent to work, and so waits while its preset is on hold. */
 const WORK = new Set<Action["type"]>(["start", "resume", "review", "rework", "nudge", "provision", "lost"]);
 
-/** The preset an agent was started with, as it is now. */
 /** What `decide` asks for only while an agent is free. */
 const FILL = new Set<Action["type"]>(["resume", "review", "rework", "provision", "lost"]);
 
+/** The preset an agent was started with, as it is now. */
 const presetOf = (used: PresetSnapshot, presets: Preset[]) =>
   presets.find((p) => (used.id ? p.id === used.id : p.name === used.name));
 
@@ -109,7 +109,6 @@ export class Engine {
   private readonly idleSince = new Map<string, number>();
   /** By project, then by `source:taskId`. */
   private readonly errors = new Map<string, Map<string, string>>();
-  private readonly prStates = new Map<string, PullRequest["state"]>();
   /** Pull requests whose merge the forge accepted but does not show yet, by when it was sent. */
   private readonly sent = new Map<string, number>();
   /** Replaced, never changed, so that a poll can tell whether someone else looked meanwhile. */
@@ -325,7 +324,11 @@ export class Engine {
       for (const task of service.listTasks(project.id)) {
         const attachment = task.execution?.attachment;
         // One still being created is left alone, unless the task has moved past it.
-        if (!attachment || (attachment.provisioned === false && holdsTask(task))) continue;
+        if (!attachment || (attachment.provisioned === false && holdsTask(task))) {
+          // Nobody is looked at any more, so a failure to do so is no longer news.
+          this.clearErrors(project.id, "observe", task.id);
+          continue;
+        }
         try {
           const seen = await runtime.observe(attachment.session);
           this.clearErrors(project.id, "observe", task.id);
@@ -927,22 +930,21 @@ export class Engine {
     this.prs.set(url, { pr, at: this.deps.now(), verdict });
     if (pr.state !== "open") this.sent.delete(url);
     if (JSON.stringify(before) !== JSON.stringify(pr)) this.deps.service.notify(projectId, [taskId]);
+    const told = this.deps.service.getTask(taskId).execution?.closedPr === url;
     if (pr.state === "open") {
+      if (told) this.run(projectId, (s, c) => pullRequestReopened(s, c, taskId));
       // Only an approved task is moved by these; the rule is in the event itself.
       if (verdict === "approved" && (pr.conflict || pr.checks === "failed")) {
         const event = pr.conflict ? "conflict" : "checks_failed";
         this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, event, pr.failing));
       }
-    } else if (this.prStates.get(url) !== pr.state || (pr.state === "closed" && verdict === "approved")) {
-      // Each change is acted on once, so a person can resolve a closed PR. An approval of one
-      // that stays closed leads nowhere, though, so that is said again.
-      this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, pr.state as "merged" | "closed"));
-      // A closed one that could not be raised yet, because of another question, is raised later.
-      const task = this.deps.service.getTask(taskId);
-      const later = pr.state === "closed" && !!task.attention && task.attention.reason !== "pr_closed";
-      if (later) return;
+      return;
     }
-    this.prStates.set(url, pr.state);
+    // Closing is said once, so a person can resolve it. An approval of one that stays closed leads
+    // nowhere, though, so that is said again.
+    if (pr.state === "closed" && told && verdict !== "approved") return;
+    const event = pr.state;
+    this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, event));
   }
 
   /** The reviewer may still be writing; the merge waits for its turn to end (spec 8.2). */
@@ -1275,7 +1277,7 @@ export class Engine {
       observed: this.observed,
       now: this.deps.now(),
       free: 1,
-    }).filter((a) => ["resume", "review", "rework", "provision", "lost"].includes(a.type));
+    }).filter((a) => FILL.has(a.type));
     if (!action) throw new Error(`The agent of ${task.key} cannot be started yet. Try again in a moment`);
     await this.perform(project, action);
     // Unless it was stopped meanwhile.

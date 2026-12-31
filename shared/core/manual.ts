@@ -29,7 +29,11 @@ export function moveBlocker(
   if (from === "proposed" || to === "proposed") return "Use accept, dismiss or propose";
   if (to === "done") {
     if (task.execution?.prUrl) return "A task with a PR is done when the PR is merged";
-    if (isStarted(from) && options.surface !== "ui") return `Only the app can finish a task ${from}`;
+    if (options.surface !== "ui") {
+      if (isStarted(from)) return `Only the app can finish a task ${from}`;
+      // Or an agent could finish its own work by way of todo.
+      if (task.execution?.sessions.length) return "Only the app can finish a task an agent has worked on";
+    }
     if (from === "cancelled" && options.automation === "running") return "Restore the task first";
     return null;
   }

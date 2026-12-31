@@ -1,7 +1,9 @@
 import { isSatisfied } from "./dependencies";
 import { PRIORITIES, type Task } from "./model";
 
-export function compareReady(a: Task, b: Task): number {
+type Ranked = Pick<Task, "priority" | "rank" | "createdAt">;
+
+export function compareReady(a: Ranked, b: Ranked): number {
   return (
     PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) ||
     a.rank - b.rank ||

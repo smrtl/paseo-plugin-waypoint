@@ -6,11 +6,14 @@ import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import type { Act, Item } from "./data";
 import { compare, type Filters } from "./filters";
 import { priorityColor } from "./colors";
+import { rankBetween } from "./rank";
 import { Check, styles, TextButton } from "./ui";
 
 export function Backlog(props: {
   theme: PluginTheme;
   tasks: Item[];
+  /** Those filtered out too, whose ranks are taken. */
+  all: Item[];
   filters: Filters;
   act: Act;
   onOpen(id: string): void;
@@ -31,7 +34,7 @@ export function Backlog(props: {
   }
 
   /** Gives the task a rank between its new neighbours. */
-  function reorder(list: Item[], from: number, to: number) {
+  async function reorder(list: Item[], from: number, to: number) {
     if (byPriority) {
       // Stay among tasks of the same priority; priority itself is changed on the task.
       const same = list.flatMap((t, i) => (t.priority === list[from].priority ? [i] : []));
@@ -39,13 +42,11 @@ export function Backlog(props: {
     }
     if (from === to) return;
     const rest = list.filter((_, i) => i !== from);
-    const near = (t: Item | undefined) =>
-      t && (!byPriority || t.priority === list[from].priority) ? t.rank : undefined;
-    const before = near(rest[to - 1]);
-    const after = near(rest[to]);
-    const rank =
-      before === undefined ? after! - 1 : after === undefined ? before + 1 : (before + after) / 2;
-    void act("task.update", { key: list[from].id, rank });
+    const group = (tasks: Item[]) => tasks.filter((t) => !byPriority || t.priority === list[from].priority);
+    const project = props.all.filter((t) => t.project.id === list[from].project.id);
+    for (const { id, rank } of rankBetween(list[from], group(rest.slice(0, to)), group(rest.slice(to)), project)) {
+      if (!(await act("task.update", { key: id, rank }))) return;
+    }
   }
 
   if (!tasks.length) return <Text style={muted}>The backlog is empty. Planned tasks land here.</Text>;
@@ -71,7 +72,7 @@ export function Backlog(props: {
               theme={theme}
               canDrag={canDrag}
               ids={list.map((t) => t.id)}
-              onReorder={(from, to) => reorder(list, from, to)}
+              onReorder={(from, to) => void reorder(list, from, to)}
               render={(index) => {
                 const task = list[index];
                 return (

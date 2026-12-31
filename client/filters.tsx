@@ -3,7 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { PRIORITIES, type Status, type Task } from "../shared/core/model";
+import { PRIORITIES, type Status } from "../shared/core/model";
 import { compareReady } from "../shared/core/ordering";
 import type { Item } from "./data";
 import { needsInput, priorityColor } from "./colors";
@@ -71,7 +71,7 @@ export function applyFilters(tasks: Item[], { search, chosen }: Filters): Item[]
 export function compare(sort: Sort, status?: Status) {
   if (sort === "default" && status === "done") sort = "updated";
   return (a: Item, b: Item): number => {
-    if (sort === "default" || sort === "priority") return compareReady(a as unknown as Task, b as unknown as Task);
+    if (sort === "default" || sort === "priority") return compareReady(a, b);
     if (sort === "created") return b.createdAt.localeCompare(a.createdAt);
     if (sort === "updated") return b.updatedAt.localeCompare(a.updatedAt);
     return a.rank - b.rank;
