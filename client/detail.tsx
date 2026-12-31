@@ -15,7 +15,8 @@ import { usePresets, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
 import { PullRequestLink } from "./links";
 import { canForceDone, confirmation, forceDoneConfirmation } from "./moves";
-import { Button, Check, Confirm, Dropdown, Field, IconButton, priorityColor, Section, STATUS, statusColor, styles, TextButton } from "./ui";
+import { priorityColor, statusColor } from "./colors";
+import { Button, Check, Confirm, Dropdown, Field, IconButton, Section, STATUS, styles, TextButton } from "./ui";
 
 /** The GitHub mark, which the icon set does not have (Octicons `mark-github`). */
 const GITHUB = {
@@ -253,7 +254,7 @@ function Body(props: {
             <Icon
               name={task.waitingOn.includes(other) ? "Circle" : "CircleCheck"}
               size={14}
-              color={task.waitingOn.includes(other) ? theme.colors.foregroundMuted : theme.colors.statusSuccess}
+              color={task.waitingOn.includes(other) ? theme.colors.foregroundMuted : statusColor(theme, "done")}
             />
             <Pressable accessibilityRole="link" style={{ flex: 1 }} onPress={() => props.onOpen(other)}>
               <Text style={text} numberOfLines={1}>

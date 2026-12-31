@@ -5,7 +5,8 @@ import { useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import type { Act, Item } from "./data";
 import { compare, type Filters } from "./filters";
-import { Check, priorityColor, styles, TextButton } from "./ui";
+import { priorityColor } from "./colors";
+import { Check, styles, TextButton } from "./ui";
 
 export function Backlog(props: {
   theme: PluginTheme;

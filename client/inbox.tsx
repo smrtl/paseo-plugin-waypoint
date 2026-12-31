@@ -5,7 +5,8 @@ import { AttentionBox, type Navigation } from "./attention";
 import type { Act, Item } from "./data";
 import { TextLink } from "./links";
 import { Proposals } from "./proposals";
-import { goldColor, GroupTitle, shade, STATUS, styles } from "./ui";
+import { mostUrgentColors, needsInput, shade, statusColor } from "./colors";
+import { GroupTitle, STATUS, styles } from "./ui";
 
 const WIDTH = 800;
 
@@ -21,7 +22,7 @@ export function Inbox(props: { theme: PluginTheme; tasks: Item[]; act: Act; navi
   return (
     // Narrow enough for the eye to follow a question from one line to the next.
     <View style={{ gap: 20, width: "100%", maxWidth: WIDTH }}>
-      <Block theme={theme} icon="TriangleAlert" color={goldColor(theme)} label="Needs input" count={waiting.length}>
+      <Block theme={theme} icon="TriangleAlert" color={(mostUrgentColors(theme, waiting) ?? needsInput(theme)).mark} label="Needs input" count={waiting.length}>
         {waiting.map((task) => (
           <AttentionBox
             key={`${task.id}-${task.attention!.since}`}
@@ -35,7 +36,7 @@ export function Inbox(props: { theme: PluginTheme; tasks: Item[]; act: Act; navi
         ))}
         {waiting.length ? null : <Text style={muted}>Nothing is waiting on you.</Text>}
       </Block>
-      <Block theme={theme} icon={STATUS.proposed.icon} color={theme.colors.foregroundMuted} label="Proposals" count={proposals}>
+      <Block theme={theme} icon={STATUS.proposed.icon} color={statusColor(theme, "proposed")} label="Proposals" count={proposals}>
         <Proposals theme={theme} tasks={props.tasks} act={act} onOpen={onOpen} />
       </Block>
     </View>

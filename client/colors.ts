@@ -1,0 +1,83 @@
+// Every color that means something, named by what it means. The rest of the client takes plain
+// surfaces, text, borders and the accent straight from the Paseo theme, and writes no color values.
+import type { PluginTheme } from "@getpaseo/plugin";
+import type { Attention, Priority, Status } from "../shared/core/model";
+
+/** Behind a dialog. */
+export const BACKDROP = "#00000080";
+export const SHADOW = "#000";
+
+export function statusColor(theme: PluginTheme, status: Status): string {
+  const { foregroundMuted } = theme.colors;
+  // Blues are agents at work, apart from the yellow and green that ask for a person.
+  if (status === "in_progress") return theme.appearance === "light" ? "#2563eb" : "#60a5fa";
+  // Indigo, to tell review from work in progress.
+  if (status === "in_review") return theme.appearance === "light" ? "#4f46e5" : "#818cf8";
+  // Slate lets finished work step back, and leaves green to mean "approved".
+  if (status === "done") return theme.appearance === "light" ? "#5b6b95" : "#8b9cc7";
+  return foregroundMuted;
+}
+
+// The highlights have a `mark` for icons, borders and washes, and a `text` for words, which has to be
+// much darker or lighter than the mark to be read on a card washed with it. Themes have only muted
+// warning and success colors.
+
+/** What waits on a person. */
+export function needsInput(theme: PluginTheme): { mark: string; text: string } {
+  const light = theme.appearance === "light";
+  return { mark: light ? "#eab308" : "#ffd21f", text: light ? "#806102" : "#ffe286" };
+}
+
+/** An approved pull request that waits for a person to merge it. */
+export function readyToMerge(theme: PluginTheme): { mark: string; text: string } {
+  const light = theme.appearance === "light";
+  return { mark: light ? "#16a34a" : "#4ade80", text: light ? "#016a2b" : "#5eef90" };
+}
+
+/** The highlight of a task that waits on a person. */
+export function attentionColors(theme: PluginTheme, attention: Attention): { mark: string; text: string } {
+  return attention.reason === "awaiting_merge" ? readyToMerge(theme) : needsInput(theme);
+}
+
+/** The highlight for several tasks together: needs input comes before ready to merge. Null if none waits. */
+export function mostUrgentColors(theme: PluginTheme, tasks: { attention: Attention | null }[]) {
+  const waiting = tasks.flatMap((t) => (t.attention ? [t.attention] : []));
+  const first = waiting.find((a) => a.reason !== "awaiting_merge") ?? waiting[0];
+  return first ? attentionColors(theme, first) : null;
+}
+
+/** The task the engine takes up next. */
+export function nextColor(theme: PluginTheme): string {
+  return theme.colors.accent;
+}
+
+export function priorityColor(theme: PluginTheme, priority: Priority): string {
+  if (priority === "highest" || priority === "high") return theme.colors.statusDanger;
+  return priority === "medium" ? theme.colors.statusWarning : theme.colors.foregroundMuted;
+}
+
+export function automationColor(theme: PluginTheme, state: "running" | "paused" | "troubled"): string {
+  if (state === "troubled") return theme.colors.statusWarning;
+  return state === "running" ? theme.colors.statusSuccess : theme.colors.foregroundMuted;
+}
+
+/** A faint wash of a color. Falls back to nothing for a color that is not `#rrggbb`. */
+function tint(color: string, alpha: string): string | undefined {
+  return /^#[0-9a-f]{6}$/i.test(color) ? color + alpha : undefined;
+}
+
+/**
+ * Background and border for something that belongs to a status or a warning. Dark themes need
+ * more color than light ones for the same separation. `alert` is for a card that waits on a
+ * person, which gets more color than any status.
+ */
+export function shade(theme: PluginTheme, color: string, strength: "faint" | "card" | "strong" | "alert") {
+  const dark = theme.appearance !== "light";
+  const [fill, edge] = {
+    faint: dark ? ["17", "24"] : ["0f", "1f"],
+    card: dark ? ["3d", "70"] : ["26", "59"],
+    strong: dark ? ["57", "99"] : ["38", "80"],
+    alert: dark ? ["70", "99"] : ["4d", "80"],
+  }[strength];
+  return { backgroundColor: tint(color, fill), borderColor: tint(color, edge) ?? theme.colors.border };
+}

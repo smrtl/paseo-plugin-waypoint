@@ -13,7 +13,8 @@ import type { Navigation } from "./attention";
 import { Detail } from "./detail";
 import { activeOf, applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
 import { Inbox } from "./inbox";
-import { Button, Dropdown, Field, IconButton, MenuItem, Popover, goldText, priorityColor, styles } from "./ui";
+import { mostUrgentColors, priorityColor } from "./colors";
+import { Button, Dropdown, Field, IconButton, MenuItem, Popover, styles } from "./ui";
 import { onEscape } from "./web";
 
 type Tab = "board" | "backlog" | "inbox";
@@ -78,6 +79,7 @@ export function Tracker(props: {
   const visible = applyFilters(tasks, filters);
   const proposals = tasks.filter((t) => t.status === "proposed").length;
   const waiting = tasks.filter((t) => t.attention).length;
+  const urgent = mostUrgentColors(theme, tasks);
   const statuses = useEngineStatuses(scoped);
   const asList = view === "list" || (view === "auto" && narrow);
   const onOpen = (id: string) => setOpen({ id, edit: false });
@@ -146,8 +148,8 @@ export function Tracker(props: {
             <Text style={[text, { color, fontWeight: selected ? "600" : "400" }]}>
               {t.label}
               {t.id === "inbox" && waiting + proposals ? (
-                // One number for all that is in there, gold while something in it holds up work.
-                <Text style={[muted, waiting ? { color: goldText(theme), fontWeight: "700" } : null]}>{`  ${waiting + proposals}`}</Text>
+                // One number for all that is in there, highlighted while something in it holds up work.
+                <Text style={[muted, urgent ? { color: urgent.text, fontWeight: "700" } : null]}>{`  ${waiting + proposals}`}</Text>
               ) : null}
             </Text>
           </Pressable>
