@@ -154,6 +154,35 @@ describe.each(["merge", "squash", "rebase"] as const)("the %s method", (method) 
   });
 });
 
+describe("a rebase that would lose what a merge commit holds", () => {
+  it("goes in as one commit instead", async () => {
+    commit(tree, "b", "work\n");
+    commit(repo, "c", "main moved on\n");
+    run(tree, "merge", "-q", "--no-commit", "main");
+    write(tree, "fix", "needed\n");
+    run(tree, "add", "fix");
+    run(tree, "commit", "-qm", "Merge main, with a fix");
+    const sha = run(tree, "rev-parse", "HEAD");
+    commit(repo, "d", "and again\n");
+    await merge(sha, { method: "rebase" });
+    expect(read(repo, "fix")).toBe("needed\n");
+    expect(run(repo, "log", "-1", "--format=%s")).toBe("PRJ-1 Task");
+    expect(run(repo, "rev-list", "--count", "--merges", "main")).toBe("0");
+  });
+});
+
+describe("while the base is being rebased", () => {
+  it("leaves it alone", async () => {
+    commit(repo, "c", "one\n");
+    const sha = commit(tree, "b", "theirs\n");
+    // Stops for an edit, with main detached under it.
+    execFileSync("git", ["rebase", "-i", "HEAD~1"], { cwd: repo, env: { ...process.env, GIT_SEQUENCE_EDITOR: "sed -i.bak s/^pick/edit/" }, stdio: "ignore" });
+    const before = run(repo, "rev-parse", "refs/heads/main");
+    await expect(merge(sha)).rejects.toThrow(/rebase or bisect/);
+    expect(run(repo, "rev-parse", "refs/heads/main")).toBe(before);
+  });
+});
+
 describe("conflicts and branches", () => {
   it("reports a conflict and merges nothing", async () => {
     const sha = commit(tree, "a", "theirs\n");
@@ -233,6 +262,49 @@ describe("with a remote", () => {
     expect(await git.unpublished(repo, "main", "origin", [local])).toEqual([]);
   });
 
+  it("does not push a person's commits", async () => {
+    const bare = addRemote();
+    commit(repo, "private", "not yet\n");
+    const before = run(bare, "rev-parse", "main");
+    const sha = commit(tree, "b", "theirs\n");
+    await expect(merge(sha, { remote: "origin" })).rejects.toThrow(/did not make/);
+    expect(run(bare, "rev-parse", "main")).toBe(before);
+    expect(existsSync(join(repo, "b"))).toBe(false);
+  });
+
+  it("pushes an unpushed merge along with a later approval of the same task, but not of another", async () => {
+    const bare = addRemote();
+    const hook = join(bare, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const first = commit(tree, "b", "theirs\n");
+    await expect(merge(first, { remote: "origin", method: "squash" })).rejects.toThrow(/push/);
+    rmSync(hook);
+    const other = join(dir, "other");
+    run(repo, "worktree", "add", "-q", "-b", "other", other, "origin/main");
+    const unrelated = commit(other, "o", "other\n");
+    await expect(merge(unrelated, { remote: "origin", branch: "other" })).rejects.toThrow(/did not make/);
+    const second = commit(tree, "b", "reworked\n");
+    run(tree, "merge", "-q", "-X", "ours", "--no-edit", "main");
+    const merged = await merge(run(tree, "rev-parse", "HEAD"), { remote: "origin" });
+    expect(second).not.toBe(first);
+    expect(run(bare, "rev-parse", "main")).toBe(merged);
+    expect(run(repo, "for-each-ref", "refs/waypoint/")).toBe("");
+  });
+
+  it("goes to the remote the base is pushed to", async () => {
+    addRemote();
+    run(repo, "remote", "add", "fork", join(dir, "fork.git"));
+    run(repo, "config", "remote.pushDefault", "fork");
+    expect(await git.remote(repo, "main")).toMatchObject({ name: "fork" });
+  });
+
+  it("stays with pull requests when the base tracks a mirror and origin is GitHub", async () => {
+    run(repo, "remote", "add", "origin", "https://github.com/o/r.git");
+    run(repo, "remote", "add", "mirror", join(dir, "mirror.git"));
+    run(repo, "config", "branch.main.remote", "mirror");
+    expect(await git.remote(repo, "main")).toMatchObject({ name: "origin", github: true });
+  });
+
   it("branches from the remote's base", async () => {
     const bare = addRemote();
     elsewhere(bare, "c", "from elsewhere\n");
@@ -249,5 +321,16 @@ describe("the check command", () => {
     expect(await git.check(tree, "cat b", sha)).toEqual({ passed: true, output: "theirs" });
     expect(await git.check(tree, "echo broken >&2; exit 1", sha)).toEqual({ passed: false, output: "broken" });
     await expect(git.check(tree, "true", "0".repeat(40))).rejects.toThrow(/approved commit/);
+  });
+
+  it("fails one that takes too long, and leaves nothing running", async () => {
+    const sha = commit(tree, "b", "theirs\n");
+    const short = localGit({ timeout: 500 });
+    expect(await short.check(tree, "(sleep 1; touch late) & sleep 5", sha)).toMatchObject({ passed: false });
+    // Also what a command leaves behind when it ends by itself.
+    const second = await git.check(tree, "(sleep 1; touch late) & true", sha);
+    expect(second).toEqual({ passed: true, output: "" });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(existsSync(join(tree, "late"))).toBe(false);
   });
 });

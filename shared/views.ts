@@ -16,6 +16,8 @@ export interface MergeState {
   sent: boolean;
   /** The base branch Waypoint merges into itself, or null for a pull request. */
   into: string | null;
+  /** The check command could not be run, so merging by hand goes without it. */
+  unchecked: boolean;
   /** The remote is gone, so merging leaves the pull request as it is. */
   leavesPr: boolean;
 }

@@ -111,7 +111,10 @@ export interface BranchState {
 
 /** Git on this machine, for work that is merged without pull requests. */
 export interface Git {
-  /** The remote of the base branch, or else `origin`, or else the first. Null without any. */
+  /**
+   * The remote the base branch is pushed to, or else `origin`, or else the first. `origin` also
+   * where only it is one for pull requests. Null without any.
+   */
   remote(repo: string, base: string): Promise<Remote | null>;
   defaultBranch(repo: string, remote: string | null): Promise<string>;
   /** Here, or on the remote if one is given. */
@@ -136,6 +139,8 @@ export interface Git {
   ): Promise<string>;
   /** Deletes the local branch, unless it has moved past that commit. */
   deleteBranch(repo: string, branch: string, sha: string): Promise<void>;
+  /** Stops the checks that are running, for shutdown. */
+  stop(): void;
   /** Runs the project's check in a directory that has the commit checked out. */
   check(directory: string, command: string, sha: string): Promise<{ passed: boolean; output: string }>;
 }

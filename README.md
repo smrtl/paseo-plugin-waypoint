@@ -34,7 +34,7 @@ Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Global se
 - **Jumping the queue.** While running, drag a task from To Do to In Progress to queue it. **Run now** in its panel starts it past the agent limit, for one step. Queuing a task by hand also goes past the limit on open tasks.
 - **Merging.** By default you merge, on GitHub or with **Merge now**. In the project settings, `auto` mode merges once the review is approved and checks pass, while automation is running.
 - **Without GitHub.** Waypoint goes by the remote of the base branch; see [below](#without-github).
-- **Your own check.** A **Check before merging** command in the project settings runs in the task's workspace on the approved commit. The task shows **Waiting for checks**, and asks you to merge only once it has passed; if it fails, the task goes back to the developer with its output.
+- **Your own check.** A **Check before merging** command in the project settings runs in the task's workspace on the approved commit. The task shows **Waiting for checks**, and asks you to merge only once it has passed; if it fails, the task goes back to the developer with its output. If it cannot run at all, you are told why and can merge without it.
 - **Inbox.** Questions, permission requests, approvals and failures that need you. Waypoint sends a notification for these, except permission requests and what you raise yourself; mute them under Paseo's **Settings** → **Notifications**.
 
 ## Without GitHub
@@ -45,10 +45,13 @@ Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Global se
 | Another remote | Waypoint merges into the base branch and pushes it |
 | No remote | Waypoint merges into the local base branch |
 
-**How work is merged**, in the project settings, overrides this. A GitHub Enterprise server counts as GitHub once `gh` is signed in to it.
+**How work is merged**, in the project settings, overrides this. A GitHub Enterprise server counts as GitHub once `gh` is signed in to it, and `origin` being on GitHub wins over another remote the base branch tracks.
 
+- **The first push to a server is yours.** A server that is not known to be GitHub is not pushed to automatically until you have pressed **Merge now** once, or chosen **How work is merged**.
+- **Only Waypoint's work is pushed.** If the base branch has other commits the remote lacks, push them first.
 - There is no pull request, so task branches are not pushed. Look at the changes in the task's workspace. Merging the branch yourself also finishes the task; after a squash or rebase by hand, use force done.
-- A base branch that is checked out is updated there, unless tracked files have changes. Untracked and ignored files are never overwritten.
+- A base branch that is checked out is updated there, unless tracked files have changes. Untracked and ignored files are never overwritten, and a base that is being rebased is left alone.
+- With the `rebase` method, a branch that cannot be replayed exactly goes in as one commit.
 - Adding or removing a remote is fine. Reviews waiting without a pull request go back to get one. A pull request whose remote is gone can be merged here with **Merge now**, or waits until you restore the remote.
 
 ## Development

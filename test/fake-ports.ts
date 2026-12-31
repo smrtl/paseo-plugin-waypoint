@@ -193,6 +193,7 @@ export class FakeWorld {
       this.branches.delete(branch);
       this.deleted.push(branch);
     },
+    stop: () => {},
     check: async (_, __, sha) => {
       this.checked.push(sha);
       return this.checkResult;

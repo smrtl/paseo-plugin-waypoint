@@ -91,6 +91,8 @@ interface Seen {
   detected: Route;
   /** The remote of the base branch, if there is one. */
   remote: string | null;
+  /** The server it is on, or null for a path. */
+  host: string | null;
   base: string;
 }
 
@@ -251,6 +253,18 @@ export class Engine {
     return remote;
   }
 
+  /**
+   * A server that was only guessed to take no pull requests is not pushed to on Waypoint's own
+   * account: a GitHub server `gh` has no login for looks just the same. Choosing how work is
+   * merged, or merging there once by hand, settles it.
+   */
+  private unsettled(project: ProjectRecord): string | null {
+    const host = this.repos.get(project.id)?.host;
+    if (project.settings.forge !== "auto" || this.route(project) !== "remote" || !host) return null;
+    const merged = this.deps.service.listTasks(project.id).some((t) => t.execution?.mergedSha);
+    return merged ? null : host;
+  }
+
   /** What stands for the task's pull request, real or not. Null if there is nothing to merge yet. */
   private refOf(project: ProjectRecord, task: Task): string | null {
     const execution = task.execution;
@@ -280,7 +294,7 @@ export class Engine {
         const from = route === "remote" ? (remote?.name ?? null) : null;
         base = await git.defaultBranch(repo, from).catch(() => "");
       }
-      this.repos.set(project.id, { detected, remote: remote?.name ?? null, base });
+      this.repos.set(project.id, { detected, remote: remote?.name ?? null, host: remote?.host ?? null, base });
       this.clearErrors(project.id, "repository", project.id);
     } catch (error) {
       // What was seen before still holds. Without that, this is reported by what needs the repository.
@@ -337,7 +351,14 @@ export class Engine {
     const key = this.approved(task) ? this.checkKey(project, task) : null;
     if (!key) return false;
     const found = this.checks.get(task.id);
-    return found?.key !== key || found.state === "running" || found.state === "failed";
+    return found?.key !== key || found.state !== "passed";
+  }
+
+  /** Whether the check could not be run on this approval. */
+  private unchecked(project: ProjectRecord, task: Task): boolean {
+    const key = this.checkKey(project, task);
+    const found = this.checks.get(task.id);
+    return !!key && found?.key === key && found.state === "unable";
   }
 
   /** The pull request with what the project's own check says added to it. */
@@ -362,20 +383,34 @@ export class Engine {
         }
         if (task.attention && !["awaiting_merge", "merge_failed"].includes(task.attention.reason)) continue;
         const found = this.checks.get(task.id);
+        let told = false;
         if (found?.key === key) {
           if (found.state === "failed" && !found.told) {
             found.told = true;
             const text = `The check command \`${project.settings.checkCommand.trim()}\` failed. Fix the cause and commit.\n\n${found.output}`;
             this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "checks_failed", [], { text }));
           }
-          if (found.state !== "unable" || now() - found.at < CHECK_RETRY_MS) continue;
+          if (found.state !== "unable") continue;
+          // Nothing else would say that this approval is going nowhere.
+          if (!found.told && !task.attention) {
+            found.told = true;
+            const reason = this.merges(project) ? "merge_failed" : "awaiting_merge";
+            const text = `Approved, but the check command cannot run: ${found.output}. Merge now merges without it.`;
+            this.run(project.id, (s, c) => escalate(s, c, task.id, reason, text));
+            continue;
+          }
+          // Cleared by a person, it is tried again at once.
+          if (task.attention && now() - found.at < CHECK_RETRY_MS) continue;
+          told = !!found.told && !!task.attention;
         }
         if (this.closing || this.checking.has(task.id)) continue;
-        const checked: Checked = { key, state: "running", output: "", at: now() };
+        const checked: Checked = { key, state: "running", output: "", at: now(), told };
         this.checks.set(task.id, checked);
         const running = this.check(project, task)
           .then(({ passed, output }) => {
-            Object.assign(checked, { state: passed ? "passed" : "failed", output, at: now() });
+            // What was asked of a person because it could not run no longer holds.
+            if (passed && checked.told && !this.closing) this.run(project.id, (s, c) => dropMergeFlag(s, c, task.id));
+            Object.assign(checked, { state: passed ? "passed" : "failed", output, at: now(), told: false });
             this.clearErrors(project.id, "check", task.id);
           })
           .catch((error) => {
@@ -637,13 +672,10 @@ export class Engine {
         return this.run(project.id, (s, c) => reconcileReview(s, c, id, direct));
       }
       case "await_merge": {
-        // Not ready while the check runs, nor once it has failed, which sends the task back.
+        // Not ready until the check has passed. One that fails or cannot run is seen to apart.
         if (this.awaitingCheck(project, task)) return;
-        const found = this.checks.get(id);
         const ask = this.direct(project, task) ? "Approved. Merge it." : "Approved. Merge the PR.";
-        // One that cannot be run would otherwise be waited for without a word.
-        const text = this.checkKey(project, task) && found?.state === "unable" ? `Approved, but the check command cannot run: ${found.output}` : ask;
-        return this.run(project.id, (s, c) => escalate(s, c, id, "awaiting_merge", text));
+        return this.run(project.id, (s, c) => escalate(s, c, id, "awaiting_merge", ask));
       }
       case "nudge":
         if (!attachment || !wants(attachment.role)) return;
@@ -1324,6 +1356,12 @@ export class Engine {
           if (!task.attention) this.run(project.id, (s, c) => escalate(s, c, task.id, "merge_failed", why));
           continue;
         }
+        const host = url.startsWith(BRANCH_REF) ? this.unsettled(project) : null;
+        if (host) {
+          const why = `Waypoint has not pushed to ${host} by itself. Press Merge now to merge and push, or choose How work is merged in the project settings and press Retry.`;
+          if (!task.attention) this.run(project.id, (s, c) => escalate(s, c, task.id, "merge_failed", why));
+          continue;
+        }
         const last = this.prs.get(url);
         // Polls run behind, so the last look may be from before the approval.
         if (last?.verdict !== "approved") continue;
@@ -1418,7 +1456,8 @@ export class Engine {
     const found = await this.read(project, task, repo);
     this.see(project.id, task.id, found, url, "approved");
     const fresh = service.getTask(task.id);
-    const pr = this.withCheck(project, fresh, found);
+    // A person may go without a check that cannot run, never one that failed.
+    const pr = byHand && this.unchecked(project, fresh) ? found : this.withCheck(project, fresh, found);
     if (pr.state === "merged" || !this.approved(fresh)) return;
     const current = this.projectNow(project.id);
     if (!byHand && !(current && this.merges(current))) return;
@@ -1432,9 +1471,9 @@ export class Engine {
     this.merging.add(url);
     try {
       this.run(project.id, (s, c) => startMerge(s, c, task.id, pr.sha));
-      if (direct) return await this.mergeHere(project, service.getTask(task.id), repo, url, pr.sha);
-      // Noted before the call, so the approval cannot be withdrawn while the forge is merging.
+      // Noted before anything is waited for, so the approval cannot be withdrawn meanwhile.
       this.sent.set(url, this.deps.now());
+      if (direct) return await this.mergeHere(project, service.getTask(task.id), repo, url, pr.sha);
       try {
         await forge.merge(repo, url, project.settings.mergeMethod, pr.sha);
       } catch (error) {
@@ -1450,17 +1489,15 @@ export class Engine {
 
   /** Merges a branch without a pull request. It is done once this returns: there is nothing to wait for. */
   private async mergeHere(project: ProjectRecord, task: Task, repo: string, url: string, sha: string): Promise<void> {
-    const input = {
-      base: await this.baseOf(project, repo),
-      branch: task.execution!.branch!,
-      remote: this.remoteOf(project),
-      sha,
-      method: project.settings.mergeMethod,
-      title: `${task.key} ${task.title}`,
-    };
-    // So the approval cannot be withdrawn while this is under way.
-    this.sent.set(url, this.deps.now());
     try {
+      const input = {
+        base: await this.baseOf(project, repo),
+        branch: task.execution!.branch!,
+        remote: this.remoteOf(project),
+        sha,
+        method: project.settings.mergeMethod,
+        title: `${task.key} ${task.title}`,
+      };
       const mergedSha = await this.deps.git.merge(repo, input);
       const leftPr = !!task.execution!.prUrl;
       this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "merged", [], { mergedSha, leftPr }));
@@ -1616,6 +1653,7 @@ export class Engine {
             behind: pr.behind,
             newCommits: !!head && pr.sha !== head,
             sent: this.sent.has(url!),
+            unchecked: this.unchecked(project!, task),
             into: direct ? (this.repos.get(project!.id)?.base || "the base branch") : null,
             leavesPr: direct && !!task.execution!.prUrl,
           }

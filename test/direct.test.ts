@@ -8,6 +8,7 @@ import { Engine } from "../server/engine/engine";
 import { NeedsPerson, type Remote } from "../shared/core/engine-ports";
 import type { Settings, Task } from "../shared/core/model";
 import { Service, type Command } from "../shared/core/service";
+import { retry } from "../shared/core/manual";
 import { createTask } from "../shared/core/tasks";
 import { FakeWorld, openPullRequest } from "./fake-ports";
 import { person } from "./support";
@@ -108,11 +109,32 @@ describe("a project without a remote", () => {
   });
 
   it("merges by itself in auto mode, and pushes where there is a remote", async () => {
-    world.remote = PLAIN;
+    world.remote = { ...PLAIN, host: null };
     settings({ mergeMode: "auto" });
     const id = await approve();
     await tick();
     expect(world.mergedHere).toMatchObject([{ remote: "origin" }]);
+    expect(task(id).status).toBe("done");
+  });
+
+  it("does not push to a server by itself until a person has", async () => {
+    world.remote = PLAIN;
+    settings({ mergeMode: "auto" });
+    const first = await approve();
+    expect(world.mergedHere).toEqual([]);
+    expect(task(first).attention?.message).toContain("has not pushed to git.test");
+    await engine.mergeNow(first);
+    expect(task(first).status).toBe("done");
+    const second = await approve();
+    await tick();
+    expect(task(second).status).toBe("done");
+  });
+
+  it("pushes to a server once it was chosen in the settings", async () => {
+    world.remote = PLAIN;
+    settings({ mergeMode: "auto", forge: "remote" });
+    const id = await approve();
+    await tick();
     expect(task(id).status).toBe("done");
   });
 
@@ -189,6 +211,36 @@ describe("the check command", () => {
     const id = await approve();
     await tick();
     expect(task(id).attention?.message).toContain("cannot run: The workspace has uncommitted changes");
+  });
+
+  it.each(["manual", "auto"] as const)("can be gone without by hand when it cannot run (%s)", async (mergeMode) => {
+    settings({ mergeMode, checkCommand: "npm test" });
+    world.ports.git.check = async () => {
+      throw new Error("The workspace is gone");
+    };
+    const id = await approve();
+    await tick();
+    expect(task(id).attention).toMatchObject({ reason: mergeMode === "auto" ? "merge_failed" : "awaiting_merge" });
+    expect(engine.live(task(id)).merge).toMatchObject({ unchecked: true });
+    expect(world.mergedHere).toEqual([]);
+    await engine.mergeNow(id);
+    expect(task(id).status).toBe("done");
+  });
+
+  it("is tried again on Retry, and merges once it passes", async () => {
+    settings({ mergeMode: "auto", checkCommand: "npm test" });
+    const { check } = world.ports.git;
+    world.ports.git.check = async () => {
+      throw new Error("The workspace is gone");
+    };
+    const id = await approve();
+    await tick();
+    world.ports.git.check = check;
+    run((s, c) => retry(s, c, id));
+    await tick();
+    await tick();
+    await tick(31_000);
+    expect(task(id).status).toBe("done");
   });
 
   it("sends the work back with what it said when it fails", async () => {

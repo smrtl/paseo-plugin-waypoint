@@ -95,7 +95,8 @@ export function AttentionBox(props: {
   // A little more air than the default, for text that is read through.
   const spaced = (style: typeof text | typeof muted) => [style, { lineHeight: Math.round((style.fontSize ?? 14) * 1.45) }];
   // A merge done here can be tried again from the same place.
-  const merging = attention.reason === "awaiting_merge" || (attention.reason === "merge_failed" && !!merge?.into);
+  const merging =
+    attention.reason === "awaiting_merge" || (attention.reason === "merge_failed" && (!!merge?.into || !!merge?.unchecked));
   // Sending takes a moment, and the forge another before it shows the merge.
   const [sending, setSending] = useState(false);
   const underway = sending || !!merge?.sent;
