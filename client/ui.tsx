@@ -194,11 +194,11 @@ export function Field(props: {
       }}
     />
   );
-  if (!trailing) return input;
+  // Wrapped with or without an action, so that one coming or going does not empty the box.
   return (
     <View style={{ alignSelf: "stretch" }}>
       {input}
-      <View style={{ position: "absolute", right: 8, bottom: 6 }}>{trailing}</View>
+      {trailing ? <View style={{ position: "absolute", right: 8, bottom: 6 }}>{trailing}</View> : null}
     </View>
   );
 }

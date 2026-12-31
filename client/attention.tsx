@@ -124,7 +124,7 @@ export function AttentionBox(props: {
         // the border sets this apart from everything else.
         props.heading
           ? { backgroundColor: shade(theme, highlight, "card").backgroundColor }
-          : { borderWidth: 2, ...shade(theme, highlight, "faint"), borderColor: highlight },
+          : { borderWidth: 1, ...shade(theme, highlight, "faint"), borderColor: highlight },
       ]}
     >
       {/* The panel of a task says the rest itself. */}

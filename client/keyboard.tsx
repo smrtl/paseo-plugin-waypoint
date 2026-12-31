@@ -2,7 +2,7 @@
 // screen. Browsers see to it themselves, so nothing here does anything on the web.
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type ComponentRef, type RefObject } from "react";
-import { Keyboard, Platform, TextInput, View, type ScrollViewProps } from "react-native";
+import { Dimensions, Keyboard, Platform, TextInput, View, type ScrollViewProps } from "react-native";
 
 /** Room left under the focused box for the buttons that send it. */
 const UNDER = 56;
@@ -12,10 +12,12 @@ export function useKeyboardOverlap(view: RefObject<View | null>): number {
   const [overlap, setOverlap] = useState(0);
   useEffect(() => {
     if (Platform.OS === "web") return;
-    const shown = Keyboard.addListener("keyboardDidShow", (e) =>
+    const shown = Keyboard.addListener("keyboardDidShow", (e) => {
+      // iOS reports 0 for the top with "Prefer Cross-Fade Transitions" on.
+      const top = e.endCoordinates.screenY || Dimensions.get("window").height - e.endCoordinates.height;
       // Measured, so that nothing is added where the system has already made room.
-      view.current?.measureInWindow((_, y, __, height) => setOverlap(Math.max(0, y + height - e.endCoordinates.screenY))),
-    );
+      view.current?.measureInWindow((_, y, __, height) => setOverlap(Math.max(0, y + height - top)));
+    });
     const hidden = Keyboard.addListener("keyboardDidHide", () => setOverlap(0));
     return () => {
       shown.remove();
@@ -33,8 +35,10 @@ export function FormScroll(props: ScrollViewProps) {
   const reveal = () => {
     if (Platform.OS === "web" || !Keyboard.isVisible()) return;
     const input = TextInput.State.currentlyFocusedInput();
-    frame.current?.measureInWindow((_, top, __, height) =>
-      input?.measureInWindow((_x, y, _w, h) => {
+    frame.current?.measureInWindow((left, top, width, height) =>
+      input?.measureInWindow((x, y, _, h) => {
+        // Another scroll view's box, such as one in the task panel beside this list.
+        if (x < left || x >= left + width) return;
         // No further than the top of the box, for one taller than the room there is.
         const by = Math.min(y + h + UNDER - (top + height), y - top);
         if (by > 0) scroller.current?.scrollTo({ y: offset.current + by });
