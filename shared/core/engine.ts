@@ -195,11 +195,13 @@ export function decide(input: {
   return actions;
 }
 
-/** What a person can start by hand on a task while automation is paused. */
+/** What a person can start by hand on a task: while automation is paused, or past the agent limit. */
 export interface HandRun {
   role: Role;
   /** Why it cannot be started yet. */
   blocked: string | null;
+  /** Set while the task waits for nothing but a free agent: the limit it waits at. */
+  full?: { active: number; max: number };
 }
 
 export function handRun(input: {

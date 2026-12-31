@@ -42,7 +42,7 @@ Waypoint is a task manager for Paseo with an autopilot. Plan your work on a real
 
 ## What you can set
 
-For each project: how many agents work at once, how many review rounds run before you are asked, when non-blocking findings are fixed (never, in the first review, or while rounds are left), manual or automatic merging and the merge method, the base branch and branch names, whether finished workspaces are archived, whether agents are warned that worktree setup may still be running, and how many days done tasks stay in view. Agent presets (model, mode, thinking level and instructions) are shared by all projects, and are in the global settings.
+For each project: how many agents work at once, how many review rounds run before you are asked, when non-blocking findings are fixed (never, in the first review, or while rounds are left), manual or automatic merging and the merge method, the base branch and branch names, whether finished workspaces are archived, whether agents are warned that worktree setup may still be running, and how long done tasks stay in view. Agent presets (model, mode, thinking level and instructions) are shared by all projects, and are in the global settings.
 
 ## Data, permissions and limits
 

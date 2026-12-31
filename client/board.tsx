@@ -7,7 +7,7 @@ import type { Status } from "../shared/core/model";
 import { Card } from "./card";
 import type { Act, Item } from "./data";
 import { recentlyDone } from "./done";
-import { compare, type Filters } from "./filters";
+import { compare, type Filters, type Sort } from "./filters";
 import { confirmation } from "./moves";
 import { mostUrgentColors, shade, statusColor } from "./colors";
 import { Button, Confirm, GroupTitle, STATUS, styles } from "./ui";
@@ -38,7 +38,7 @@ interface Rect {
 
 /** Tasks needing input first, longest waiting on top; the rest in the chosen order. */
 function arrange(tasks: Item[], status: Status, filters: Filters): Item[] {
-  const order = compare(filters.sort);
+  const order = compare(filters.sort, status);
   return tasks
     .filter((t) => t.status === status)
     .sort((a, b) => {
@@ -47,8 +47,16 @@ function arrange(tasks: Item[], status: Status, filters: Filters): Item[] {
     });
 }
 
-function ColumnTitle({ theme, status, count }: { theme: PluginTheme; status: Status; count: number }) {
-  return <GroupTitle theme={theme} icon={STATUS[status].icon} color={statusColor(theme, status)} label={STATUS[status].label} count={count} />;
+function ColumnTitle({ theme, status, count, sort }: { theme: PluginTheme; status: Status; count: number; sort: Sort }) {
+  const title = <GroupTitle theme={theme} icon={STATUS[status].icon} color={statusColor(theme, status)} label={STATUS[status].label} count={count} />;
+  // Says that this one is ordered unlike the others.
+  if (status !== "done" || sort !== "default") return title;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {title}
+      <Text style={styles(theme).muted}>· latest first</Text>
+    </View>
+  );
 }
 
 export function Board(props: Props) {
@@ -59,8 +67,7 @@ export function Board(props: Props) {
   const [available, setAvailable] = useState(0);
   const [allDone, setAllDone] = useState(false);
   const [confirm, setConfirm] = useState<{ task: Item; to: Status } | null>(null);
-  const shown: Status[] =
-    props.cancelled || filters.chosen.status.includes("cancelled") ? [...COLUMNS, "cancelled"] : COLUMNS;
+  const shown: Status[] = props.cancelled ? [...COLUMNS, "cancelled"] : COLUMNS;
   // Columns share the width equally, whatever their cards say, and scroll at their narrowest.
   const width = compact ? 260 : Math.max(190, Math.floor((available - GAP * (shown.length - 1)) / shown.length));
   // The panel lies over the board, which keeps its width and scrolls to show what is underneath.
@@ -160,7 +167,7 @@ export function Board(props: Props) {
         }}
       >
         <View style={{ flexDirection: "row", justifyContent: "space-between", padding: 8 }}>
-          <ColumnTitle theme={theme} status={status} count={total} />
+          <ColumnTitle theme={theme} status={status} count={total} sort={filters.sort} />
           {status === "todo" ? (
             <Pressable accessibilityRole="button" accessibilityLabel="New task in To Do" onPress={props.onNewTodo}>
               <Icon name="Plus" size={16} color={theme.colors.foregroundMuted} />
@@ -305,7 +312,7 @@ export function TaskList(props: Props) {
       {order.map((status) => {
         const group = arrange(tasks, status, filters);
         if (!group.length) return null;
-        if (status === "cancelled" && !props.cancelled && !filters.chosen.status.includes("cancelled")) return null;
+        if (status === "cancelled" && !props.cancelled) return null;
         const open = !closed.includes(status);
         // A closed group hides its cards' highlights, so its title carries the most urgent one.
         const urgent = open ? null : mostUrgentColors(theme, group);
@@ -319,7 +326,7 @@ export function TaskList(props: Props) {
             hitSlop={6}
             style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
           >
-            <ColumnTitle theme={theme} status={status} count={group.length} />
+            <ColumnTitle theme={theme} status={status} count={group.length} sort={filters.sort} />
             <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />
             {urgent ? <Icon name="TriangleAlert" size={14} color={urgent.mark} /> : null}
           </Pressable>

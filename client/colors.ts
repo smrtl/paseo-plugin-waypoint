@@ -2,6 +2,7 @@
 // surfaces, text, borders and the accent straight from the Paseo theme, and writes no color values.
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { Attention, Priority, Status } from "../shared/core/model";
+import type { PhaseName } from "../shared/core/phase";
 
 /** Behind a dialog. */
 export const BACKDROP = "#00000080";
@@ -16,6 +17,15 @@ export function statusColor(theme: PluginTheme, status: Status): string {
   // Slate lets finished work step back, and leaves green to mean "approved".
   if (status === "done") return theme.appearance === "light" ? "#5b6b95" : "#8b9cc7";
   return foregroundMuted;
+}
+
+/** For the icon of a phase: the color of what it is about. */
+export function phaseColor(theme: PluginTheme, phase: PhaseName): string {
+  if (phase === "working") return statusColor(theme, "in_progress");
+  if (phase === "reviewing") return statusColor(theme, "in_review");
+  if (phase === "needs input") return needsInput(theme).mark;
+  if (phase === "approved" || phase === "merging") return readyToMerge(theme).mark;
+  return theme.colors.foregroundMuted;
 }
 
 // The highlights have a `mark` for icons, borders and washes, and a `text` for words, which has to be

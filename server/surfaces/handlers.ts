@@ -1,6 +1,6 @@
 import { DomainError, fail } from "../../shared/core/change";
 import { blocks, waitingOn } from "../../shared/core/dependencies";
-import { handRun } from "../../shared/core/engine";
+import { handRun, type HandRun } from "../../shared/core/engine";
 import { answer, detach, flag, forceDone, moveBlocker, retry, sendBackToRework, setStatus } from "../../shared/core/manual";
 import { STATUSES, type Actor, type Settings, type Task } from "../../shared/core/model";
 import { nextReady, readyTasks } from "../../shared/core/ordering";
@@ -23,7 +23,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "runNow" | "limits" | "release">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "runNow" | "limits" | "queued" | "release">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -53,7 +53,8 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     const byId = new Map(all.map((t) => [t.id, t]));
     const holds = engine.limits(projectId, all);
     const next = readyTasks(byId).find((t) => !holds.has(t.id))?.id ?? null;
-    return tasks.map((task) => summary(project, task, all, byId, holds, next));
+    const queued = engine.queued(projectId, all);
+    return tasks.map((task) => summary(project, task, all, byId, holds, queued, next));
   }
 
   function summary(
@@ -62,13 +63,15 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     tasks: Task[],
     byId: ReadonlyMap<string, Task>,
     holds: ReadonlyMap<string, TaskHold>,
+    queued: ReadonlyMap<string, HandRun>,
     next: string | null,
   ): TaskSummary {
     const keyOf = (id: string) => byId.get(id)?.key ?? id;
     const children = tasks.filter((t) => t.parentId === task.id && t.status !== "cancelled");
+    const unmet = waitingOn(task, (id) => byId.get(id)).map((t) => t.key);
     const blocked: TaskSummary["blocked"] = {};
     for (const to of STATUSES) {
-      const why = moveBlocker(task, to, { automation: project.automation, surface: "ui" });
+      const why = moveBlocker(task, to, { automation: project.automation, surface: "ui", waitingOn: unmet });
       if (why && to !== task.status) blocked[to] = why;
     }
     const live = engine.live(task);
@@ -89,12 +92,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
           ? task.execution.attachment.session
           : null,
       ...live,
-      run: handRun({
-        project,
-        task,
-        waitingOn: waitingOn(task, (id) => byId.get(id)).map((t) => t.key),
-        working: activeRole !== null,
-      }),
+      run: queued.get(task.id) ?? handRun({ project, task, waitingOn: unmet, working: activeRole !== null }),
       approval:
         task.attention?.reason === "awaiting_merge"
           ? ([...service.comments(task.id)].reverse().find((c) => c.review)?.text ?? null)
@@ -118,7 +116,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       labels: task.labels,
       parent: task.parentId && keyOf(task.parentId),
       dependsOn: task.dependsOn.map(keyOf),
-      waitingOn: waitingOn(task, (id) => byId.get(id)).map((t) => t.key),
+      waitingOn: unmet,
       attention: task.attention,
       phase: phase(
         task,

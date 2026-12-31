@@ -21,8 +21,11 @@ describe("which manual moves are allowed (4.9)", () => {
     ...(["backlog", "todo", "in_progress", "in_review", "done"] as Status[]).map(
       (from): Row => [from, "cancelled", "running", "cli", true, true],
     ),
-    // engine-owned while running
-    ["todo", "in_progress", "running", "ui", false, false],
+    // a person may queue a task while running
+    ["todo", "in_progress", "running", "ui", false, true],
+    ["todo", "in_progress", "running", "cli", false, false],
+    ["backlog", "in_progress", "running", "ui", false, false],
+    // otherwise engine-owned while running
     ["in_progress", "in_review", "running", "ui", true, false],
     ["in_review", "in_progress", "running", "ui", true, false],
     ["done", "in_progress", "running", "ui", false, false],
@@ -58,6 +61,13 @@ describe("which manual moves are allowed (4.9)", () => {
       w.run(result);
       expect(w.get("A").status).toBe(to);
     }
+  });
+
+  it("does not queue a task that waits on another", () => {
+    const w = new World();
+    w.seed("B", { status: "todo" });
+    w.seed("A", { status: "todo", dependsOn: ["B"] });
+    refused(move(w, "A", "in_progress"), /Waits on/);
   });
 
   it("has a reason for every refusal", () => {

@@ -2,7 +2,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
-import type { Status } from "../shared/core/model";
+import type { Priority, Status } from "../shared/core/model";
+import type { PhaseName } from "../shared/core/phase";
 import { SHADOW } from "./colors";
 
 export const STATUS: Record<Status, { label: string; icon: string }> = {
@@ -13,6 +14,25 @@ export const STATUS: Record<Status, { label: string; icon: string }> = {
   in_review: { label: "In Review", icon: "Eye" },
   done: { label: "Done", icon: "CircleCheck" },
   cancelled: { label: "Cancelled", icon: "CircleX" },
+};
+
+/** Distinct shapes, as some priorities share a color. */
+export const PRIORITY_ICON: Record<Priority, string> = {
+  highest: "ChevronsUp",
+  high: "ChevronUp",
+  medium: "Equal",
+  low: "ChevronDown",
+  lowest: "ChevronsDown",
+};
+
+export const PHASE: Record<PhaseName, { label: string; icon: string }> = {
+  queued: { label: "Queued", icon: "Clock" },
+  working: { label: "Working", icon: "Hammer" },
+  "needs input": { label: "Needs input", icon: "TriangleAlert" },
+  reviewing: { label: "Reviewing", icon: "ScanEye" },
+  "waiting for checks": { label: "Waiting for checks", icon: "Hourglass" },
+  merging: { label: "Merging", icon: "GitMerge" },
+  approved: { label: "Ready to merge", icon: "GitMerge" },
 };
 
 export function styles(theme: PluginTheme) {
@@ -314,6 +334,8 @@ export function MenuItem(props: {
   color?: string;
   checked?: boolean;
   disabled?: boolean;
+  /** A figure at the far end. */
+  aside?: React.ReactNode;
   onPress(): void;
 }) {
   const { theme } = props;
@@ -339,7 +361,11 @@ export function MenuItem(props: {
         <Text style={text}>{props.label}</Text>
         {props.hint ? <Text style={muted}>{props.hint}</Text> : null}
       </View>
-      {props.checked ? <Icon name="Check" size={14} color={theme.colors.accent} /> : null}
+      {props.aside === undefined ? null : <Text style={muted}>{props.aside}</Text>}
+      {props.checked || props.aside !== undefined ? (
+        // Kept empty beside a figure, so that figures line up.
+        <View style={{ width: 14 }}>{props.checked ? <Icon name="Check" size={14} color={theme.colors.accent} /> : null}</View>
+      ) : null}
     </Pressable>
   );
 }
@@ -349,6 +375,8 @@ export interface Option<V extends string> {
   label: string;
   icon?: string;
   color?: string;
+  /** A line under the label. */
+  hint?: string;
   /** Why it cannot be chosen. */
   blocked?: string;
 }
@@ -430,7 +458,7 @@ export function Dropdown<V extends string>(props: {
             label={option.label}
             icon={option.icon}
             color={option.color}
-            hint={option.blocked}
+            hint={option.blocked ?? option.hint}
             disabled={!!option.blocked}
             checked={option.value === props.value}
             onPress={() => {

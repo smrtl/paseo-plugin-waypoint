@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { TaskSummary } from "../shared/views";
 import type { Act } from "./data";
+import { PullRequestRow } from "./links";
 import { confirmation } from "./moves";
 import { attentionColors, shade } from "./colors";
 import { Button, Confirm, Field, styles } from "./ui";
@@ -119,6 +120,8 @@ export function AttentionBox(props: {
         <Heading theme={theme} taskKey={key} age={`waiting ${since(attention.since)}`} {...props.heading} />
       ) : null}
       <Text style={spaced(text)}>{attention.message}</Text>
+      {/* Also under Git in the task's panel; here it is at hand where the merge is decided. */}
+      {merging && props.task.prUrl ? <PullRequestRow theme={theme} url={props.task.prUrl} /> : null}
       {asking && permission?.detail ? (
         <Text style={[text, { fontFamily: "monospace", padding: 8, borderRadius: 6, backgroundColor: theme.colors.surface1 }]}>
           {permission.detail}
