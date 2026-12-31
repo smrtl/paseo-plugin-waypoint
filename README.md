@@ -10,7 +10,7 @@ A [Paseo](https://paseo.sh) plugin that is a task manager with an autopilot. Pla
 - **A fresh reviewer every round,** judging against your acceptance criteria.
 - **One inbox** for questions, permission requests, approvals and failures.
 
-**Status:** 0.1, used so far by its author. See [what it does and what it needs](OVERVIEW.md).
+See [what it does and what it needs](OVERVIEW.md).
 
 ## Install
 
