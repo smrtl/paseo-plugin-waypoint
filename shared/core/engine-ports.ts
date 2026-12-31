@@ -118,7 +118,7 @@ export interface Git {
    */
   remote(repo: string, base: string, preferGithub: boolean): Promise<Remote | null>;
   defaultBranch(repo: string, remote: string | null): Promise<string>;
-  /** What the base is called on the remote, as `remote/branch`. */
+  /** The base as it is on the remote, as `remote/branch`, or the base itself where the remote has none. */
   tracked(repo: string, base: string, remote: string): Promise<string>;
   /** Here, or on the remote if one is given. */
   branchExists(repo: string, branch: string, remote: string | null): Promise<boolean>;

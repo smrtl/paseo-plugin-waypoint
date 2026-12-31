@@ -124,6 +124,19 @@ describe("merging into a checked out base", () => {
     expect(existsSync(join(repo, "b"))).toBe(false);
   });
 
+  it("takes a file renamed only in case", async () => {
+    const bare = addRemote();
+    commit(repo, "Name", "text\n");
+    run(repo, "push", "-q", "origin", "main");
+    run(tree, "merge", "-q", "--ff-only", "main");
+    run(tree, "mv", "-f", "Name", "name");
+    run(tree, "commit", "-qm", "Rename");
+    await merge(run(tree, "rev-parse", "HEAD"), { remote: "origin" });
+    expect(run(repo, "ls-files")).toContain("name");
+    expect(run(bare, "ls-tree", "--name-only", "main")).toContain("name");
+    expect(run(repo, "status", "--porcelain")).toBe("");
+  });
+
   it.each(["b", "secret"])("never overwrites a file git does not track (%s)", async (file) => {
     const sha = commit(tree, file, "theirs\n");
     write(repo, file, "mine\n");
@@ -315,8 +328,23 @@ describe("with a remote", () => {
     expect(run(bare, "tag", "--list")).toBe("");
   });
 
-  it("goes by the name the base has on the remote", async () => {
+  it("never pushes a branch to the one it was made from", async () => {
     const bare = addRemote();
+    run(repo, "branch", "-q", "--track", "integration", "origin/main");
+    const before = run(bare, "rev-parse", "main");
+    const sha = commit(tree, "b", "theirs\n");
+    expect(await git.tracked(repo, "integration", "origin")).toBe("integration");
+    await expect(merge(sha, { base: "integration", remote: "origin" })).rejects.toThrow(/no branch integration yet.*push.default/);
+    expect(run(bare, "rev-parse", "main")).toBe(before);
+    run(repo, "push", "-q", "origin", "integration");
+    const merged = await merge(sha, { base: "integration", remote: "origin" });
+    expect(run(bare, "rev-parse", "integration")).toBe(merged);
+    expect(run(bare, "rev-parse", "main")).toBe(before);
+  });
+
+  it("goes by the upstream's name where a plain push would", async () => {
+    const bare = addRemote();
+    run(repo, "config", "push.default", "upstream");
     run(repo, "push", "-q", "-u", "origin", "main:trunk");
     await merge(commit(tree, "b", "one\n"), { remote: "origin" });
     const merged = await merge(commit(tree, "b", "two\n"), { remote: "origin" });

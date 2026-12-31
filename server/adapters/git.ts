@@ -102,8 +102,12 @@ async function isGithub(name: string): Promise<boolean> {
 
 const remoteRef = (remote: string, branch: string) => `refs/remotes/${remote}/${branch}`;
 
-/** What the base is called on the remote: its upstream there, or else the same name. */
+/**
+ * What the base is called on the remote. An upstream of another name counts only where a plain
+ * `git push` would go to it: a branch made from `origin/main` tracks that, and is not `main`.
+ */
 async function nameThere(repo: string, base: string, remote: string): Promise<string> {
+  if (!["upstream", "tracking"].includes((await config(repo, "push.default")) ?? "")) return base;
   const upstream = (await config(repo, `branch.${base}.remote`)) === remote ? await config(repo, `branch.${base}.merge`) : null;
   return upstream?.startsWith("refs/heads/") ? upstream.slice("refs/heads/".length) : base;
 }
@@ -195,7 +199,14 @@ async function inTheWay(repo: string, base: string, from: string, to: string): P
     return `${base} is checked out in ${directory} with uncommitted changes. Commit or stash them, then try again`;
   }
   const added = await git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", from, to);
+  // Where case does not count, a file renamed only in case is found under its new name already.
+  const renamed = new Set<string>();
+  if ((await config(repo, "core.ignorecase")) === "true") {
+    const removed = await git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", from, to);
+    for (const file of removed.split("\0").filter(Boolean)) renamed.add(file.toLowerCase());
+  }
   for (const file of added.split("\0").filter(Boolean)) {
+    if (renamed.has(file.toLowerCase())) continue;
     const found = await lstat(join(directory, file)).catch(() => null);
     if (found && !found.isDirectory()) return `${file} in ${directory} is not tracked and would be overwritten. Move it, then try again`;
   }
@@ -334,7 +345,10 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
       throw new Error("Cannot tell the default branch. Set the base branch in the project settings");
     },
 
-    tracked: async (repo, base, remote) => `${remote}/${await nameThere(repo, base, remote)}`,
+    async tracked(repo, base, remote) {
+      const name = await nameThere(repo, base, remote);
+      return (await commitAt(repo, remoteRef(remote, name))) ? `${remote}/${name}` : base;
+    },
 
     async branchExists(repo, branch, remote) {
       if (await commitAt(repo, `refs/heads/${branch}`)) return true;
@@ -400,7 +414,14 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
         // What the work goes on top of: the remote's base where there is a remote.
         let onto: string;
         if (remote) {
-          if (!there) throw new NeedsPerson(`${remote} has no branch ${name} yet. Push ${base} first, then try again`);
+          if (!there) {
+            const upstream = await config(repo, `branch.${base}.merge`);
+            const hint =
+              upstream && upstream !== `refs/heads/${base}`
+                ? `. To push to its upstream ${upstream.replace("refs/heads/", "")} instead, set git's push.default to upstream`
+                : "";
+            throw new NeedsPerson(`${remote} has no branch ${name} yet. Push ${base} first, then try again${hint}`);
+          }
           // Waypoint moves the local base only to what the remote has, so any other commit on it is
           // a person's, also one the task has taken into its branch.
           if (local && !(await isAncestor(repo, local, there))) {
@@ -444,15 +465,17 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
           const blocked = local ? await inTheWay(repo, base, local, next) : null;
           if (blocked) throw new NeedsPerson(blocked);
           const failure = (why: string) => `The push to ${remote} failed, and nothing was merged. ${why}`;
+          // Cut off, it may have arrived all the same; asking again finds that out.
+          const unfinished = (why: string) => `The push to ${remote} did not finish, so it may or may not have arrived. ${why}`;
           // The commit alone: no tags, and nothing a person puts on the base meanwhile.
           const result = await ran("git", ["push", "--no-follow-tags", remote, `${next}:refs/heads/${name}`], repo, PUSH_MS).catch(
             (error: Error) => {
-              throw new (error instanceof Unreachable ? Unreachable : Error)(failure(error.message));
+              throw error instanceof Unreachable ? new Unreachable(unfinished(error.message)) : new Error(failure(error.message));
             },
           );
           if (result.code) {
             const why = result.stderr || result.stdout;
-            throw isUnreachable(why) ? new Unreachable(failure(why)) : new NeedsPerson(failure(why));
+            throw isUnreachable(why) ? new Unreachable(unfinished(why)) : new NeedsPerson(failure(why));
           }
         }
         // An upstream is set only where the branch has none, so that nothing set up is changed.
