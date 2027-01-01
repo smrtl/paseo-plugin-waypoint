@@ -263,7 +263,7 @@ export function Section(props: {
   );
 }
 
-/** The title of a board column or an Inbox block: icon, name and how many. */
+/** The title of a board column: icon, name and how many. */
 export function GroupTitle(props: { theme: PluginTheme; icon: string; color: string; label: string; count: number }) {
   const { text, muted } = styles(props.theme);
   return (

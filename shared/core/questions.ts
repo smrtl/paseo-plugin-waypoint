@@ -170,7 +170,8 @@ export function inlineMarkdown(text: string): Span[] {
 export function previewOf(text: string): string {
   for (const line of text.split("\n")) {
     if (/^\s*(```|~~~)/.test(line)) continue;
-    const plain = line.replace(/^\s*(#{1,6}\s+|>\s*|[-*+]\s+)+/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+    // More than fits in a line is not worth reading.
+    const plain = line.slice(0, 500).replace(/^\s*(#{1,6}\s+|>\s*|[-*+]\s+)+/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
     const read = inlineMarkdown(plain).map((span) => span.text).join("").trim();
     if (read) return read;
   }

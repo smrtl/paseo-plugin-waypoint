@@ -1,4 +1,4 @@
-// The rows of the Backlog and the Inbox: two lines each, in titled groups. Those of the Inbox unfold.
+// The rows of the Backlog and the Inbox: two lines each, in titled groups, which can unfold.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";

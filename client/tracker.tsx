@@ -94,6 +94,8 @@ export function Tracker(props: {
   const urgent = mostUrgentColors(theme, tasks);
   const statuses = useEngineStatuses(scoped);
   const onOpen = (id: string) => setOpen({ id, edit: false });
+  // A link to another task opens it by its key.
+  const shownTask = open && (tasks.find((t) => t.id === open.id || t.key === open.id)?.id ?? open.id);
   // While the panel is open, a press on a row shows that task in it.
   const unfolds = (list: "backlog" | "inbox") => !open && (display[list] === "list" || (display[list] === "auto" && narrow));
   const search = (value: string) => setFilters({ ...filters, search: value });
@@ -389,17 +391,17 @@ export function Tracker(props: {
               {above}
             </View>
           ) : null}
-          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={shownTask} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
         </View>
       ) : (
         <FormScroll contentContainerStyle={{ padding: margin, gap: 12 }}>
           {above}
           {tab === "board" ? (
-            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={shownTask} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
           ) : tab === "backlog" ? (
-            <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} selected={open?.id ?? null} unfolds={unfolds("backlog")} compact={narrow} onOpen={onOpen} />
+            <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} selected={shownTask} unfolds={unfolds("backlog")} compact={narrow} onOpen={onOpen} />
           ) : (
-            <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} selected={open?.id ?? null} unfolds={unfolds("inbox")} compact={narrow} onOpen={onOpen} />
+            <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} selected={shownTask} unfolds={unfolds("inbox")} compact={narrow} onOpen={onOpen} />
           )}
         </FormScroll>
       )}

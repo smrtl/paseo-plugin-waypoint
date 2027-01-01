@@ -1,7 +1,6 @@
 // Where a person has to act: tasks that need input, those ready to merge, then proposals (spec 11.4).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
 import { Text, View } from "react-native";
 import { previewOf } from "../shared/core/questions";
 import { AttentionBody, questionsOf, since, whatFor, type Navigation } from "./attention";
@@ -35,7 +34,7 @@ export function Inbox(props: {
 
   // The first is unfolded, and the next one once that is dealt with. One that comes in above it
   // later does not take its place, as it may be being answered.
-  const [first, setFirst] = useState<string | null>(null);
+  const [first, setFirst] = useKept<string | null>("inbox first", null);
   const current = waiting.some((t) => idOf(t) === first) ? first : waiting.length ? idOf(waiting[0]!) : null;
   if (current !== first) setFirst(current);
   const [chosen, setChosen] = useKept<Record<string, boolean>>("inbox unfolded", {});
@@ -95,10 +94,11 @@ function Waiting(props: {
   const color = attentionColors(theme, attention).text;
   const questions = questionsOf(task);
   // That it can be merged is said already, so for that what the reviewer wrote.
-  const about =
-    attention.reason === "awaiting_merge"
-      ? (task.approval ?? "")
-      : (questions?.[0]?.question ?? (attention.reason === "permission" ? task.permission?.detail : null) ?? attention.message);
+  const written =
+    attention.reason === "awaiting_merge" ? (task.approval ?? "") : (questions?.[0]?.question ?? (attention.reason === "question" ? attention.message : null));
+  // Commands and output are no Markdown, and are shown as they are.
+  const raw = (attention.reason === "permission" && task.permission?.detail) || attention.message;
+  const preview = written === null ? (raw.split("\n").find((line) => line.trim()) ?? "").trim() : previewOf(written);
   return (
     <Entry
       theme={theme}
@@ -110,7 +110,7 @@ function Waiting(props: {
           {task.key} · <Text style={{ color }}>{questions && questions.length > 1 ? `${questions.length} questions` : label}</Text>
         </>
       }
-      preview={previewOf(about)}
+      preview={preview}
       open={props.open}
       unfolds={props.unfolds}
       selected={props.selected}

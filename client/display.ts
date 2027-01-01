@@ -22,13 +22,16 @@ export type Display = z.infer<typeof schema>;
 const definition = defineSettings({ id: "display", scope: "device", version: 1, schema });
 const DEFAULTS = schema.parse({});
 
-/** Chosen since the app was opened. Goes before what is saved, which takes a moment and can fail. */
+/** Chosen but not saved yet. Goes before what is saved, which takes a moment and can fail. */
 let chosen: Partial<Display> = {};
+/** What was saved when last seen, for while it is read again. */
+let known = DEFAULTS;
 
 export function useDisplay(): [Display, (next: Partial<Display>) => void] {
   const settings = useSettings(definition);
   const [, redraw] = useState(0);
-  const saved = settings.status === "ready" ? settings.values : DEFAULTS;
+  const saved = settings.status === "ready" ? settings.values : known;
+  known = saved;
   const display = { ...saved, ...chosen };
 
   const revision = settings.status === "ready" ? settings.revision : null;
@@ -39,8 +42,14 @@ export function useDisplay(): [Display, (next: Partial<Display>) => void] {
   useEffect(() => {
     if (revision === null || settings.saving || !unsaved || tried.current === revision + wanted) return;
     tried.current = revision + wanted;
-    // Refused when another window saved meanwhile. Reading that again brings a new revision to try with.
-    void settings.save(JSON.parse(wanted) as Display, revision).then((done) => (done ? undefined : settings.reload()));
+    const values = JSON.parse(wanted) as Display;
+    void settings.save(values, revision).then((done) => {
+      // Refused when another window saved meanwhile. Reading that again brings a new revision to try with.
+      if (!done) return settings.reload();
+      // No longer ours, so that saving something else later does not bring it back over a newer choice.
+      known = values;
+      chosen = Object.fromEntries(Object.entries(chosen).filter(([key, value]) => value !== values[key as keyof Display]));
+    });
   }, [revision, settings.saving, unsaved, wanted]);
 
   const choose = (next: Partial<Display>) => {

@@ -7,7 +7,7 @@ import { Pressable, Text, View } from "react-native";
 import type { Attention, AttentionReason } from "../shared/core/model";
 import type { TaskSummary } from "../shared/views";
 import type { Act } from "./data";
-import { useKept } from "./kept";
+import { forget, useKept } from "./kept";
 import { PullRequestRow } from "./links";
 import { confirmation } from "./moves";
 import { attentionColors } from "./colors";
@@ -106,13 +106,19 @@ export function AttentionBody(props: { theme: PluginTheme; task: Waiting; act: A
     setReply("");
     setSent((n) => n + 1);
   };
+  // Once it is dealt with, one way or another, what was typed for it is of no more use.
+  const settle = async <T,>(result: Promise<T>) => {
+    const settled = await result;
+    if (settled) forget(name);
+    return settled;
+  };
   const resolve = (action: "retry" | "rework" | "todo") =>
-    act("task.attention.resolve", { key, action, comment: reply || undefined });
+    settle(act("task.attention.resolve", { key, action, comment: reply || undefined }));
   const [cancelling, setCancelling] = useState(false);
   const asked = confirmation(props.task, "cancelled");
-  const cancel = (closePr?: boolean) => act("task.set_status", { key, status: "cancelled", closePr });
+  const cancel = (closePr?: boolean) => settle(act("task.set_status", { key, status: "cancelled", closePr }));
   const answerPermission = (allow: boolean, answers?: Record<string, string>) =>
-    act("task.permission", { key, requestId: permission!.id, allow, answers });
+    settle(act("task.permission", { key, requestId: permission!.id, allow, answers }));
   // A little more air than the default, for text that is read through.
   const spaced = (style: typeof text | typeof muted) => [style, { lineHeight: Math.round((style.fontSize ?? 14) * 1.45) }];
   // A merge done here can be tried again from the same place.
@@ -130,7 +136,7 @@ export function AttentionBody(props: { theme: PluginTheme; task: Waiting; act: A
   const carryOn = NOT_RETRYABLE.includes(attention.reason) ? null : RESUMABLE.includes(attention.reason) ? "Resume" : "Retry";
   // What Enter does: send what is typed, or carry on without it where that is possible.
   const answer = () =>
-    reply.trim() ? used(act("task.attention.answer", { key, text: reply })) : carryOn ? resolve("retry") : undefined;
+    reply.trim() ? used(settle(act("task.attention.answer", { key, text: reply }))) : carryOn ? resolve("retry") : undefined;
   // The green button is always the one Enter presses, and in the reply box that is rework.
   const [replying, setReplying] = useState(false);
   const enterReworks = merging && replying && !underway;
@@ -157,7 +163,7 @@ export function AttentionBody(props: { theme: PluginTheme; task: Waiting; act: A
           onSend={(answers) =>
             asking
               ? answerPermission(true, answers)
-              : act("task.attention.answer", { key, text: toReply(questions, answers) })
+              : settle(act("task.attention.answer", { key, text: toReply(questions, answers) }))
           }
           onDismiss={asking ? () => answerPermission(false) : undefined}
         />

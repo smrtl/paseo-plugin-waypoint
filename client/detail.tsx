@@ -15,6 +15,7 @@ import { FormScroll } from "./keyboard";
 import { resetTime } from "./limits";
 import { PullRequestRow } from "./links";
 import { canForceDone, confirmation, forceDoneConfirmation } from "./moves";
+import { ProposalBody } from "./proposals";
 import { phaseColor, priorityColor, statusColor } from "./colors";
 import { Button, Check, Confirm, Dropdown, Field, IconButton, PHASE, PRIORITY_ICON, Section, STATUS, styles, TextButton } from "./ui";
 
@@ -233,8 +234,9 @@ function Body(props: {
 
       {task.status === "proposed" ? (
         <Section theme={theme} title="Proposal">
-          <Text style={text}>{task.proposal?.rationale}</Text>
-          <Text style={muted}>Accept or dismiss it in the Inbox.</Text>
+          <View style={{ gap: 12 }}>
+            <ProposalBody theme={theme} task={task} project={project?.name ?? ""} act={act} />
+          </View>
         </Section>
       ) : null}
 

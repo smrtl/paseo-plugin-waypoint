@@ -5,10 +5,11 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { PRIORITIES, type Priority } from "../shared/core/model";
 import { previewOf } from "../shared/core/questions";
+import type { TaskSummary } from "../shared/views";
 import { since } from "./attention";
 import type { Act, Item } from "./data";
 import { Entries, Entry, Facts, Picking } from "./entry";
-import { useKept } from "./kept";
+import { forget, useKept } from "./kept";
 import { Button, Check, Dropdown, Field, styles, TextButton } from "./ui";
 
 export function Proposals(props: {
@@ -78,27 +79,8 @@ function Proposal(props: {
   onOpen(): void;
 }) {
   const { theme, task, act } = props;
-  const { muted, row } = styles(theme);
-  const name = `proposal ${task.id}`;
-  const [unfolded, setUnfolded] = useKept(`${name} unfolded`, false);
+  const [unfolded, setUnfolded] = useKept(`proposal ${task.id} unfolded`, false);
   const open = unfolded && props.unfolds;
-  const [mode, setMode] = useKept<"accept" | "dismiss" | null>(`${name} mode`, null);
-  // What the form started from, as the task can be edited beside it.
-  const [was, setWas] = useKept(`${name} was`, { title: task.title, acceptance: task.acceptance });
-  const [title, setTitle] = useKept(`${name} title`, task.title);
-  /** Null until chosen, so that one changed elsewhere is kept. */
-  const [priority, setPriority] = useKept<Priority | null>(`${name} priority`, null);
-  const [acceptance, setAcceptance] = useKept(`${name} acceptance`, task.acceptance);
-  const [reason, setReason] = useKept(`${name} reason`, "");
-  const edit = () => {
-    setWas({ title: task.title, acceptance: task.acceptance });
-    setTitle(task.title);
-    setPriority(null);
-    setAcceptance(task.acceptance);
-    setMode("accept");
-  };
-  const accept = (to: "backlog" | "todo") =>
-    act("task.accept", { key: task.id, to, title, priority: priority ?? undefined, acceptance, was });
 
   return (
     <Entry
@@ -119,9 +101,47 @@ function Proposal(props: {
       onPress={() => (props.unfolds ? setUnfolded(!open) : props.onOpen())}
     >
       <TextButton theme={theme} muted icon="PanelRight" label="Open task" onPress={props.onOpen} />
+      <ProposalBody theme={theme} task={task} project={task.project.name} act={act} />
+    </Entry>
+  );
+}
+
+/** Why it is proposed, and the ways to decide. Used by the Inbox and the task panel, which share what is typed. */
+export function ProposalBody(props: {
+  theme: PluginTheme;
+  task: Pick<TaskSummary, "id" | "title" | "acceptance" | "priority" | "proposal">;
+  project: string;
+  act: Act;
+}) {
+  const { theme, task, act } = props;
+  const { muted, row } = styles(theme);
+  const name = `proposal ${task.id}`;
+  const [mode, setMode] = useKept<"accept" | "dismiss" | null>(`${name} mode`, null);
+  // What the form started from, as the task can be edited beside it.
+  const [was, setWas] = useKept(`${name} was`, { title: task.title, acceptance: task.acceptance });
+  const [title, setTitle] = useKept(`${name} title`, task.title);
+  /** Null until chosen, so that one changed elsewhere is kept. */
+  const [priority, setPriority] = useKept<Priority | null>(`${name} priority`, null);
+  const [acceptance, setAcceptance] = useKept(`${name} acceptance`, task.acceptance);
+  const [reason, setReason] = useKept(`${name} reason`, "");
+  const done = async (result: Promise<unknown>) => {
+    if (await result) forget(`${name} `);
+  };
+  const edit = () => {
+    setWas({ title: task.title, acceptance: task.acceptance });
+    setTitle(task.title);
+    setPriority(null);
+    setAcceptance(task.acceptance);
+    setMode("accept");
+  };
+  const accept = (to: "backlog" | "todo") =>
+    done(act("task.accept", { key: task.id, to, title, priority: priority ?? undefined, acceptance, was }));
+
+  return (
+    <>
       {task.proposal?.rationale ? <Markdown>{task.proposal.rationale}</Markdown> : null}
       <Text style={muted}>
-        {task.project.name}
+        {props.project}
         {task.proposal?.sourceTask ? ` · from ${task.proposal.sourceTask}` : ""}
         {task.proposal?.similar.length ? ` · similar to ${task.proposal.similar.join(", ")}` : ""}
       </Text>
@@ -149,7 +169,7 @@ function Proposal(props: {
         <View style={{ gap: 8 }}>
           <Field theme={theme} label="Reason (optional)" initial={reason} onChange={setReason} />
           <View style={row}>
-            <Button theme={theme} danger label="Dismiss" onPress={() => act("task.dismiss", { key: task.id, reason })} />
+            <Button theme={theme} danger label="Dismiss" onPress={() => done(act("task.dismiss", { key: task.id, reason }))} />
             <Button theme={theme} label="Cancel" onPress={() => setMode(null)} />
           </View>
         </View>
@@ -159,6 +179,6 @@ function Proposal(props: {
           <Button theme={theme} label="Dismiss…" onPress={() => setMode("dismiss")} />
         </View>
       )}
-    </Entry>
+    </>
   );
 }

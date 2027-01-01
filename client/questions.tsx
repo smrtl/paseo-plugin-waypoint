@@ -4,12 +4,12 @@ import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Platform, Pressable, Text, View, type TextStyle } from "react-native";
 import { inlineMarkdown, isAnswered, nextQuestion, readLabel, toAnswers, type Draft, type Question } from "../shared/core/questions";
-import { forget, useKept } from "./kept";
+import { useKept } from "./kept";
 import { Button, Field, styles } from "./ui";
 
 export function Questions(props: {
   theme: PluginTheme;
-  /** What the answers are kept under until they are sent. */
+  /** What the answers are kept under, until whoever shows this forgets them. */
   name: string;
   questions: Question[];
   onSend(answers: Record<string, string>): Promise<unknown>;
@@ -19,6 +19,8 @@ export function Questions(props: {
   const { theme, questions } = props;
   const { text, muted, row } = styles(theme);
   const [drafts, setDrafts] = useKept<Record<string, Draft>>(`${props.name} answers`, {});
+  // Not kept, so that a secret is gone with the box it was typed in.
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
   // Bumped to empty a text box when an option is picked over what is typed there.
   const [cleared, setCleared] = useState<Record<string, number>>({});
   const [sending, setSending] = useState(false);
@@ -30,20 +32,26 @@ export function Questions(props: {
     setShown(at);
     setSeen((all) => [...all, questions[at]!.key]);
   };
+  const draft = (q: Question): Draft => {
+    const kept = drafts[q.key] ?? { picked: [], typed: "" };
+    return q.secret ? { ...kept, typed: secrets[q.key] ?? "" } : kept;
+  };
   const q = questions[shown]!;
-  const answers = toAnswers(questions, drafts);
+  const answers = toAnswers(questions, Object.fromEntries(questions.map((one) => [one.key, draft(one)])));
   const next = nextQuestion(questions, answers, seen, shown);
   const complete = isAnswered(questions, answers);
   const send = async () => {
     if (!complete || sending) return;
     setSending(true);
-    if (await props.onSend(answers)) forget(props.name);
+    await props.onSend(answers);
     setSending(false);
   };
   // The main button, and Enter in a text box: on to what is left, then send.
   const proceed = () => (next === null ? void send() : show(next));
-  const draft = (q: Question) => drafts[q.key] ?? { picked: [], typed: "" };
-  const put = (q: Question, next: Draft) => setDrafts((all) => ({ ...all, [q.key]: next }));
+  const put = (q: Question, next: Draft) => {
+    if (q.secret) setSecrets((all) => ({ ...all, [q.key]: next.typed }));
+    setDrafts((all) => ({ ...all, [q.key]: q.secret ? { ...next, typed: "" } : next }));
+  };
   const pick = (q: Question, label: string) => {
     const { picked, typed } = draft(q);
     if (q.multiSelect) {
