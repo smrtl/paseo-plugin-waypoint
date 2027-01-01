@@ -18,7 +18,6 @@ export function Proposals(props: {
   selected: string | null;
   compact: boolean;
   onOpen(id: string): void;
-  onClose(): void;
 }) {
   const { theme, act } = props;
   const [selected, setSelected] = useState<string[]>([]);
@@ -56,9 +55,9 @@ export function Proposals(props: {
             setSelected((s) => (s.includes(task.id) ? s.filter((id) => id !== task.id) : [...s, task.id]))
           }
           selected={props.selected === task.id}
+          unfolds={!props.selected}
           compact={props.compact}
           onOpen={() => props.onOpen(task.id)}
-          onClose={props.onClose}
         />
       ))}
     </Entries>
@@ -72,15 +71,14 @@ function Proposal(props: {
   checked: boolean;
   onCheck(): void;
   selected: boolean;
+  unfolds: boolean;
   compact: boolean;
   onOpen(): void;
-  onClose(): void;
 }) {
   const { theme, task, act } = props;
   const { muted, row } = styles(theme);
   const [unfolded, setUnfolded] = useState(false);
-  // What is in the task panel is not shown twice.
-  const open = unfolded && !props.selected;
+  const open = unfolded && props.unfolds;
   const [mode, setMode] = useState<"accept" | "dismiss" | null>(null);
   // What the form started from, as the task can be edited beside it.
   const [was, setWas] = useState({ title: task.title, acceptance: task.acceptance });
@@ -112,12 +110,10 @@ function Proposal(props: {
       }
       preview={previewOf(task.proposal?.rationale ?? "")}
       open={open}
+      unfolds={props.unfolds}
       selected={props.selected}
       compact={props.compact}
-      onPress={() => {
-        if (props.selected) props.onClose();
-        setUnfolded(!open);
-      }}
+      onPress={() => (props.unfolds ? setUnfolded(!open) : props.onOpen())}
     >
       <TextButton theme={theme} muted icon="PanelRight" label="Open task" onPress={props.onOpen} />
       {task.proposal?.rationale ? <Markdown>{task.proposal.rationale}</Markdown> : null}

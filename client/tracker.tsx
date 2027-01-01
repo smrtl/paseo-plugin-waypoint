@@ -390,7 +390,7 @@ export function Tracker(props: {
           ) : tab === "backlog" ? (
             <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} selected={open?.id ?? null} onOpen={onOpen} />
           ) : (
-            <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} selected={open?.id ?? null} compact={narrow} onOpen={onOpen} onClose={() => setOpen(null)} />
+            <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} selected={open?.id ?? null} compact={narrow} onOpen={onOpen} />
           )}
         </FormScroll>
       )}

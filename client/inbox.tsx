@@ -17,12 +17,10 @@ export function Inbox(props: {
   tasks: Item[];
   act: Act;
   navigation?: Navigation;
-  /** The task in the task panel. */
+  /** The task in the task panel. While there is one, the rows stay folded and choose what it shows. */
   selected: string | null;
   compact: boolean;
   onOpen(id: string): void;
-  /** Closes the task panel. */
-  onClose(): void;
 }) {
   const { theme } = props;
   const { muted } = styles(theme);
@@ -42,20 +40,17 @@ export function Inbox(props: {
   const rows = (tasks: Item[]) =>
     tasks.map((task) => {
       const id = idOf(task);
-      const selected = props.selected === task.id;
-      // What is in the task panel is not shown twice.
-      const open = !selected && (chosen[id] ?? id === current);
+      const unfolds = !props.selected;
+      const open = unfolds && (chosen[id] ?? id === current);
       return (
         <Waiting
           key={id}
           {...props}
           task={task}
-          selected={selected}
+          selected={props.selected === task.id}
           open={open}
-          onPress={() => {
-            if (selected) props.onClose();
-            setChosen((all) => ({ ...all, [id]: !open }));
-          }}
+          unfolds={unfolds}
+          onPress={() => (unfolds ? setChosen((all) => ({ ...all, [id]: !open })) : props.onOpen(task.id))}
         />
       );
     });
@@ -75,7 +70,7 @@ export function Inbox(props: {
           {rows(merges)}
         </Entries>
       ) : null}
-      <Proposals theme={theme} tasks={props.tasks} act={props.act} selected={props.selected} compact={props.compact} onOpen={props.onOpen} onClose={props.onClose} />
+      <Proposals theme={theme} tasks={props.tasks} act={props.act} selected={props.selected} compact={props.compact} onOpen={props.onOpen} />
     </View>
   );
 }
@@ -88,6 +83,7 @@ function Waiting(props: {
   selected: boolean;
   compact: boolean;
   open: boolean;
+  unfolds: boolean;
   onPress(): void;
   onOpen(id: string): void;
 }) {
@@ -115,6 +111,7 @@ function Waiting(props: {
       }
       preview={previewOf(about)}
       open={props.open}
+      unfolds={props.unfolds}
       selected={props.selected}
       compact={props.compact}
       onPress={props.onPress}

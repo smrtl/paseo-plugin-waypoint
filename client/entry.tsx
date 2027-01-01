@@ -80,6 +80,8 @@ export function Entry(props: {
   /** What is left out of the second line once it can be read below. */
   preview: string;
   open: boolean;
+  /** Whether a press unfolds it. Not while the task panel is open, which then shows what is pressed. */
+  unfolds: boolean;
   /** Shown in the task panel now. */
   selected: boolean;
   compact: boolean;
@@ -107,11 +109,11 @@ export function Entry(props: {
           end={
             <>
               <Text style={muted}>{props.age}</Text>
-              <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />
+              {props.unfolds ? <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} /> : null}
             </>
           }
           full={open}
-          expanded={open}
+          expanded={props.unfolds ? open : undefined}
           selected={props.selected}
           onPress={props.onPress}
         />
