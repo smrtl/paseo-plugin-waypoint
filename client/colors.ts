@@ -28,20 +28,20 @@ export function phaseColor(theme: PluginTheme, phase: PhaseName): string {
   return theme.colors.foregroundMuted;
 }
 
-// The highlights have a `mark` for icons, borders and washes, and a `text` for words, which has to be
-// much darker or lighter than the mark to be read on a card washed with it. Themes have only muted
-// warning and success colors.
+// The highlights have a `mark` for icons, borders and washes, and a `text` for words and the icon beside
+// them. On dark themes they are one color. On light ones words have to be much darker to be read.
+// Themes have only muted warning and success colors.
 
 /** What waits on a person. */
 export function needsInput(theme: PluginTheme): { mark: string; text: string } {
   const light = theme.appearance === "light";
-  return { mark: light ? "#eab308" : "#ffd21f", text: light ? "#806102" : "#ffe286" };
+  return { mark: light ? "#eab308" : "#ffd21f", text: light ? "#806102" : "#ffd21f" };
 }
 
 /** An approved pull request that waits for a person to merge it. */
 export function readyToMerge(theme: PluginTheme): { mark: string; text: string } {
   const light = theme.appearance === "light";
-  return { mark: light ? "#16a34a" : "#4ade80", text: light ? "#016a2b" : "#5eef90" };
+  return { mark: light ? "#16a34a" : "#4ade80", text: light ? "#016a2b" : "#4ade80" };
 }
 
 /** The highlight of a task that waits on a person. */

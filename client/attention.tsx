@@ -1,14 +1,15 @@
 // What a task needs from a person, and the ways to answer (spec 11.4). Used by the Inbox and the task panel.
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import type { AttentionReason } from "../shared/core/model";
 import type { TaskSummary } from "../shared/views";
 import type { Act } from "./data";
 import { PullRequestRow } from "./links";
 import { confirmation } from "./moves";
-import { attentionColors, shade } from "./colors";
+import { attentionColors } from "./colors";
 import { Button, Confirm, Field, IconButton, styles, TextButton } from "./ui";
 import { Questions } from "./questions";
 import { questionsAsMessage, questionsInMessage, toReply } from "../shared/core/questions";
@@ -49,6 +50,13 @@ export function Heading(props: { theme: PluginTheme; taskKey: string; age: strin
 const NOT_RETRYABLE = ["permission", "max_rounds", "awaiting_merge"];
 /** Where nothing failed, so there is nothing to try again. */
 const RESUMABLE = ["question", "other"];
+
+/** What is asked for, where that says more than that the task needs input. */
+const TITLE: Partial<Record<AttentionReason, string>> = {
+  question: "Question",
+  permission: "Permission request",
+  awaiting_merge: "Ready to merge",
+};
 
 /** Absent on apps that cannot navigate from a plugin. */
 export type Navigation = PluginScreenProps["navigation"];
@@ -122,117 +130,134 @@ export function AttentionBox(props: {
   // Left out where the questions below would only say it again.
   const repeated =
     !!questions && (asking || !attention.questions || attention.message === questionsAsMessage(questions));
-  const highlight = attentionColors(theme, attention).mark;
+  const highlight = attentionColors(theme, attention);
 
   return (
-    // No border: the wash is enough to set this apart, in a list and in a task's panel alike.
-    <View style={{ gap: 12, padding: 12, borderRadius: 8, backgroundColor: shade(theme, highlight, "card").backgroundColor }}>
-      {/* The panel of a task says the rest itself. */}
-      {props.heading ? (
-        <View style={{ gap: 4 }}>
+    // An outline in the color of what it is about, around a plain surface that is easy to read on.
+    <View style={{ borderWidth: 1, borderRadius: 10, borderColor: highlight.mark, backgroundColor: theme.colors.surface0 }}>
+      <View style={{ gap: 4, paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderColor: theme.colors.border }}>
+        {props.heading ? (
           <Heading theme={theme} taskKey={key} age={`waiting ${since(attention.since)}`} {...props.heading} />
-          {(session && navigation) || props.aside ? (
-            <View style={[row, { gap: 16 }]}>
-              {session && navigation ? (
-                <TextButton theme={theme} muted icon="SquareArrowOutUpRight" label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
-              ) : null}
-              {props.aside}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-      {repeated ? null : <Text style={spaced(text)}>{attention.message}</Text>}
-      {questions ? (
-        <Questions
-          key={asking ? permission!.id : attention.since}
-          theme={theme}
-          questions={questions}
-          onSend={(answers) =>
-            asking
-              ? answerPermission(true, answers)
-              : act("task.attention.answer", { key, text: toReply(questions, answers) })
-          }
-          onDismiss={asking ? () => answerPermission(false) : undefined}
-        />
-      ) : null}
-      {/* Also under Git in the task's panel; here it is at hand where the merge is decided. */}
-      {merging && props.task.prUrl ? <PullRequestRow theme={theme} url={props.task.prUrl} /> : null}
-      {asking && permission?.detail ? (
-        <Text style={[text, { fontFamily: "monospace", padding: 8, borderRadius: 6, backgroundColor: theme.colors.surface1 }]}>
-          {permission.detail}
-        </Text>
-      ) : null}
-      {asking && permission && !permission.answerable ? (
-        <Text style={muted}>Answer it in the agent's conversation.</Text>
-      ) : null}
-      {merging && approval ? <Text style={spaced(muted)}>{approval}</Text> : null}
-      {merging && merge ? (
-        <Text style={muted}>
-          {merge.conflict
-            ? "Merge conflict"
-            : merge.into
-              ? `Merges ${props.task.branch} into ${merge.into}${merge.checks === "passed" ? "" : `. Checks ${merge.checks}`}`
-              : `Checks ${merge.checks}`}
-          {merge.leavesPr ? ". The pull request is left open." : ""}
-          {merge.behind
-            ? ". The branch is behind the base branch."
-            : merge.needsReview
-              ? ". Waiting for an approval on the pull request."
-              : merge.blocked
-                ? ". The forge does not allow the merge yet."
-                : ""}
-        </Text>
-      ) : null}
-      {merging && merge?.newCommits ? (
-        <Text style={[text, { fontWeight: "600" }]}>New commits since approval. They have not been reviewed.</Text>
-      ) : null}
-      {asking ? null : <Field
-          key={sent}
-          theme={theme}
-          // Where there is no carrying on without an answer, the empty box says why.
-          label={attention.reason === "max_rounds" ? "Out of review rounds: say how to continue" : "Reply or instructions"}
-          lines={2}
-          onChange={setReply}
-          // Enter presses the green button. While a merge waits, what is typed sends the work back.
-          onSubmit={merging ? (underway ? undefined : rework) : answer}
-          onFocusChange={setReplying}
-          // One action: carry on as it is, or once something is typed, send that.
-          trailing={
-            merging ? undefined : reply.trim() || !carryOn ? (
-              <IconButton theme={theme} icon="SendHorizontal" label="Answer and resume" disabled={!reply.trim()} primary={!!reply.trim()} onPress={answer} />
-            ) : (
-              <TextButton theme={theme} muted icon="Play" label={carryOn} onPress={() => resolve("retry")} />
-            )
-          }
-        />}
-      {(asking && permission?.answerable && !questions) || merging ? <View style={row}>
-        {asking && permission?.answerable && !questions ? (
-          <>
-            <Button theme={theme} selected label="Allow" onPress={() => answerPermission(true)} />
-            <Button theme={theme} label="Deny" onPress={() => answerPermission(false)} />
-          </>
+        ) : (
+          // The panel of a task says itself which one it is, and for how long it has waited.
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Icon name={attention.reason === "awaiting_merge" ? "GitMerge" : attention.reason === "question" ? "MessageCircleQuestion" : "TriangleAlert"} size={16} color={highlight.text} />
+            <Text style={[text, { flex: 1, fontWeight: "600", color: highlight.text }]}>
+              {TITLE[attention.reason] ?? "Needs input"}
+            </Text>
+          </View>
+        )}
+        {props.heading && ((session && navigation) || props.aside) ? (
+          <View style={[row, { gap: 16 }]}>
+            {session && navigation ? (
+              <TextButton theme={theme} muted icon="SquareArrowOutUpRight" label="Open session" onPress={() => navigation.openAgent({ agentId: session })} />
+            ) : null}
+            {props.aside}
+          </View>
         ) : null}
-        {merging && carryOn ? <Button theme={theme} label={carryOn} onPress={() => resolve("retry")} /> : null}
-        {merging ? <Button theme={theme} selected={!enterReworks} label="Merge now" busy={underway} onPress={mergeNow} /> : null}
-        {merging ? <Button theme={theme} selected={enterReworks} label="Send back to rework" disabled={underway} onPress={rework} /> : null}
-      </View> : null}
-      <MoreActions theme={theme}>
-        <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
-        <Button theme={theme} danger label="Cancel task" onPress={() => (asked ? setCancelling(true) : void cancel())} />
-        {cancelling && asked ? (
-          <Confirm
+      </View>
+      <View style={{ gap: 12, padding: 12 }}>
+        {/* What an agent asks is Markdown. Other messages can hold raw output, which Markdown would garble. */}
+        {repeated ? null : attention.reason === "question" ? (
+          <Markdown>{attention.message}</Markdown>
+        ) : (
+          <Text style={spaced(text)}>{attention.message}</Text>
+        )}
+        {questions ? (
+          <Questions
+            key={asking ? permission!.id : attention.since}
             theme={theme}
-            {...asked}
-            title={`Cancel ${key}?`}
-            action="Cancel task"
-            onConfirm={(closePr) => {
-              void cancel(closePr);
-              setCancelling(false);
-            }}
-            onKeep={() => setCancelling(false)}
+            questions={questions}
+            onSend={(answers) =>
+              asking
+                ? answerPermission(true, answers)
+                : act("task.attention.answer", { key, text: toReply(questions, answers) })
+            }
+            onDismiss={asking ? () => answerPermission(false) : undefined}
           />
         ) : null}
-      </MoreActions>
+        {/* Also under Git in the task's panel; here it is at hand where the merge is decided. */}
+        {merging && props.task.prUrl ? <PullRequestRow theme={theme} url={props.task.prUrl} /> : null}
+        {asking && permission?.detail ? (
+          <Text style={[text, { fontFamily: "monospace", padding: 8, borderRadius: 6, backgroundColor: theme.colors.surface1 }]}>
+            {permission.detail}
+          </Text>
+        ) : null}
+        {asking && permission && !permission.answerable ? (
+          <Text style={muted}>Answer it in the agent's conversation.</Text>
+        ) : null}
+        {merging && approval ? <Text style={spaced(muted)}>{approval}</Text> : null}
+        {merging && merge ? (
+          <Text style={muted}>
+            {merge.conflict
+              ? "Merge conflict"
+              : merge.into
+                ? `Merges ${props.task.branch} into ${merge.into}${merge.checks === "passed" ? "" : `. Checks ${merge.checks}`}`
+                : `Checks ${merge.checks}`}
+            {merge.leavesPr ? ". The pull request is left open." : ""}
+            {merge.behind
+              ? ". The branch is behind the base branch."
+              : merge.needsReview
+                ? ". Waiting for an approval on the pull request."
+                : merge.blocked
+                  ? ". The forge does not allow the merge yet."
+                  : ""}
+          </Text>
+        ) : null}
+        {merging && merge?.newCommits ? (
+          <Text style={[text, { fontWeight: "600" }]}>New commits since approval. They have not been reviewed.</Text>
+        ) : null}
+        {/* Questions take their answers themselves. */}
+        {asking || questions ? null : <Field
+            key={sent}
+            theme={theme}
+            // Where there is no carrying on without an answer, the empty box says why.
+            label={attention.reason === "max_rounds" ? "Out of review rounds: say how to continue" : "Reply or instructions"}
+            lines={2}
+            onChange={setReply}
+            // Enter presses the green button. While a merge waits, what is typed sends the work back.
+            onSubmit={merging ? (underway ? undefined : rework) : answer}
+            onFocusChange={setReplying}
+            // One action: carry on as it is, or once something is typed, send that.
+            trailing={
+              merging ? undefined : reply.trim() || !carryOn ? (
+                <IconButton theme={theme} icon="SendHorizontal" label="Answer and resume" disabled={!reply.trim()} primary={!!reply.trim()} onPress={answer} />
+              ) : (
+                <TextButton theme={theme} muted icon="Play" label={carryOn} onPress={() => resolve("retry")} />
+              )
+            }
+          />}
+        {(asking && permission?.answerable && !questions) || merging ? <View style={row}>
+          {asking && permission?.answerable && !questions ? (
+            <>
+              <Button theme={theme} selected label="Allow" onPress={() => answerPermission(true)} />
+              <Button theme={theme} label="Deny" onPress={() => answerPermission(false)} />
+            </>
+          ) : null}
+          {merging && carryOn ? <Button theme={theme} label={carryOn} onPress={() => resolve("retry")} /> : null}
+          {merging ? <Button theme={theme} selected={!enterReworks} label="Merge now" busy={underway} onPress={mergeNow} /> : null}
+          {merging ? <Button theme={theme} selected={enterReworks} label="Send back to rework" disabled={underway} onPress={rework} /> : null}
+        </View> : null}
+        <MoreActions theme={theme}>
+          {/* Without the box that has it otherwise. */}
+          {questions && carryOn ? <Button theme={theme} label={`${carryOn} without answering`} onPress={() => resolve("retry")} /> : null}
+          <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
+          <Button theme={theme} danger label="Cancel task" onPress={() => (asked ? setCancelling(true) : void cancel())} />
+          {cancelling && asked ? (
+            <Confirm
+              theme={theme}
+              {...asked}
+              title={`Cancel ${key}?`}
+              action="Cancel task"
+              onConfirm={(closePr) => {
+                void cancel(closePr);
+                setCancelling(false);
+              }}
+              onKeep={() => setCancelling(false)}
+            />
+          ) : null}
+        </MoreActions>
+      </View>
     </View>
   );
 }

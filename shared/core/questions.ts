@@ -97,6 +97,20 @@ export function isAnswered(questions: Question[], answers: Record<string, string
 }
 
 /**
+ * Where to go from the question at `from` when they are shown one at a time: the nearest one after
+ * it, and then from the start, that is not seen yet or still needs an answer. Null once all that is
+ * left is to send, or to answer the one shown.
+ */
+export function nextQuestion(questions: Question[], answers: Record<string, string>, seen: string[], from: number): number | null {
+  for (let step = 1; step < questions.length; step++) {
+    const at = (from + step) % questions.length;
+    const q = questions[at]!;
+    if (!seen.includes(q.key) || !isAnswered([q], answers)) return at;
+  }
+  return null;
+}
+
+/**
  * What an agent asks with `request_input`, which a person may always answer in their own words.
  * Null unless every question can be read and told apart. The answers are one reply in the task's
  * comments, so none can be left out or kept from the record.
@@ -126,3 +140,28 @@ export const toReply = (questions: Question[], answers: Record<string, string>) 
   questions
     .flatMap((q) => (answers[q.key] ? [`${q.question}\n→ ${q.secret ? "(not recorded)" : answers[q.key]}`] : []))
     .join("\n\n");
+
+/** An option's label as it is shown. Agents mark the one they would pick in its text, which the answer keeps. */
+export function readLabel(label: string): { text: string; recommended: boolean } {
+  const text = label.replace(/\s*\(recommended\)\s*$/i, "");
+  return text && text !== label ? { text, recommended: true } : { text: label, recommended: false };
+}
+
+export interface Span {
+  text: string;
+  style?: "code" | "bold" | "italic";
+}
+
+/** The Markdown that occurs within a line, for text too short for more. What is not closed stays as written. */
+export function inlineMarkdown(text: string): Span[] {
+  const spans: Span[] = [];
+  let end = 0;
+  for (const match of text.matchAll(/`([^`]+)`|\*\*(\S|\S.*?\S)\*\*|(?<![\w*])\*([^\s*]|[^\s*][^*]*[^\s*])\*(?![\w*])/g)) {
+    if (match.index > end) spans.push({ text: text.slice(end, match.index) });
+    const [all, code, bold, italic] = match;
+    spans.push(code ? { text: code, style: "code" } : bold ? { text: bold, style: "bold" } : { text: italic!, style: "italic" });
+    end = match.index + all.length;
+  }
+  if (end < text.length) spans.push({ text: text.slice(end) });
+  return spans;
+}

@@ -1,9 +1,9 @@
 // An agent's questions, answered where they are shown.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
-import { isAnswered, toAnswers, type Draft, type Question } from "../shared/core/questions";
+import { Platform, Pressable, Text, View, type TextStyle } from "react-native";
+import { inlineMarkdown, isAnswered, nextQuestion, readLabel, toAnswers, type Draft, type Question } from "../shared/core/questions";
 import { Button, Field, styles } from "./ui";
 
 export function Questions(props: {
@@ -19,7 +19,17 @@ export function Questions(props: {
   // Bumped to empty a text box when an option is picked over what is typed there.
   const [cleared, setCleared] = useState<Record<string, number>>({});
   const [sending, setSending] = useState(false);
+  // Several are shown one at a time, under tabs.
+  const tabbed = questions.length > 1;
+  const [shown, setShown] = useState(0);
+  const [seen, setSeen] = useState([questions[0]!.key]);
+  const show = (at: number) => {
+    setShown(at);
+    setSeen((all) => [...all, questions[at]!.key]);
+  };
+  const q = questions[shown]!;
   const answers = toAnswers(questions, drafts);
+  const next = nextQuestion(questions, answers, seen, shown);
   const complete = isAnswered(questions, answers);
   const send = async () => {
     if (!complete || sending) return;
@@ -27,6 +37,8 @@ export function Questions(props: {
     await props.onSend(answers);
     setSending(false);
   };
+  // The main button, and Enter in a text box: on to what is left, then send.
+  const proceed = () => (next === null ? void send() : show(next));
   const draft = (q: Question) => drafts[q.key] ?? { picked: [], typed: "" };
   const put = (q: Question, next: Draft) => setDrafts((all) => ({ ...all, [q.key]: next }));
   const pick = (q: Question, label: string) => {
@@ -42,64 +54,142 @@ export function Questions(props: {
 
   return (
     <View style={{ gap: 16 }}>
-      {questions.map((q) => (
-        <View key={q.key} style={{ gap: 6 }}>
-          {q.header ? <Text style={[muted, { fontWeight: "600" }]}>{q.header}</Text> : null}
-          <Text style={[text, { lineHeight: Math.round((text.fontSize ?? 14) * 1.45) }]}>{q.question}</Text>
-          {q.options.map((option) => {
-            const checked = draft(q).picked.includes(option.label);
-            return (
-              <Pressable
-                key={option.label}
-                accessibilityRole={q.multiSelect ? "checkbox" : "radio"}
-                accessibilityLabel={option.label}
-                accessibilityState={{ checked }}
-                onPress={() => pick(q, option.label)}
-                style={{
-                  flexDirection: "row",
-                  gap: 8,
-                  padding: 8,
-                  borderRadius: 6,
-                  borderWidth: 1,
-                  borderColor: checked ? theme.colors.accent : theme.colors.border,
-                  backgroundColor: theme.colors.surface1,
-                }}
-              >
-                <Icon
-                  name={q.multiSelect ? (checked ? "SquareCheck" : "Square") : checked ? "CircleDot" : "Circle"}
-                  size={16}
-                  color={checked ? theme.colors.accent : theme.colors.foregroundMuted}
-                />
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={text}>{option.label}</Text>
-                  {option.description ? <Text style={muted}>{option.description}</Text> : null}
-                </View>
-              </Pressable>
-            );
-          })}
-          {q.freeText ? (
-            <Field
-              key={cleared[q.key] ?? 0}
-              theme={theme}
-              label={q.options.length ? "Other answer" : "Your answer"}
-              secret={q.secret}
-              onChange={(typed) => put(q, { picked: q.multiSelect || !typed ? draft(q).picked : [], typed })}
-              onSubmit={send}
-            />
-          ) : null}
-        </View>
-      ))}
+      <View style={{ gap: 6 }}>
+        {tabbed ? (
+          <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 20, marginBottom: 6 }}>
+            {questions.map((one, at) => {
+              const selected = at === shown;
+              const answered = !!answers[one.key];
+              const label = one.header || `Question ${at + 1}`;
+              const color = selected ? theme.colors.foreground : theme.colors.foregroundMuted;
+              return (
+                <Pressable
+                  key={one.key}
+                  accessibilityRole="tab"
+                  accessibilityLabel={answered ? `${label}, answered` : label}
+                  accessibilityState={{ selected }}
+                  onPress={() => show(at)}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", paddingVertical: 6, borderBottomWidth: 2, borderColor: selected ? theme.colors.foreground : "transparent" }}
+                >
+                  <Icon name={answered ? "CircleCheck" : "Circle"} size={14} color={answered ? theme.colors.accent : color} />
+                  <Text numberOfLines={1} style={[text, { flexShrink: 1, color, fontWeight: selected ? "600" : "400" }]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : q.header ? (
+          <Text style={[muted, { fontWeight: "600" }]}>{q.header}</Text>
+        ) : null}
+        <Markdown key={q.key}>{q.question}</Markdown>
+        {q.options.length ? (
+          <View style={{ marginTop: 4, borderWidth: 1, borderRadius: 8, borderColor: theme.colors.border, overflow: "hidden" }}>
+            {q.options.map((option, at) => {
+              const checked = draft(q).picked.includes(option.label);
+              const label = readLabel(option.label);
+              return (
+                <Pressable
+                  key={`${q.key} ${option.label}`}
+                  accessibilityRole={q.multiSelect ? "checkbox" : "radio"}
+                  accessibilityLabel={option.label}
+                  accessibilityState={{ checked }}
+                  onPress={() => pick(q, option.label)}
+                  style={{
+                    flexDirection: "row",
+                    gap: 10,
+                    padding: 10,
+                    borderTopWidth: at ? 1 : 0,
+                    borderColor: theme.colors.border,
+                    backgroundColor: checked ? theme.colors.surface2 : theme.colors.surface1,
+                  }}
+                >
+                  <Mark theme={theme} at={at} checked={checked} several={q.multiSelect} />
+                  <View style={{ flex: 1, gap: 2, paddingTop: 2 }}>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8 }}>
+                      <Inline style={{ ...text, fontWeight: "600" }}>{label.text}</Inline>
+                      {label.recommended ? <Text style={muted}>Recommended</Text> : null}
+                    </View>
+                    {option.description ? <Inline style={{ ...muted, lineHeight: Math.round(muted.fontSize * 1.45) }}>{option.description}</Inline> : null}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+        {q.freeText ? (
+          <Field
+            key={`${q.key} ${cleared[q.key] ?? 0}`}
+            theme={theme}
+            label={q.options.length ? "Other answer" : "Your answer"}
+            // What was typed before going to another tab and back.
+            initial={draft(q).typed}
+            secret={q.secret}
+            onChange={(typed) => put(q, { picked: q.multiSelect || !typed ? draft(q).picked : [], typed })}
+            onSubmit={proceed}
+          />
+        ) : null}
+      </View>
       <View style={row}>
         <Button
           theme={theme}
           selected
-          label={questions.length > 1 ? "Send answers" : "Send answer"}
-          disabled={!complete}
+          label={next !== null ? "Next question" : tabbed ? "Send answers" : "Send answer"}
+          disabled={next === null && !complete}
           busy={sending}
-          onPress={send}
+          onPress={proceed}
         />
         {props.onDismiss ? <Button theme={theme} label="Dismiss" disabled={sending} onPress={props.onDismiss} /> : null}
       </View>
     </View>
+  );
+}
+
+/** In front of an option: its letter, or a checkbox where several can be picked. */
+function Mark({ theme, at, checked, several }: { theme: PluginTheme; at: number; checked: boolean; several: boolean }) {
+  const size = 22;
+  if (several) {
+    return (
+      <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+        <Icon name={checked ? "SquareCheck" : "Square"} size={18} color={checked ? theme.colors.accent : theme.colors.foregroundMuted} />
+      </View>
+    );
+  }
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: 5,
+        borderWidth: 1,
+        borderColor: checked ? theme.colors.accent : theme.colors.border,
+        backgroundColor: checked ? theme.colors.accent : theme.colors.surface0,
+      }}
+    >
+      <Text style={{ fontSize: theme.fontSize?.sm ?? 12, fontWeight: "600", color: checked ? theme.colors.accentForeground : theme.colors.foreground }}>
+        {at < 26 ? String.fromCharCode(65 + at) : at + 1}
+      </Text>
+    </View>
+  );
+}
+
+const SPAN: Record<"code" | "bold" | "italic", TextStyle> = {
+  code: { fontFamily: Platform.OS === "web" ? "ui-monospace, Menlo, Consolas, monospace" : Platform.OS === "ios" ? "Menlo" : "monospace" },
+  bold: { fontWeight: "700" },
+  italic: { fontStyle: "italic" },
+};
+
+/** Text with its inline Markdown, in a style of its own, which the host's Markdown does not take. */
+function Inline({ style, children }: { style: TextStyle; children: string }) {
+  return (
+    <Text style={style}>
+      {inlineMarkdown(children).map((span, i) => (
+        <Text key={i} style={span.style && SPAN[span.style]}>
+          {span.text}
+        </Text>
+      ))}
+    </Text>
   );
 }

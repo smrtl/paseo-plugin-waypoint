@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  inlineMarkdown,
   inputQuestions,
   isAnswered,
+  nextQuestion,
   parseQuestions,
   providerAnswers,
   providerQuestions,
   questionsInMessage,
+  readLabel,
   toAnswers,
   toReply,
 } from "../shared/core/questions";
@@ -85,5 +88,41 @@ describe("questions", () => {
     const both = toAnswers(questions, { "Early bill": { picked: ["Push"], typed: "" }, Who: { picked: ["FCA", "SEC"], typed: "no box for this" } });
     expect(both).toEqual({ "Early bill": "Push", Who: "SEC, FCA" });
     expect(isAnswered(questions, both)).toBe(true);
+  });
+
+  it("goes on to what is not seen or not answered yet, and around to what was skipped", () => {
+    const questions = parseQuestions({
+      questions: [{ header: "A", question: "a?" }, { header: "B", question: "b?", allowEmpty: true }, { header: "C", question: "c?" }],
+    })!;
+    expect(nextQuestion(questions, { A: "x" }, ["A"], 0)).toBe(1);
+    // An optional one is passed by once it has been seen.
+    expect(nextQuestion(questions, { A: "x" }, ["A", "B"], 0)).toBe(2);
+    expect(nextQuestion(questions, { C: "x" }, ["A", "B", "C"], 2)).toBe(0);
+    // Only the one shown is left, or nothing is.
+    expect(nextQuestion(questions, { A: "x" }, ["A", "B", "C"], 2)).toBeNull();
+    expect(nextQuestion(questions, { A: "x", C: "x" }, ["A", "B", "C"], 1)).toBeNull();
+    expect(nextQuestion(questions.slice(0, 1), {}, ["A"], 0)).toBeNull();
+  });
+
+  it("takes the recommendation out of a label, unless there is nothing else", () => {
+    expect(readLabel("Digest (Recommended)")).toEqual({ text: "Digest", recommended: true });
+    expect(readLabel("Recommended reading")).toEqual({ text: "Recommended reading", recommended: false });
+    expect(readLabel("(recommended)")).toEqual({ text: "(recommended)", recommended: false });
+  });
+
+  it("reads code, bold and italics within a line, and leaves the rest as written", () => {
+    expect(inlineMarkdown("Keep `a*b*` and **all** of *it*.")).toEqual([
+      { text: "Keep " },
+      { text: "a*b*", style: "code" },
+      { text: " and " },
+      { text: "all", style: "bold" },
+      { text: " of " },
+      { text: "it", style: "italic" },
+      { text: "." },
+    ]);
+    for (const plain of ["card_declined", "2 * 3 * 4", "src/**/*.ts", "an `open one", "a*b*c"]) {
+      expect(inlineMarkdown(plain)).toEqual([{ text: plain }]);
+    }
+    expect(inlineMarkdown("")).toEqual([]);
   });
 });

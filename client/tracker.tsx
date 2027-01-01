@@ -37,14 +37,17 @@ const NARROW = 720;
  * more room than four columns, and the project drop-down and an open search box more still.
  */
 const BAR = { base: 820, project: 110, search: 220 };
-/** The width of the task panel, and what it leaves of the view at least. */
+/**
+ * The task panel takes half of the view, and no less than `start` where there is room, until it is
+ * dragged to another width. `rest` is what it leaves of the view at least.
+ */
 const DRAWER = { min: 340, start: 540, rest: 320 };
 
 /** Display choices, remembered while the app is open. */
-const display: { view: View_; cancelled: boolean; drawer: number; project: string } = {
+const display: { view: View_; cancelled: boolean; /** Null until it is dragged. */ drawer: number | null; project: string } = {
   view: "auto",
   cancelled: false,
-  drawer: DRAWER.start,
+  drawer: null,
   project: "all",
 };
 
@@ -110,7 +113,7 @@ export function Tracker(props: {
     setVisit((n) => n + 1);
   };
   const margin = narrow ? 12 : 20;
-  const drawerWidth = Math.min(drawer, Math.max(DRAWER.min, width - DRAWER.rest));
+  const drawerWidth = Math.min(drawer ?? Math.max(DRAWER.start, Math.round(width / 2)), Math.max(DRAWER.min, width - DRAWER.rest));
   const [resizing, setResizing] = useState(false);
   const root = useRef<View>(null);
   const keyboard = useKeyboardOverlap(root);
