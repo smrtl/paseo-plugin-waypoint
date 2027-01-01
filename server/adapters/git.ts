@@ -163,6 +163,10 @@ async function heldBy(repo: string, commits: string[], ref: string): Promise<str
 /** A URL as it can be shown: without a password or token in it. */
 const shown = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "$1");
 
+const fetchUrl = (repo: string, remote: string) => git(repo, "remote", "get-url", remote);
+const pushUrls = async (repo: string, remote: string) =>
+  (await git(repo, "remote", "get-url", "--push", "--all", remote)).split("\n").filter(Boolean);
+
 /**
  * Why a push would not reach the base that was fetched, where the remote has a push URL of its own.
  * Two URLs of one repository can look quite different, so it is asked what is there. One that does
@@ -170,10 +174,10 @@ const shown = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "
  * the fetched repository too: a backup that missed a push catches up with the next.
  */
 async function pushedElsewhere(repo: string, remote: string, branch: string, there: string): Promise<string | null> {
-  const from = await git(repo, "remote", "get-url", remote);
-  const to = (await git(repo, "remote", "get-url", "--push", "--all", remote)).split("\n");
+  const from = await fetchUrl(repo, remote);
+  const to = await pushUrls(repo, remote);
   for (const url of to) {
-    if (!url || url === from) continue;
+    if (url === from) continue;
     const asked = await ran("git", ["ls-remote", "--", url, `refs/heads/${branch}`], repo).catch(() => null);
     if (!asked || asked.code) continue;
     const tip = tipIn(asked.stdout, branch);
@@ -552,6 +556,7 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
       inTurn(repo, async () => {
         const name = remote ? await nameThere(repo, base, remote) : base;
         const attempts = [...(made ?? [])];
+        let missed: string | undefined;
         // Again from the start when someone else pushed first.
         for (let pushes = 0; ; ) {
           const there = remote ? await fetched(repo, remote, name) : null;
@@ -633,7 +638,13 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
             if (pushes++ >= PUSHES) throw new Error(failure(`Others pushed to ${name} first, ${PUSHES} times in a row`));
             await note();
             // The commit alone: no tags, and nothing a person puts on the base meanwhile.
-            const result = await ran("git", ["push", "--no-follow-tags", remote, `${next}:refs/heads/${name}`], repo, PUSH_MS).catch(
+            const push = (to: string) => ran("git", ["push", "--no-follow-tags", to, `${next}:refs/heads/${name}`], repo, PUSH_MS);
+            // Git pushes to each URL whatever the others say, so a backup would keep a commit that
+            // the repository itself refused. That one goes first, alone.
+            const from = await fetchUrl(repo, remote);
+            const to = await pushUrls(repo, remote);
+            const backups = to.includes(from) ? to.filter((url) => url !== from) : [];
+            const result = await push(backups.length ? from : remote).catch(
               (error: Error) => {
                 throw error instanceof Unreachable ? new Unreachable(unfinished(error.message)) : new Error(failure(error.message));
               },
@@ -646,20 +657,24 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
               if (now && now !== there) continue;
               throw new NeedsPerson(failure(why));
             }
+            for (const url of backups) {
+              const copied = await push(url).catch(() => null);
+              if (!copied || copied.code) missed = `The work is on ${remote}/${name}, but could not be pushed to ${shown(url)} as well. The next merge tries again.`;
+            }
           }
           // An upstream is set only where the branch has none, so that nothing set up is changed.
           if (!(await config(repo, `branch.${base}.merge`))) {
             await git(repo, "config", `branch.${base}.remote`, remote);
             await git(repo, "config", `branch.${base}.merge`, `refs/heads/${name}`);
           }
-          if (next === local) return { commit };
+          if (next === local) return { commit, behind: missed };
           // The work is in by now, so a local base that cannot follow is only worth a word.
           try {
             await advance(repo, base, local, next);
-            return { commit };
+            return { commit, behind: missed };
           } catch (error) {
             const why = error instanceof Error ? error.message : String(error);
-            return { commit, behind: `The work is on ${remote}/${name}, but ${base} here is behind it. ${why}` };
+            return { commit, behind: `The work is on ${remote}/${name}, but ${base} here is behind it. ${why}${missed ? `\n\n${missed}` : ""}` };
           }
         }
       }),

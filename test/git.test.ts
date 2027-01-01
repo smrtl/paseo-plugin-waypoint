@@ -498,9 +498,18 @@ cd '${clone}' && git pull -q && echo "rival $n" > '${file}' && git add . && git 
     it("is done once the repository has it, though the backup refused", async () => {
       const bare = addRemote();
       refuse(withBackup(bare));
-      const merged = await merge(commit(tree, "b", "theirs\n"), { remote: "origin", method: "squash" });
+      const { commit: merged, behind } = await mergeFully(commit(tree, "b", "theirs\n"), { remote: "origin", method: "squash" });
+      expect(behind).toMatch(/could not be pushed to .*backup\.git as well/);
       expect(run(bare, "rev-parse", "main")).toBe(merged);
       expect(run(repo, "rev-parse", "main")).toBe(merged);
+    });
+
+    it("leaves nothing on the backup of a push that lost a race", async () => {
+      const bare = addRemote();
+      const backup = withBackup(bare);
+      racing(bare, 2, "rival");
+      const merged = await merge(commit(tree, "b", "theirs\n"), { remote: "origin", method: "squash" });
+      expect([bare, backup].map((r) => run(r, "rev-parse", "main"))).toEqual([merged, merged]);
     });
 
     it("shows no token", async () => {

@@ -184,7 +184,7 @@ export interface Git {
   /**
    * Merges the commit into the base. With a remote, the merge is pushed before the local base moves,
    * so that a push that fails leaves nothing behind. Safe to repeat. Resolves with the commit that
-   * holds the work, and says in `behind` why the local base could not follow it. Made again when
+   * holds the work, and says in `behind` why the local base, or a second push URL, could not follow it. Made again when
    * someone else pushed first. `making` is waited for with each commit before the base can get it,
    * and `made` are those of earlier tries.
    */
