@@ -35,7 +35,8 @@ function stepList(subtasks: Task[]): string {
 
 /** What the last review asked for, so the developer can answer each point. */
 function openFindings(comments: Comment[]): string {
-  const review = [...comments].reverse().find((c) => c.review)?.review;
+  // Ones that were answered already are not asked for again when something else sends the work back.
+  const review = [...comments].reverse().find((c) => c.review || c.reviewRequest)?.review;
   if (review?.verdict !== "changes_requested" && !review?.sentBack) return "";
   return `\n\n## Review findings to answer\n\n${review.findings.map(findingLine).join("\n")}\n\nFix each, or say why you disagree. Pass one entry per finding in \`responses\` of \`request_review\`, as addressed or disputed with a reason.`;
 }

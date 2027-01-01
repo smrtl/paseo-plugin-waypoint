@@ -138,6 +138,10 @@ export interface Execution {
   /** The pull request a person was told is closed, so that it is said once. Absent until then. */
   closedPr?: string;
   reviewRounds: number;
+  /** An approval that stood has already given the task its fresh rounds. Absent until then. */
+  approvedOnce?: true;
+  /** Reviews on the pull request already passed to the developer, by their id there. Absent until the first. */
+  handledReviews?: string[];
   currentReview: CurrentReview | null;
   previousPrs: string[];
   /** The commit on the base branch that holds the work, when Waypoint merged it without a pull request. */

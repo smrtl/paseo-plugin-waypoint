@@ -176,9 +176,11 @@ export function AttentionBox(props: {
           {merge.leavesPr ? ". The pull request is left open." : ""}
           {merge.behind
             ? ". The branch is behind the base branch."
-            : merge.blocked
-              ? ". The forge does not allow the merge yet."
-              : ""}
+            : merge.needsReview
+              ? ". Waiting for an approval on the pull request."
+              : merge.blocked
+                ? ". The forge does not allow the merge yet."
+                : ""}
         </Text>
       ) : null}
       {merging && merge?.newCommits ? (

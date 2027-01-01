@@ -6,6 +6,7 @@ export type PhaseName =
   | "needs input"
   | "reviewing"
   | "waiting for checks"
+  | "waiting for approval"
   | "merging"
   | "approved";
 
@@ -20,6 +21,8 @@ export interface Live {
   activeRole: Role | null;
   /** The forge still waits on checks or branch protection. */
   mergeBlocked: boolean;
+  /** Nothing but a person's approval on the pull request is missing. */
+  needsReview?: boolean;
 }
 
 /** Computed for display and the API. Never stored. Null for tasks that have not started. */
@@ -38,12 +41,14 @@ export function phase(
 
 function phaseName(task: Task, live: Live, mergeMode: Settings["mergeMode"]): PhaseName {
   if (task.attention) {
-    return task.attention.reason === "awaiting_merge" ? "approved" : "needs input";
+    if (task.attention.reason !== "awaiting_merge") return "needs input";
+    return live.needsReview ? "waiting for approval" : "approved";
   }
   if (task.status === "in_progress") {
     return live.activeRole === "developer" ? "working" : "queued";
   }
   if (task.execution?.currentReview?.verdict === "approved") {
+    if (live.needsReview) return "waiting for approval";
     if (live.mergeBlocked) return "waiting for checks";
     return mergeMode === "auto" ? "merging" : "approved";
   }

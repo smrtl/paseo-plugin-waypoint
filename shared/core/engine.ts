@@ -95,8 +95,10 @@ export function decide(input: {
   skip?: ReadonlySet<string>;
   /** Tasks whose next agent waits for a usage limit. They take no slot. */
   held?: ReadonlySet<string>;
+  /** Tasks that wait for an approval on their pull request, maybe for days. They do not count as open. */
+  outside?: ReadonlySet<string>;
 }): Action[] {
-  const { project, tasks, observed, now, skip, held } = input;
+  const { project, tasks, observed, now, skip, held, outside } = input;
   const running = project.automation === "running";
   const { settings } = project;
   const actions: Action[] = [];
@@ -191,7 +193,7 @@ export function decide(input: {
   }
 
   if (running) {
-    let open = all.filter(started).length;
+    let open = all.filter((t) => started(t) && !outside?.has(t.id)).length;
     for (const task of readyTasks(tasks)) {
       if (skip?.has(task.id) || held?.has(task.id)) continue;
       if (free <= 0 || open >= settings.maxOpenTasks) break;

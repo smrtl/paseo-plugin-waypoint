@@ -57,6 +57,20 @@ export interface PullRequest {
   blocked: boolean;
   /** The base branch has moved on, and the repository requires the branch to be up to date. */
   behind: boolean;
+  /** The checks could not be read, so `checks` only goes by what the forge says of the merge. */
+  checksUnread: boolean;
+  /** A person has yet to approve: the repository requires it, or someone wants changes. */
+  needsReview: boolean;
+  /** Reviews that ask for changes and still stand, of people with access to the repository and bots. */
+  changesRequested: RequestedChanges[];
+  /** People the forge shows as asked for a review now. */
+  reviewRequests: string[];
+}
+
+export interface RequestedChanges {
+  id: string;
+  author: string;
+  bot: boolean;
 }
 
 /** The forge could not be reached or did not answer in time, which is likely to pass soon. */
@@ -85,6 +99,13 @@ export interface Forge {
    * or to why it could not be read, so that a failure for some does not lose the rest.
    */
   pullRequests(repo: string, urls: string[]): Promise<Map<string, PullRequest | Error>>;
+  /**
+   * What reviews of a pull request say, with their authors' open comments on lines, by review id.
+   * `handled` are those that were read before.
+   */
+  reviewTexts(repo: string, url: string, ids: string[], handled: string[]): Promise<Map<string, string>>;
+  /** Asks someone who reviewed the pull request to look at it again. */
+  requestReview(repo: string, url: string, login: string): Promise<void>;
   close(repo: string, url: string): Promise<void>;
 }
 

@@ -1,6 +1,7 @@
 // The only writer of PR-driven transitions (spec 8.1).
 import { apply, fail, type Context, type Result, type State } from "./change";
-import { cancelRun, clearAttention, isStarted, moveTo, raiseAttention, returnToDeveloper } from "./lifecycle";
+import { cancelRun, clearAttention, isMergeFlag, isStarted, moveTo, raiseAttention, returnToDeveloper } from "./lifecycle";
+import type { Task } from "./model";
 
 export type PrEvent = "merged" | "closed" | "conflict" | "checks_failed";
 
@@ -78,6 +79,67 @@ export function pullRequestEvent(
     clearAttention(draft, id);
     returnToDeveloper(draft, id, what);
   });
+}
+
+/** A review on the pull request that asks for changes. */
+export interface OutsideReview {
+  id: string;
+  author: string;
+  bot: boolean;
+}
+
+/** Which of the reviews the developer has not been given yet. */
+export const unhandledReviews = <T extends OutsideReview>(task: Task, reviews: T[]): T[] =>
+  reviews.filter((r) => !task.execution?.handledReviews?.includes(r.id));
+
+/**
+ * The reviews to send the task back for now. Others wait: for a developer at work to report, or for
+ * a person to settle what the task needs. A person's review settles that the rounds have run out.
+ */
+export function reviewsToTake<T extends OutsideReview>(task: Task, reviews: T[]): T[] {
+  const reason = task.attention?.reason;
+  const found = unhandledReviews(task, reviews);
+  const { attachment } = task.execution ?? {};
+  // Someone's own agent is not watched, so it is let finish its turn and hand over first.
+  if (task.status === "in_review" && attachment?.adopted) return [];
+  if (task.status === "in_review" && (!reason || isMergeFlag(task))) return found;
+  return reason === "max_rounds" && found.some((r) => !r.bot) ? found : [];
+}
+
+/**
+ * Hands reviews made on the pull request to the developer. The limit on rounds is there to stop
+ * agents from going back and forth, so a person's review starts the count again. A bot's does not:
+ * it may come with every push.
+ */
+export function pullRequestReviewed(state: State, ctx: Context, id: string, reviews: (OutsideReview & { text: string })[]): Result {
+  return apply(state, ctx, (draft) => {
+    const task = draft.find(id) ?? fail("not_found", `No task ${id}`);
+    const taken = reviewsToTake(task, reviews);
+    if (!taken.length) return;
+    for (const { author, bot, text } of taken) {
+      draft.comment(id, {
+        type: bot ? "system" : "comment",
+        text: `${author} requested changes on the pull request:\n\n${text}`,
+        ...(bot ? {} : { author: { kind: "person", name: author } }),
+      });
+      draft.log(id, "pr_changes_requested", author);
+    }
+    clearAttention(draft, id);
+    // A reviewer still at work has nothing left to judge.
+    if (task.execution!.attachment?.role === "reviewer" && !task.execution!.currentReview?.verdict) cancelRun(draft, task);
+    const execution = draft.edit(id).execution!;
+    execution.handledReviews = [...(execution.handledReviews ?? []), ...taken.map((r) => r.id)];
+    const authors = taken.map((r) => r.author).join(", ");
+    if (taken.every((r) => r.bot)) return returnToDeveloper(draft, id, `Changes requested on the pull request by ${authors}`);
+    execution.reviewRounds = 0;
+    execution.currentReview = null;
+    moveTo(draft, id, "in_progress");
+  });
+}
+
+/** Notes that someone was asked on the forge to look again. The engine reads this back after a restart. */
+export function reviewRequested(state: State, ctx: Context, id: string, login: string): Result {
+  return apply(state, ctx, (draft) => draft.log(id, "pr_review_requested", login));
 }
 
 /** A closed pull request is open again, so closing it once more is news. */

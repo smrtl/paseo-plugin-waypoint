@@ -31,6 +31,7 @@ export const PHASE: Record<PhaseName, { label: string; icon: string }> = {
   "needs input": { label: "Needs input", icon: "TriangleAlert" },
   reviewing: { label: "Reviewing", icon: "ScanEye" },
   "waiting for checks": { label: "Waiting for checks", icon: "Hourglass" },
+  "waiting for approval": { label: "Waiting for approval", icon: "UserCheck" },
   merging: { label: "Merging", icon: "GitMerge" },
   approved: { label: "Ready to merge", icon: "GitMerge" },
 };
