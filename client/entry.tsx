@@ -1,7 +1,6 @@
 // The rows of the Backlog and the Inbox: two lines each, in titled groups. Those of the Inbox unfold.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Priority } from "../shared/core/model";
 import { priorityColor, rowColor } from "./colors";
@@ -80,7 +79,7 @@ export function Entry(props: {
   /** What is left out of the second line once it can be read below. */
   preview: string;
   open: boolean;
-  /** Whether a press unfolds it. Not while the task panel is open, which then shows what is pressed. */
+  /** Whether a press unfolds it. If not, it shows the task in the task panel. */
   unfolds: boolean;
   /** Shown in the task panel now. */
   selected: boolean;
@@ -90,9 +89,6 @@ export function Entry(props: {
 }) {
   const { theme, open } = props;
   const { muted } = styles(theme);
-  // Made when first unfolded, and only hidden after that, so that what was typed in it stays.
-  const [made, setMade] = useState(open);
-  if (open && !made) setMade(true);
   return (
     <View style={rowStyle(theme, props.selected)}>
       <View style={{ flexDirection: "row", gap: 8, padding: 8 }}>
@@ -109,7 +105,7 @@ export function Entry(props: {
           end={
             <>
               <Text style={muted}>{props.age}</Text>
-              {props.unfolds ? <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} /> : null}
+              {props.unfolds ? <Arrow theme={theme} open={open} /> : null}
             </>
           }
           full={open}
@@ -118,12 +114,26 @@ export function Entry(props: {
           onPress={props.onPress}
         />
       </View>
-      {made ? (
-        // Under the title, where there is room for that.
-        <View style={{ display: open ? "flex" : "none", gap: 12, maxWidth: READABLE, padding: 8, paddingTop: 4, paddingBottom: 12, paddingLeft: props.compact ? 8 : 8 + LEAD + 8 }}>
-          {props.children}
-        </View>
-      ) : null}
+      {open ? <Unfolded compact={props.compact}>{props.children}</Unfolded> : null}
+    </View>
+  );
+}
+
+/** At the far end of a row that unfolds. */
+export const Arrow = ({ theme, open }: { theme: PluginTheme; open: boolean }) => (
+  <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />
+);
+
+/** What a row unfolds into, under its title where there is room for that. */
+export function Unfolded(props: {
+  compact: boolean;
+  /** The room taken in front of what leads the row. */
+  before?: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <View style={{ gap: 12, maxWidth: READABLE, padding: 8, paddingTop: 4, paddingBottom: 12, paddingLeft: props.compact ? 8 : 8 + (props.before ?? 0) + LEAD + 8 }}>
+      {props.children}
     </View>
   );
 }

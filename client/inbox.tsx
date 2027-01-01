@@ -8,6 +8,7 @@ import { AttentionBody, questionsOf, since, whatFor, type Navigation } from "./a
 import { attentionColors, needsInput, readyToMerge } from "./colors";
 import type { Act, Item } from "./data";
 import { Entries, Entry } from "./entry";
+import { useKept } from "./kept";
 import { TextLink } from "./links";
 import { Proposals } from "./proposals";
 import { styles, TextButton } from "./ui";
@@ -17,12 +18,14 @@ export function Inbox(props: {
   tasks: Item[];
   act: Act;
   navigation?: Navigation;
-  /** The task in the task panel. While there is one, the rows stay folded and choose what it shows. */
+  /** The task in the task panel. */
   selected: string | null;
+  /** Whether rows unfold in place. If not, they show their task in the panel. */
+  unfolds: boolean;
   compact: boolean;
   onOpen(id: string): void;
 }) {
-  const { theme } = props;
+  const { theme, unfolds } = props;
   const { muted } = styles(theme);
   const merge = (task: Item) => task.attention!.reason === "awaiting_merge";
   const waiting = props.tasks
@@ -35,12 +38,11 @@ export function Inbox(props: {
   const [first, setFirst] = useState<string | null>(null);
   const current = waiting.some((t) => idOf(t) === first) ? first : waiting.length ? idOf(waiting[0]!) : null;
   if (current !== first) setFirst(current);
-  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  const [chosen, setChosen] = useKept<Record<string, boolean>>("inbox unfolded", {});
 
   const rows = (tasks: Item[]) =>
     tasks.map((task) => {
       const id = idOf(task);
-      const unfolds = !props.selected;
       const open = unfolds && (chosen[id] ?? id === current);
       return (
         <Waiting
@@ -49,7 +51,6 @@ export function Inbox(props: {
           task={task}
           selected={props.selected === task.id}
           open={open}
-          unfolds={unfolds}
           onPress={() => (unfolds ? setChosen((all) => ({ ...all, [id]: !open })) : props.onOpen(task.id))}
         />
       );
@@ -70,7 +71,7 @@ export function Inbox(props: {
           {rows(merges)}
         </Entries>
       ) : null}
-      <Proposals theme={theme} tasks={props.tasks} act={props.act} selected={props.selected} compact={props.compact} onOpen={props.onOpen} />
+      <Proposals theme={theme} tasks={props.tasks} act={props.act} selected={props.selected} unfolds={unfolds} compact={props.compact} onOpen={props.onOpen} />
     </View>
   );
 }

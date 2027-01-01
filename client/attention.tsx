@@ -7,6 +7,7 @@ import { Pressable, Text, View } from "react-native";
 import type { Attention, AttentionReason } from "../shared/core/model";
 import type { TaskSummary } from "../shared/views";
 import type { Act } from "./data";
+import { useKept } from "./kept";
 import { PullRequestRow } from "./links";
 import { confirmation } from "./moves";
 import { attentionColors } from "./colors";
@@ -48,6 +49,7 @@ export type Navigation = PluginScreenProps["navigation"];
 
 type Waiting = Pick<
   TaskSummary,
+  | "id"
   | "key"
   | "attention"
   | "session"
@@ -94,11 +96,15 @@ export function AttentionBody(props: { theme: PluginTheme; task: Waiting; act: A
   const { key, permission, approval, merge } = props.task;
   const attention = props.task.attention!;
   const { text, muted, row } = styles(theme);
-  const [reply, setReply] = useState("");
+  // Shared by the Inbox and the task panel, so that what was typed in one is found in the other.
+  const name = `attention ${props.task.id} ${attention.since} ${permission?.id ?? ""}`;
+  const [reply, setReply] = useKept(`${name} reply`, "");
   // Bumped to empty the input after it is used.
   const [sent, setSent] = useState(0);
   const used = async (result: Promise<unknown>) => {
-    if (await result) setSent((n) => n + 1);
+    if (!(await result)) return;
+    setReply("");
+    setSent((n) => n + 1);
   };
   const resolve = (action: "retry" | "rework" | "todo") =>
     act("task.attention.resolve", { key, action, comment: reply || undefined });
@@ -146,6 +152,7 @@ export function AttentionBody(props: { theme: PluginTheme; task: Waiting; act: A
         <Questions
           key={asking ? permission!.id : attention.since}
           theme={theme}
+          name={name}
           questions={questions}
           onSend={(answers) =>
             asking
@@ -193,6 +200,7 @@ export function AttentionBody(props: { theme: PluginTheme; task: Waiting; act: A
           // Where there is no carrying on without an answer, the empty box says why.
           label={attention.reason === "max_rounds" ? "Out of review rounds: say how to continue" : "Reply or instructions"}
           lines={2}
+          initial={reply}
           onChange={setReply}
           // Enter presses the green button. While a merge waits, what is typed sends the work back.
           onSubmit={merging ? (underway ? undefined : rework) : answer}

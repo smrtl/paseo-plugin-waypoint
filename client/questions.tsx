@@ -4,10 +4,13 @@ import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Platform, Pressable, Text, View, type TextStyle } from "react-native";
 import { inlineMarkdown, isAnswered, nextQuestion, readLabel, toAnswers, type Draft, type Question } from "../shared/core/questions";
+import { forget, useKept } from "./kept";
 import { Button, Field, styles } from "./ui";
 
 export function Questions(props: {
   theme: PluginTheme;
+  /** What the answers are kept under until they are sent. */
+  name: string;
   questions: Question[];
   onSend(answers: Record<string, string>): Promise<unknown>;
   /** Declines to answer, where the agent waits for one way or the other. */
@@ -15,14 +18,14 @@ export function Questions(props: {
 }) {
   const { theme, questions } = props;
   const { text, muted, row } = styles(theme);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useKept<Record<string, Draft>>(`${props.name} answers`, {});
   // Bumped to empty a text box when an option is picked over what is typed there.
   const [cleared, setCleared] = useState<Record<string, number>>({});
   const [sending, setSending] = useState(false);
   // Several are shown one at a time, under tabs.
   const tabbed = questions.length > 1;
-  const [shown, setShown] = useState(0);
-  const [seen, setSeen] = useState([questions[0]!.key]);
+  const [shown, setShown] = useKept(`${props.name} shown`, 0);
+  const [seen, setSeen] = useKept(`${props.name} seen`, [questions[0]!.key]);
   const show = (at: number) => {
     setShown(at);
     setSeen((all) => [...all, questions[at]!.key]);
@@ -34,7 +37,7 @@ export function Questions(props: {
   const send = async () => {
     if (!complete || sending) return;
     setSending(true);
-    await props.onSend(answers);
+    if (await props.onSend(answers)) forget(props.name);
     setSending(false);
   };
   // The main button, and Enter in a text box: on to what is left, then send.

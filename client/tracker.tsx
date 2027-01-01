@@ -23,6 +23,8 @@ import { onEscape } from "./web";
 
 type Tab = "board" | "backlog" | "inbox";
 type View_ = "auto" | "columns" | "list";
+/** How the rows of the Backlog and the Inbox show their task: unfolded in place, or in the task panel. */
+type Rows = "auto" | "list" | "drawer";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "board", label: "Board", icon: "SquareKanban" },
@@ -44,8 +46,10 @@ const BAR = { base: 820, project: 110, search: 220 };
 const DRAWER = { min: 340, start: 540, rest: 320 };
 
 /** Display choices, remembered while the app is open. */
-const display: { view: View_; cancelled: boolean; /** Null until it is dragged. */ drawer: number | null; project: string } = {
+const display: { view: View_; backlog: Rows; inbox: Rows; cancelled: boolean; /** Null until it is dragged. */ drawer: number | null; project: string } = {
   view: "auto",
+  backlog: "auto",
+  inbox: "auto",
   cancelled: false,
   drawer: null,
   project: "all",
@@ -72,6 +76,7 @@ export function Tracker(props: {
   const [visit, setVisit] = useState(0);
   const [filters, setFilters] = useFilters(props.scope);
   const [view, setView] = useState(display.view);
+  const [rows, setRows] = useState({ backlog: display.backlog, inbox: display.inbox });
   const [cancelled, setCancelled] = useState(display.cancelled);
   const [searching, setSearching] = useState(!!filters.search);
   const [filterProject, setFilterProject] = useState(display.project);
@@ -104,6 +109,14 @@ export function Tracker(props: {
     display.view = next;
     setView(next);
   };
+  const chooseRows = (list: "backlog" | "inbox", next: Rows) => {
+    display[list] = next;
+    setRows((all) => ({ ...all, [list]: next }));
+    // So that the choice shows: with the panel open, rows never unfold.
+    if (next === "list") setOpen(null);
+  };
+  // While the panel is open, a press on a row shows that task in it.
+  const unfolds = (list: "backlog" | "inbox") => !open && (rows[list] === "list" || (rows[list] === "auto" && narrow));
   const search = (value: string) => setFilters({ ...filters, search: value });
   const selected = scoped.length === 1 ? scoped[0] : null;
   const shownPage = page === "project" && !selected ? null : page;
@@ -240,37 +253,54 @@ export function Tracker(props: {
       <Popover theme={theme} label="More" triggerStyle={{ padding: 6 }} trigger={<Icon name="Ellipsis" size={16} color={theme.colors.foregroundMuted} />}>
         {(close) => (
           <>
-            {(
-              [
-                ["auto", "Automatic layout", "MonitorSmartphone"],
-                ["columns", "Columns", "SquareKanban"],
-                ["list", "List", "List"],
-              ] as const
-            ).map(([value, label, icon]) => (
-              <MenuItem
-                key={value}
-                theme={theme}
-                label={label}
-                icon={icon}
-                checked={view === value}
-                onPress={() => {
-                  chooseView(value);
-                  close();
-                }}
-              />
-            ))}
-            <MenuItem
-              theme={theme}
-              label="Show cancelled"
-              icon="CircleX"
-              checked={cancelled}
-              onPress={() => {
-                display.cancelled = !cancelled;
-                setCancelled(!cancelled);
-                close();
-              }}
-            />
-            <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 4 }} />
+            {/* First what is about the tab being looked at, which a settings page is not. */}
+            {shownPage ? null : (
+              <>
+                {tab === "board" ? (
+                  <Choices
+                    theme={theme}
+                    value={view}
+                    options={[
+                      ["auto", "Automatic layout", "MonitorSmartphone"],
+                      ["columns", "Columns", "SquareKanban"],
+                      ["list", "List", "List"],
+                    ]}
+                    onChoose={(next) => {
+                      chooseView(next);
+                      close();
+                    }}
+                  />
+                ) : (
+                  <Choices
+                    theme={theme}
+                    value={rows[tab]}
+                    options={[
+                      ["auto", "Automatic layout", "MonitorSmartphone"],
+                      ["drawer", "Open in drawer", "PanelRight"],
+                      ["list", "Unfold in list", "List"],
+                    ]}
+                    onChoose={(next) => {
+                      chooseRows(tab, next);
+                      close();
+                    }}
+                  />
+                )}
+                {tab === "board" ? (
+                  <MenuItem
+                    theme={theme}
+                    label="Show cancelled"
+                    icon="CircleX"
+                    checked={cancelled}
+                    onPress={() => {
+                      display.cancelled = !cancelled;
+                      setCancelled(!cancelled);
+                      close();
+                    }}
+                  />
+                ) : null}
+                <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 4 }} />
+              </>
+            )}
             {/* With several projects shown there is no one whose settings to open. */}
             <MenuItem
               theme={theme}
@@ -388,9 +418,9 @@ export function Tracker(props: {
           {tab === "board" ? (
             <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
           ) : tab === "backlog" ? (
-            <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} selected={open?.id ?? null} onOpen={onOpen} />
+            <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} selected={open?.id ?? null} unfolds={unfolds("backlog")} compact={narrow} onOpen={onOpen} />
           ) : (
-            <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} selected={open?.id ?? null} compact={narrow} onOpen={onOpen} />
+            <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} selected={open?.id ?? null} unfolds={unfolds("inbox")} compact={narrow} onOpen={onOpen} />
           )}
         </FormScroll>
       )}
@@ -446,6 +476,13 @@ export function Tracker(props: {
       )}
     </View>
   );
+}
+
+/** Menu items of which one is chosen. */
+function Choices<V extends string>(props: { theme: PluginTheme; value: V; options: [value: V, label: string, icon: string][]; onChoose(value: V): void }) {
+  return props.options.map(([value, label, icon]) => (
+    <MenuItem key={value} theme={props.theme} label={label} icon={icon} checked={props.value === value} onPress={() => props.onChoose(value)} />
+  ));
 }
 
 /** The drawer's left edge, which drags to change its width. */

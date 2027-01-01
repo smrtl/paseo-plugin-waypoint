@@ -8,6 +8,7 @@ import { previewOf } from "../shared/core/questions";
 import { since } from "./attention";
 import type { Act, Item } from "./data";
 import { Entries, Entry, Facts, Picking } from "./entry";
+import { useKept } from "./kept";
 import { Button, Check, Dropdown, Field, styles, TextButton } from "./ui";
 
 export function Proposals(props: {
@@ -16,6 +17,7 @@ export function Proposals(props: {
   act: Act;
   /** The task in the task panel. */
   selected: string | null;
+  unfolds: boolean;
   compact: boolean;
   onOpen(id: string): void;
 }) {
@@ -55,7 +57,7 @@ export function Proposals(props: {
             setSelected((s) => (s.includes(task.id) ? s.filter((id) => id !== task.id) : [...s, task.id]))
           }
           selected={props.selected === task.id}
-          unfolds={!props.selected}
+          unfolds={props.unfolds}
           compact={props.compact}
           onOpen={() => props.onOpen(task.id)}
         />
@@ -77,16 +79,17 @@ function Proposal(props: {
 }) {
   const { theme, task, act } = props;
   const { muted, row } = styles(theme);
-  const [unfolded, setUnfolded] = useState(false);
+  const name = `proposal ${task.id}`;
+  const [unfolded, setUnfolded] = useKept(`${name} unfolded`, false);
   const open = unfolded && props.unfolds;
-  const [mode, setMode] = useState<"accept" | "dismiss" | null>(null);
+  const [mode, setMode] = useKept<"accept" | "dismiss" | null>(`${name} mode`, null);
   // What the form started from, as the task can be edited beside it.
-  const [was, setWas] = useState({ title: task.title, acceptance: task.acceptance });
-  const [title, setTitle] = useState(task.title);
+  const [was, setWas] = useKept(`${name} was`, { title: task.title, acceptance: task.acceptance });
+  const [title, setTitle] = useKept(`${name} title`, task.title);
   /** Null until chosen, so that one changed elsewhere is kept. */
-  const [priority, setPriority] = useState<Priority | null>(null);
-  const [acceptance, setAcceptance] = useState(task.acceptance);
-  const [reason, setReason] = useState("");
+  const [priority, setPriority] = useKept<Priority | null>(`${name} priority`, null);
+  const [acceptance, setAcceptance] = useKept(`${name} acceptance`, task.acceptance);
+  const [reason, setReason] = useKept(`${name} reason`, "");
   const edit = () => {
     setWas({ title: task.title, acceptance: task.acceptance });
     setTitle(task.title);
@@ -144,7 +147,7 @@ function Proposal(props: {
         </View>
       ) : mode === "dismiss" ? (
         <View style={{ gap: 8 }}>
-          <Field theme={theme} label="Reason (optional)" onChange={setReason} />
+          <Field theme={theme} label="Reason (optional)" initial={reason} onChange={setReason} />
           <View style={row}>
             <Button theme={theme} danger label="Dismiss" onPress={() => act("task.dismiss", { key: task.id, reason })} />
             <Button theme={theme} label="Cancel" onPress={() => setMode(null)} />

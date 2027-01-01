@@ -1,18 +1,16 @@
 // Everything about one task (spec 11.5). A side panel when wide, a full page when narrow.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown, TextInput } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { PRIORITIES, STATUSES, SUBTASK_STATUSES, type Actor, type Priority, type Status } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
 import type { Input } from "../shared/operations";
-import { RPC } from "../shared/rpc";
 import type { TaskDetail } from "../shared/views";
 import { AttentionBox, since, type Navigation } from "./attention";
-import { usePresets, useTasks, type Act } from "./data";
+import { usePresets, useTask, useTasks, type Act } from "./data";
 import { Editable } from "./editable";
+import { useKept } from "./kept";
 import { FormScroll } from "./keyboard";
 import { resetTime } from "./limits";
 import { PullRequestRow } from "./links";
@@ -44,11 +42,7 @@ export function Detail(props: {
   margin: number;
 }) {
   const { theme, id, act, margin } = props;
-  const getTask = useRpc(RPC["task.get"]);
-  const query = useQuery({
-    queryKey: ["waypoint", "task", id],
-    queryFn: () => getTask({ key: id }) as Promise<TaskDetail>,
-  });
+  const query = useTask(id);
   const { muted, error } = styles(theme);
   return (
     <View style={{ flex: 1, minWidth: 0 }}>
@@ -71,9 +65,9 @@ export function Detail(props: {
   );
 }
 
-/** The text of one input. `turn` is its key: a new one empties what the input shows. */
-function useDraft() {
-  const [value, set] = useState("");
+/** The text of one input, kept under a name until it is used. `turn` is its key: a new one empties what the input shows. */
+function useDraft(name: string) {
+  const [value, set] = useKept(name, "");
   const [turn, setTurn] = useState(0);
   const clear = () => {
     set("");
@@ -95,9 +89,9 @@ function Body(props: {
   const { text, muted, heading, row } = styles(theme);
   const [tab, setTab] = useState<"comments" | "activity">("comments");
   const [roomy, setRoomy] = useState(false);
-  const comment = useDraft();
-  const subtask = useDraft();
-  const reply = useDraft();
+  const comment = useDraft(`comment ${task.id}`);
+  const subtask = useDraft(`subtask ${task.id}`);
+  const reply = useDraft(`rework ${task.id}`);
   const [moving, setMoving] = useState<Status | null>(null);
   const key = task.id;
   const project = props.projects.find((p) => task.key.startsWith(`${p.prefix}-`));

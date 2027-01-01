@@ -1,13 +1,14 @@
 // The ranked backlog (spec 11.3). Ranks are per project, so each project has its own list.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { Animated, PanResponder, Text, View } from "react-native";
-import type { Act, Item } from "./data";
+import { useTask, type Act, type Item } from "./data";
 import { compare, type Filters } from "./filters";
-import { Entries, Facts, Picking, rowStyle, RowText } from "./entry";
+import { Arrow, Entries, Facts, Picking, rowStyle, RowText, Unfolded } from "./entry";
+import { useKept } from "./kept";
 import { rankBetween } from "./rank";
-import { Check, styles, TextButton } from "./ui";
+import { Check, Section, styles, TextButton } from "./ui";
 
 export function Backlog(props: {
   theme: PluginTheme;
@@ -18,11 +19,16 @@ export function Backlog(props: {
   act: Act;
   /** The task in the task panel. */
   selected: string | null;
+  /** Whether rows unfold in place. If not, they show their task in the panel. */
+  unfolds: boolean;
+  compact: boolean;
   onOpen(id: string): void;
 }) {
   const { theme, filters, act } = props;
   const { muted } = styles(theme);
   const [picked, setPicked] = useState<string[]>([]);
+  const [unfolded, setUnfolded] = useKept<string[]>("backlog unfolded", []);
+  const isOpen = (id: string) => props.unfolds && unfolded.includes(id);
   const tasks = props.tasks.filter((t) => t.status === "backlog").sort(compare(filters.sort));
   const projects = [...new Map(tasks.map((t) => [t.project.id, t.project])).values()];
   // Dragging sets the manual order, which priority order keeps within each priority.
@@ -101,11 +107,25 @@ export function Backlog(props: {
                         {task.acceptance ? "" : " · no acceptance"}
                       </>
                     }
+                    end={props.unfolds ? <Arrow theme={theme} open={isOpen(task.id)} /> : null}
+                    full={isOpen(task.id)}
+                    expanded={props.unfolds ? isOpen(task.id) : undefined}
                     selected={props.selected === task.id}
-                    onPress={() => props.onOpen(task.id)}
+                    onPress={() =>
+                      props.unfolds
+                        ? setUnfolded((all) => (all.includes(task.id) ? all.filter((id) => id !== task.id) : [...all, task.id]))
+                        : props.onOpen(task.id)
+                    }
                   />
                 );
               }}
+              below={(index) =>
+                isOpen(ids[index]!) ? (
+                  <Unfolded compact={props.compact} before={canDrag ? GRIP + 8 : 0}>
+                    <Spec theme={theme} task={list[index]!} onOpen={() => props.onOpen(ids[index]!)} />
+                  </Unfolded>
+                ) : null
+              }
             />
           </Entries>
         );
@@ -114,6 +134,30 @@ export function Backlog(props: {
   );
 }
 
+/** What is planned for a task, to read through. */
+function Spec({ theme, task, onOpen }: { theme: PluginTheme; task: Item; onOpen(): void }) {
+  const { muted, error } = styles(theme);
+  const query = useTask(task.id);
+  return (
+    <>
+      <TextButton theme={theme} muted icon="PanelRight" label="Open task" onPress={onOpen} />
+      {query.data ? (
+        query.data.description ? <Markdown>{query.data.description}</Markdown> : <Text style={muted}>No description.</Text>
+      ) : (
+        <Text style={query.error ? error : muted}>{query.error?.message ?? "Loading…"}</Text>
+      )}
+      {task.acceptance ? (
+        <Section theme={theme} title="Acceptance criteria">
+          <Markdown>{task.acceptance}</Markdown>
+        </Section>
+      ) : null}
+    </>
+  );
+}
+
+/** The width of a grip. */
+const GRIP = 24;
+
 /** A list whose rows can be reordered by their grip. */
 function Rows(props: {
   theme: PluginTheme;
@@ -121,6 +165,8 @@ function Rows(props: {
   ids: string[];
   selected: string | null;
   render(index: number): React.ReactNode;
+  /** Under a row, while it is unfolded. */
+  below(index: number): React.ReactNode;
   onReorder(from: number, to: number): void;
 }) {
   const heights = useRef(new Map<string, number>());
@@ -146,6 +192,7 @@ function Rows(props: {
           selected={props.selected === id}
           onHeight={(h) => heights.current.set(id, h)}
           onDrop={(dy) => props.onReorder(index, target(index, dy))}
+          below={props.below(index)}
         >
           {props.render(index)}
         </Row>
@@ -160,6 +207,7 @@ function Row(props: {
   selected: boolean;
   onHeight(height: number): void;
   onDrop(dy: number): void;
+  below: React.ReactNode;
   children: React.ReactNode;
 }) {
   const offset = useRef(new Animated.Value(0)).current;
@@ -190,20 +238,19 @@ function Row(props: {
       onLayout={(e) => props.onHeight(e.nativeEvent.layout.height + 4)}
       style={{
         ...rowStyle(props.theme, props.selected),
-        flexDirection: "row",
-        gap: 8,
-        alignItems: "center",
-        padding: 8,
         transform: [{ translateY: offset }],
         zIndex: active ? 10 : 0,
       }}
     >
-      {props.canDrag ? (
-        <View {...responder.panHandlers} accessibilityLabel="Drag to reorder" style={{ padding: 4 }}>
-          <Icon name="GripVertical" size={16} color={props.theme.colors.foregroundMuted} />
-        </View>
-      ) : null}
-      {props.children}
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center", padding: 8 }}>
+        {props.canDrag ? (
+          <View {...responder.panHandlers} accessibilityLabel="Drag to reorder" style={{ width: GRIP, padding: 4 }}>
+            <Icon name="GripVertical" size={16} color={props.theme.colors.foregroundMuted} />
+          </View>
+        ) : null}
+        {props.children}
+      </View>
+      {props.below}
     </Animated.View>
   );
 }
