@@ -13,6 +13,8 @@ const HEAD_MS = 10 * 60_000;
 const HEAD_FAILED_MS = 60_000;
 /** A push runs the repository's hooks, which may take their time. */
 const PUSH_MS = 3 * 60_000;
+/** How often a merge is made and pushed again because someone else pushed first. */
+const PUSHES = 3;
 /** How long the output of a check may stay open after it has ended. */
 const DRAIN_MS = 5000;
 
@@ -117,6 +119,32 @@ async function fetched(repo: string, remote: string, branch: string): Promise<st
   if (!(await git(repo, "ls-remote", remote, `refs/heads/${branch}`))) return null;
   await git(repo, "fetch", remote, `+refs/heads/${branch}:${remoteRef(remote, branch)}`);
   return commitAt(repo, remoteRef(remote, branch));
+}
+
+/** The first of the commits that the ref holds. */
+async function heldBy(repo: string, commits: string[], ref: string): Promise<string | null> {
+  for (const commit of commits) if ((await commitAt(repo, commit)) && (await isAncestor(repo, commit, ref))) return commit;
+  return null;
+}
+
+/** A URL as it can be shown: without a password or token in it. */
+const shown = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "$1");
+
+/**
+ * Why a push would not reach the base that was fetched, where the remote has a push URL of its own.
+ * Two URLs of one repository can look quite different, so it is asked what is there. One that does
+ * not say is left for the push to find out.
+ */
+async function pushedElsewhere(repo: string, remote: string, branch: string, there: string): Promise<string | null> {
+  const from = await git(repo, "remote", "get-url", remote);
+  const to = (await git(repo, "remote", "get-url", "--push", "--all", remote)).split("\n");
+  for (const url of to) {
+    if (!url || url === from) continue;
+    const asked = await ran("git", ["ls-remote", "--", url, `refs/heads/${branch}`], repo).catch(() => null);
+    if (!asked || asked.code || asked.stdout.split(/\s/)[0] === there) continue;
+    return `${remote} is fetched from ${shown(from)} but pushed to ${shown(url)}, and ${branch} is not the same on both. Point both at one repository with \`git remote set-url\`, or bring them level, then try again`;
+  }
+  return null;
 }
 
 /** The tree of merging `theirs` into `ours`, or null if they conflict. */
@@ -371,7 +399,8 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
 
     async unpublished(repo, base, remote, commits) {
       const local = await commitAt(repo, `refs/heads/${base}`);
-      const there = await fetched(repo, remote, await nameThere(repo, base, remote));
+      const name = await nameThere(repo, base, remote);
+      const there = await fetched(repo, remote, name);
       // Without the base there, branches are taken from the local one, which misses nothing.
       if (!local || !there) return [];
       const found: string[] = [];
@@ -379,6 +408,9 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
         if (!(await commitAt(repo, commit))) continue;
         if ((await isAncestor(repo, commit, local)) && !(there && (await isAncestor(repo, commit, there)))) found.push(commit);
       }
+      // Pushing the base again would not help then.
+      const elsewhere = found.length ? await pushedElsewhere(repo, remote, name, there) : null;
+      if (elsewhere) throw new NeedsPerson(elsewhere);
       return found;
     },
 
@@ -387,7 +419,8 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
       if (current.stdout !== branch) return `The workspace is not on branch ${branch}`;
       if (await git(directory, "status", "--porcelain")) return "There are uncommitted changes";
       const remotes = (await git(directory, "remote")).split("\n").filter(Boolean);
-      const known = [`refs/heads/${base}`, ...remotes.map((r) => remoteRef(r, base))];
+      const known = [`refs/heads/${base}`];
+      for (const r of remotes) known.push(remoteRef(r, await nameThere(directory, base, r)));
       const refs: string[] = [];
       for (const ref of known) if (await commitAt(directory, ref)) refs.push(ref);
       const ahead = await git(directory, "rev-list", "--count", "HEAD", "--not", ...refs);
@@ -462,7 +495,7 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
       if (here) await change(here, "switch", branch);
     },
 
-    async state(repo, { base, branch, remote, head }) {
+    async state(repo, { base, branch, remote, head, made }) {
       const name = remote ? await nameThere(repo, base, remote) : base;
       if (remote) await fetched(repo, remote, name);
       const onto = await target(repo, base, remote);
@@ -471,95 +504,124 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
       if (!sha) throw new Error(`There is no branch ${branch}`);
       const published = remote ? await commitAt(repo, remoteRef(remote, name)) : onto;
       const asked = head ?? sha;
+      // Commits added since are not in what was made, so that says nothing about them.
+      const mergedAs = published && made?.sha === sha ? await heldBy(repo, made.commits, published) : null;
+      if (mergedAs) return { sha, merged: true, mergedAs, conflict: false };
       const merged = !!published && !!(await commitAt(repo, asked)) && (await isAncestor(repo, asked, published));
       return { sha, merged, conflict: !merged && !(await mergeTree(repo, onto, sha)) };
     },
 
-    merge: (repo, { base, branch, remote, sha, method, title }) =>
+    merge: (repo, { base, branch, remote, sha, method, title, made, making }) =>
       inTurn(repo, async () => {
         const name = remote ? await nameThere(repo, base, remote) : base;
-        const there = remote ? await fetched(repo, remote, name) : null;
-        const local = await commitAt(repo, `refs/heads/${base}`);
-        // What the work goes on top of: the remote's base where there is a remote.
-        let onto: string;
-        if (remote) {
-          if (!there) {
-            const upstream = await config(repo, `branch.${base}.merge`);
-            const hint =
-              upstream && upstream !== `refs/heads/${base}`
-                ? `. To push to its upstream ${upstream.replace("refs/heads/", "")} instead, set git's push.default to upstream`
-                : "";
-            throw new NeedsPerson(`${remote} has no branch ${name} yet. Push ${base} first, then try again${hint}`);
-          }
-          // Waypoint moves the local base only to what the remote has, so any other commit on it is
-          // a person's, also one the task has taken into its branch.
-          if (local && !(await isAncestor(repo, local, there))) {
-            if (!(await isAncestor(repo, there, local))) {
-              throw new NeedsPerson(
-                `${base} and ${remote}/${name} have diverged. Bring ${base} up to date, for instance with \`git pull --rebase\`, and push it`,
-              );
+        const attempts = [...(made ?? [])];
+        // Again from the start when someone else pushed first.
+        for (let pushes = 0; ; ) {
+          const there = remote ? await fetched(repo, remote, name) : null;
+          const local = await commitAt(repo, `refs/heads/${base}`);
+          // What the work goes on top of: the remote's base where there is a remote.
+          let onto: string;
+          if (remote) {
+            if (!there) {
+              const upstream = await config(repo, `branch.${base}.merge`);
+              const hint =
+                upstream && upstream !== `refs/heads/${base}`
+                  ? `. To push to its upstream ${upstream.replace("refs/heads/", "")} instead, set git's push.default to upstream`
+                  : "";
+              throw new NeedsPerson(`${remote} has no branch ${name} yet. Push ${base} first, then try again${hint}`);
             }
-            const others = await git(repo, "rev-list", "--count", local, "--not", there);
-            const commits = others === "1" ? "a commit" : `${others} commits`;
-            throw new NeedsPerson(`${base} has ${commits} that ${remote} lacks. Push ${base} first, then try again`);
+            const elsewhere = await pushedElsewhere(repo, remote, name, there);
+            if (elsewhere) {
+              // Or someone pushed between the two looks.
+              if (pushes++ < PUSHES && (await fetched(repo, remote, name)) !== there) continue;
+              throw new NeedsPerson(elsewhere);
+            }
+            // Waypoint moves the local base only to what the remote has, so any other commit on it is
+            // a person's, also one the task has taken into its branch.
+            if (local && !(await isAncestor(repo, local, there))) {
+              if (!(await isAncestor(repo, there, local))) {
+                throw new NeedsPerson(
+                  `${base} and ${remote}/${name} have diverged. Bring ${base} up to date, for instance with \`git pull --rebase\`, and push it`,
+                );
+              }
+              const others = await git(repo, "rev-list", "--count", local, "--not", there);
+              const commits = others === "1" ? "a commit" : `${others} commits`;
+              throw new NeedsPerson(`${base} has ${commits} that ${remote} lacks. Push ${base} first, then try again`);
+            }
+            onto = there;
+          } else {
+            if (!local) throw new Error(`There is no base branch ${base}`);
+            onto = local;
           }
-          onto = there;
-        } else {
-          if (!local) throw new Error(`There is no base branch ${base}`);
-          onto = local;
-        }
 
-        // Only commits are made here; no branch moves and no file changes until the work is in.
-        let next = onto;
-        // It may be in already: merged by hand, or before this was interrupted.
-        if (!(await isAncestor(repo, sha, onto))) {
-          const tree = await mergeTree(repo, onto, sha);
-          if (!tree) throw conflict();
-          // Nothing left to add, as after a squash that was not recorded.
-          if (tree !== (await git(repo, "rev-parse", `${onto}^{tree}`))) {
-            const squashed = () => git(repo, "commit-tree", tree, "-p", onto, "-m", title);
-            // A branch that cannot be replayed without losing something goes in as one commit.
-            if (method === "rebase") next = (await rebased(repo, onto, sha, tree)) ?? (await squashed());
-            else if (method === "squash") next = await squashed();
-            else next = await git(repo, "commit-tree", tree, "-p", onto, "-p", sha, "-m", `Merge branch '${branch}'\n\n${title}`);
+          // Only commits are made here; no branch moves and no file changes until the work is in.
+          let next = onto;
+          // It may be in already: merged by hand, or before this was interrupted.
+          const earlier = await heldBy(repo, attempts, onto);
+          if (!earlier && !(await isAncestor(repo, sha, onto))) {
+            const tree = await mergeTree(repo, onto, sha);
+            if (!tree) throw conflict();
+            // Nothing left to add, as after a squash that was not recorded.
+            if (tree !== (await git(repo, "rev-parse", `${onto}^{tree}`))) {
+              const squashed = () => git(repo, "commit-tree", tree, "-p", onto, "-m", title);
+              // A branch that cannot be replayed without losing something goes in as one commit.
+              if (method === "rebase") next = (await rebased(repo, onto, sha, tree)) ?? (await squashed());
+              else if (method === "squash") next = await squashed();
+              else next = await git(repo, "commit-tree", tree, "-p", onto, "-p", sha, "-m", `Merge branch '${branch}'\n\n${title}`);
+            }
           }
-        }
 
-        if (!remote) {
-          if (next !== local) await advance(repo, base, local, next);
-          return { commit: next };
-        }
+          const commit = earlier ?? next;
+          const note = async () => {
+            attempts.push(next);
+            await making?.(next);
+          };
 
-        if (next !== there) {
-          const blocked = local ? await inTheWay(repo, base, local, next) : null;
-          if (blocked) throw new NeedsPerson(blocked);
-          const failure = (why: string) => `The push to ${remote} failed, and nothing was merged. ${why}`;
-          // Cut off, it may have arrived all the same; asking again finds that out.
-          const unfinished = (why: string) => `The push to ${remote} did not finish, so it may or may not have arrived. ${why}`;
-          // The commit alone: no tags, and nothing a person puts on the base meanwhile.
-          const result = await ran("git", ["push", "--no-follow-tags", remote, `${next}:refs/heads/${name}`], repo, PUSH_MS).catch(
-            (error: Error) => {
-              throw error instanceof Unreachable ? new Unreachable(unfinished(error.message)) : new Error(failure(error.message));
-            },
-          );
-          if (result.code) {
-            const why = result.stderr || result.stdout;
-            throw isUnreachable(why) ? new Unreachable(unfinished(why)) : new NeedsPerson(failure(why));
+          if (!remote) {
+            if (next !== local) {
+              await note();
+              await advance(repo, base, local, next);
+            }
+            return { commit };
           }
-        }
-        // An upstream is set only where the branch has none, so that nothing set up is changed.
-        if (!(await config(repo, `branch.${base}.merge`))) {
-          await git(repo, "config", `branch.${base}.remote`, remote);
-          await git(repo, "config", `branch.${base}.merge`, `refs/heads/${name}`);
-        }
-        if (next === local) return { commit: next };
-        // The work is in by now, so a local base that cannot follow is only worth a word.
-        try {
-          await advance(repo, base, local, next);
-          return { commit: next };
-        } catch (error) {
-          const why = error instanceof Error ? error.message : String(error);
-          return { commit: next, behind: `The work is on ${remote}/${name}, but ${base} here is behind it. ${why}` };
+
+          if (next !== there) {
+            const blocked = local ? await inTheWay(repo, base, local, next) : null;
+            if (blocked) throw new NeedsPerson(blocked);
+            const failure = (why: string) => `The push to ${remote} failed, and nothing was merged. ${why}`;
+            // Cut off, it may have arrived all the same; asking again finds that out.
+            const unfinished = (why: string) => `The push to ${remote} did not finish, so it may or may not have arrived. ${why}`;
+            if (pushes++ >= PUSHES) throw new Error(failure(`Others pushed to ${name} first, ${PUSHES} times in a row`));
+            await note();
+            // The commit alone: no tags, and nothing a person puts on the base meanwhile.
+            const result = await ran("git", ["push", "--no-follow-tags", remote, `${next}:refs/heads/${name}`], repo, PUSH_MS).catch(
+              (error: Error) => {
+                throw error instanceof Unreachable ? new Unreachable(unfinished(error.message)) : new Error(failure(error.message));
+              },
+            );
+            if (result.code) {
+              const why = result.stderr || result.stdout;
+              if (isUnreachable(why)) throw new Unreachable(unfinished(why));
+              // What git says of it depends on the language and on the server, so it is looked at instead.
+              const now = await fetched(repo, remote, name).catch(() => null);
+              if (now && now !== there) continue;
+              throw new NeedsPerson(failure(why));
+            }
+          }
+          // An upstream is set only where the branch has none, so that nothing set up is changed.
+          if (!(await config(repo, `branch.${base}.merge`))) {
+            await git(repo, "config", `branch.${base}.remote`, remote);
+            await git(repo, "config", `branch.${base}.merge`, `refs/heads/${name}`);
+          }
+          if (next === local) return { commit };
+          // The work is in by now, so a local base that cannot follow is only worth a word.
+          try {
+            await advance(repo, base, local, next);
+            return { commit };
+          } catch (error) {
+            const why = error instanceof Error ? error.message : String(error);
+            return { commit, behind: `The work is on ${remote}/${name}, but ${base} here is behind it. ${why}` };
+          }
         }
       }),
 

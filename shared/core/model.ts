@@ -129,6 +129,11 @@ export interface CurrentReview {
   merging?: boolean;
   /** The commit that merge was for. */
   mergeSha?: string;
+  /**
+   * The commits made to merge that one without a pull request, and the server each was to go to.
+   * Recorded before they leave, to tell later whether one arrived. Absent until the first.
+   */
+  mergeTries?: { commit: string; host?: string }[];
 }
 
 export interface Execution {

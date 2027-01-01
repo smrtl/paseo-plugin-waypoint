@@ -1,7 +1,7 @@
 // A host, forge and agents that live in memory, with a switch to fail any step.
 import type { Observation } from "../shared/core/engine";
 import { NeedsPerson } from "../shared/core/engine-ports";
-import type { AgentRuntime, Forge, Git, PullRequest, Remote, UsageLimit, Workspaces } from "../shared/core/engine-ports";
+import type { AgentRuntime, BranchState, Forge, Git, PullRequest, Remote, UsageLimit, Workspaces } from "../shared/core/engine-ports";
 
 type Seen = Omit<Observation, "idleSince">;
 
@@ -26,7 +26,7 @@ export class FakeWorld {
   /** The repository's remote. Null for none. */
   remote: Remote | null = { name: "origin", github: true, host: "forge.test" };
   /** Of branches merged without a pull request. */
-  branchState = { sha: "c1", merged: false, conflict: false };
+  branchState: BranchState = { sha: "c1", merged: false, conflict: false };
   /** Thrown by the next merges without a pull request. */
   mergeError: Error | null = null;
   mergedHere: Parameters<Git["merge"]>[1][] = [];
@@ -216,6 +216,7 @@ export class FakeWorld {
     state: async () => ({ ...this.branchState }),
     merge: async (_, input) => {
       await this.duringMerge?.();
+      await input.making?.("m1");
       if (this.mergeError) throw this.mergeError;
       this.mergedHere.push(input);
       return { commit: "m1", behind: this.behind };

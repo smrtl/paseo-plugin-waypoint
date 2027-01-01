@@ -320,6 +320,162 @@ describe("with a remote", () => {
     expect(run(repo, "rev-parse", "main")).toBe(result.commit);
   });
 
+  const METHODS = ["merge", "squash", "rebase"] as const;
+  /** Someone else pushes each time a push is about to leave here, at most that many times. */
+  const racing = (bare: string, times: number, file: string) => {
+    const clone = join(dir, "rival");
+    run(dir, "clone", "-q", bare, clone);
+    const count = join(dir, "count");
+    writeFileSync(
+      join(repo, ".git", "hooks", "pre-push"),
+      `#!/bin/sh
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+n=$(cat '${count}' 2>/dev/null || echo 0)
+echo $((n + 1)) > '${count}'
+[ "$n" -ge ${times} ] && exit 0
+cd '${clone}' && git pull -q && echo "rival $n" > '${file}' && git add . && git commit -qm "Rival $n" && git push -q origin main
+`,
+      { mode: 0o755 },
+    );
+    return () => Number(readFileSync(count, "utf8"));
+  };
+
+  it.each(METHODS)("merges again when someone else pushed first (%s)", async (method) => {
+    const bare = addRemote();
+    const pushes = racing(bare, 2, "rival");
+    const sha = commit(tree, "b", "theirs\n");
+    const made: string[] = [];
+    const merged = await merge(sha, { remote: "origin", method, making: (c) => void made.push(c) });
+    expect(pushes()).toBe(3);
+    expect(made).toHaveLength(3);
+    expect(made[2]).toBe(merged);
+    expect(run(bare, "rev-parse", "main")).toBe(merged);
+    expect(run(repo, "rev-parse", "main")).toBe(merged);
+    expect(read(repo, "rival")).toBe("rival 1\n");
+    expect(run(bare, "log", "--format=%s", "main").match(/Rival/g)).toHaveLength(2);
+  });
+
+  it("gives up for now, without a person, when others keep pushing first", async () => {
+    const bare = addRemote();
+    const before = run(repo, "rev-parse", "main");
+    const pushes = racing(bare, 9, "rival");
+    const error = await merge(commit(tree, "b", "theirs\n"), { remote: "origin" }).catch((e) => e);
+    expect(error.message).toMatch(/pushed to main first, 3 times/);
+    expect(error).not.toBeInstanceOf(NeedsPerson);
+    expect(pushes()).toBe(3);
+    expect(run(repo, "rev-parse", "main")).toBe(before);
+  });
+
+  it("reports a conflict with what someone else pushed first", async () => {
+    const bare = addRemote();
+    racing(bare, 1, "b");
+    await expect(merge(commit(tree, "b", "theirs\n"), { remote: "origin" })).rejects.toThrow(/merge conflict/);
+    expect(run(bare, "show", "main:b")).toBe("rival 0");
+  });
+
+  it.each(METHODS)("knows its merge again though the same lines changed since (%s)", async (method) => {
+    const bare = addRemote();
+    // So that neither method can simply fast-forward.
+    elsewhere(bare, "c", "moved\n");
+    const before = run(repo, "rev-parse", "main");
+    const sha = commit(tree, "b", "theirs\n");
+    const made: string[] = [];
+    const merged = await merge(sha, { remote: "origin", method, making: (c) => void made.push(c) });
+    expect(made).toEqual([merged]);
+    // As if it had been cut off before the local base moved.
+    run(repo, "reset", "-q", "--hard", before);
+    elsewhere(bare, "b", "changed since\n");
+    const input = { base: "main", branch: "task", remote: "origin", head: sha };
+    if (method !== "merge") expect(await git.state(repo, input)).toMatchObject({ merged: false, conflict: true });
+    expect(await git.state(repo, { ...input, made: { sha, commits: made } })).toEqual({ sha, merged: true, mergedAs: merged, conflict: false });
+    const tip = run(bare, "rev-parse", "main");
+    expect(await merge(sha, { remote: "origin", method, made })).toBe(merged);
+    expect(run(bare, "rev-parse", "main")).toBe(tip);
+    expect(run(repo, "rev-parse", "main")).toBe(tip);
+  });
+
+  it("does not take commits added since for merged", async () => {
+    addRemote();
+    const sha = commit(tree, "b", "theirs\n");
+    run(repo, "commit", "-q", "--allow-empty", "-m", "moved");
+    run(repo, "push", "-q", "origin", "main");
+    const merged = await merge(sha, { remote: "origin", method: "squash" });
+    const more = commit(tree, "d", "more\n");
+    const state = await git.state(repo, { base: "main", branch: "task", remote: "origin", head: more, made: { sha, commits: [merged] } });
+    expect(state).toMatchObject({ sha: more, merged: false });
+  });
+
+  it("does not take a merge that never arrived for merged", async () => {
+    const bare = addRemote();
+    refuse(bare);
+    const sha = commit(tree, "b", "theirs\n");
+    const commits: string[] = [];
+    const error = await merge(sha, { remote: "origin", making: (c) => void commits.push(c) }).catch((e) => e);
+    expect(error).toBeInstanceOf(NeedsPerson);
+    expect(commits).toHaveLength(1);
+    expect(await git.state(repo, { base: "main", branch: "task", remote: "origin", head: sha, made: { sha, commits } })).toMatchObject({ merged: false });
+  });
+
+  describe("pushed to by another URL", () => {
+    it("merges nothing where that is another repository", async () => {
+      const bare = addRemote();
+      const other = join(dir, "other.git");
+      run(dir, "clone", "-q", "--bare", bare, other);
+      elsewhere(other, "x", "only there\n");
+      run(repo, "remote", "set-url", "--push", "origin", other);
+      const tips = () => [repo, bare, other].map((r) => run(r, "rev-parse", "main"));
+      const before = tips();
+      const error = await merge(commit(tree, "b", "theirs\n"), { remote: "origin" }).catch((e) => e);
+      expect(error).toBeInstanceOf(NeedsPerson);
+      expect(error.message).toContain(`fetched from ${bare} but pushed to ${other}`);
+      expect(tips()).toEqual(before);
+    });
+
+    it("says that, not to push, once a merge went to the other one", async () => {
+      const bare = addRemote();
+      const other = join(dir, "other.git");
+      run(dir, "clone", "-q", "--bare", bare, other);
+      run(repo, "remote", "set-url", "--push", "origin", other);
+      const merged = await merge(commit(tree, "b", "theirs\n"), { remote: "origin" });
+      await expect(git.unpublished(repo, "main", "origin", [merged])).rejects.toThrow(/but pushed to/);
+      await expect(merge(commit(tree, "d", "more\n"), { remote: "origin" })).rejects.toThrow(/but pushed to/);
+    });
+
+    it("goes ahead where it is the same one", async () => {
+      const bare = addRemote();
+      run(repo, "remote", "set-url", "--push", "origin", `file://${bare}`);
+      const merged = await merge(commit(tree, "b", "theirs\n"), { remote: "origin" });
+      expect(run(bare, "rev-parse", "main")).toBe(merged);
+    });
+
+    it("shows no token", async () => {
+      const bare = addRemote();
+      const other = join(dir, "other.git");
+      run(dir, "clone", "-q", "--bare", bare, other);
+      elsewhere(other, "x", "only there\n");
+      run(repo, "remote", "set-url", "--push", "origin", "https://me:s3cret@push.test/o/r.git");
+      // Stands in for the server, and only for what is asked of that URL.
+      run(repo, "config", `url.${other}.insteadOf`, "https://me:s3cret@push.test/o/r.git");
+      const error = await merge(commit(tree, "b", "theirs\n"), { remote: "origin" }).catch((e) => e);
+      expect(error.message).toMatch(/but pushed to/);
+      expect(error.message).not.toContain("s3cret");
+    });
+  });
+
+  it("finds nothing to review on a branch of an upstream with another name", async () => {
+    const bare = addRemote();
+    run(repo, "config", "push.default", "upstream");
+    run(repo, "push", "-q", "-u", "origin", "main:trunk");
+    const clone = join(dir, "clone");
+    run(dir, "clone", "-q", "-b", "trunk", bare, clone);
+    commit(clone, "c", "from elsewhere\n");
+    run(clone, "push", "-q", "origin", "trunk");
+    run(tree, "reset", "-q", "--hard", await git.startPoint(repo, "main", "origin"));
+    expect(await git.uncommitted(tree, "main", "task")).toMatch(/nothing to review/);
+    commit(tree, "b", "theirs\n");
+    expect(await git.uncommitted(tree, "main", "task")).toBeNull();
+  });
+
   it("pushes no tags along", async () => {
     const bare = addRemote();
     run(repo, "config", "push.followTags", "true");

@@ -65,6 +65,8 @@ export interface PullRequest {
   changesRequested: RequestedChanges[];
   /** People the forge shows as asked for a review now. */
   reviewRequests: string[];
+  /** Without a pull request: the commit Waypoint made that got the work in, if it was one. */
+  mergedAs?: string;
 }
 
 export interface RequestedChanges {
@@ -127,6 +129,8 @@ export interface BranchState {
   sha: string;
   /** Whether the base, on the remote if there is one, holds the commit asked about. */
   merged: boolean;
+  /** Which of the commits made for it the base holds, if that is how it is known to be merged. */
+  mergedAs?: string;
   conflict: boolean;
 }
 
@@ -168,16 +172,34 @@ export interface Git {
     branch: string,
     input: { former: FormerWorkspace[]; directory?: string; remote: string | null },
   ): Promise<void>;
-  /** `head` is the commit that counts as merged, by default the tip. */
-  state(repo: string, input: { base: string; branch: string; remote: string | null; head?: string }): Promise<BranchState>;
+  /**
+   * `head` is the commit that counts as merged, by default the tip. So does any of `made`, the
+   * commits earlier merges of `sha` made, for as long as that is the tip: a squash or rebase leaves
+   * nothing else to tell by.
+   */
+  state(
+    repo: string,
+    input: { base: string; branch: string; remote: string | null; head?: string; made?: { sha: string; commits: string[] } },
+  ): Promise<BranchState>;
   /**
    * Merges the commit into the base. With a remote, the merge is pushed before the local base moves,
    * so that a push that fails leaves nothing behind. Safe to repeat. Resolves with the commit that
-   * holds the work, and says in `behind` why the local base could not follow it.
+   * holds the work, and says in `behind` why the local base could not follow it. Made again when
+   * someone else pushed first. `making` is waited for with each commit before the base can get it,
+   * and `made` are those of earlier tries.
    */
   merge(
     repo: string,
-    input: { base: string; branch: string; remote: string | null; sha: string; method: Settings["mergeMethod"]; title: string },
+    input: {
+      base: string;
+      branch: string;
+      remote: string | null;
+      sha: string;
+      method: Settings["mergeMethod"];
+      title: string;
+      made?: string[];
+      making?: (commit: string) => void | Promise<void>;
+    },
   ): Promise<{ commit: string; behind?: string }>;
   /** Deletes the local branch, unless it has moved past that commit. */
   deleteBranch(repo: string, branch: string, sha: string): Promise<void>;
