@@ -177,6 +177,10 @@ export class FakeWorld {
       if (this.holds?.(urls)) await new Promise<void>((resolve) => this.held.push(resolve));
       return answer;
     },
+    reviewTexts: async (_, __, ids) => {
+      this.step("reviewTexts", () => {});
+      return new Map(ids.map((id) => [id, `Text of ${id}`]));
+    },
     close: async (_, url) => void (this.prs.get(url)!.state = "closed"),
   };
 
@@ -235,4 +239,7 @@ export const openPullRequest = (url: string, head: string): PullRequest => ({
   failing: [],
   blocked: false,
   behind: false,
+  checksUnread: false,
+  needsReview: false,
+  changesRequested: [],
 });

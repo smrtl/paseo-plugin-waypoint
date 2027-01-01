@@ -10,6 +10,8 @@ export interface MergeState {
   conflict: boolean;
   blocked: boolean;
   behind: boolean;
+  /** A person has yet to approve the pull request on the forge. */
+  needsReview: boolean;
   /** Pushed after the approval. */
   newCommits: boolean;
   /** The merge was sent and the forge does not show it yet. */

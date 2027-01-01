@@ -1,6 +1,6 @@
 // Git and GitHub through the `git` and `gh` already set up on the daemon machine.
 import { execFile } from "node:child_process";
-import { Unreachable, type Forge, type PullRequest } from "../../shared/core/engine-ports";
+import { Unreachable, type Forge, type PullRequest, type RequestedChanges } from "../../shared/core/engine-ports";
 
 /** What GitHub says when a request took it too long. */
 const TIMEOUT = /HTTP 50[24]|respond to your request in time|something went wrong while executing your query/i;
@@ -73,7 +73,7 @@ const FAILED = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED",
 export function readiness(
   pr: Pick<PrView, "mergeable" | "mergeStateStatus">,
   checks: Check[] | null,
-): Pick<PullRequest, "conflict" | "checks" | "failing" | "blocked" | "behind"> {
+): Pick<PullRequest, "conflict" | "checks" | "checksUnread" | "failing" | "blocked" | "behind"> {
   const conflict = pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY";
   const failing = (checks ?? [])
     .filter((c) => FAILED.includes(c.conclusion || c.state || ""))
@@ -84,6 +84,7 @@ export function readiness(
   return {
     conflict,
     failing,
+    checksUnread: checks === null,
     checks: failing.length ? "failed" : running ? "pending" : "passed",
     behind: !conflict && pr.mergeStateStatus === "BEHIND",
     // UNKNOWN is GitHub still working it out.
@@ -91,13 +92,72 @@ export function readiness(
   };
 }
 
-function toPullRequest(found: PrView, checks: Check[] | null): PullRequest {
+type Author = { login: string; __typename: string } | null;
+
+interface Reviews {
+  reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
+  latestOpinionatedReviews?: { nodes: { id: string; state: string; authorAssociation: string; author: Author }[] } | null;
+}
+
+/**
+ * Whose words reach an agent. Anyone can review a public pull request, so only people the
+ * repository knows count, and bots, which someone with access has to install.
+ */
+const isBot = (author: Author) => author?.__typename === "Bot";
+const trusted = (by: { authorAssociation: string; author: Author }) =>
+  !!by.author && (isBot(by.author) || ["OWNER", "MEMBER", "COLLABORATOR"].includes(by.authorAssociation));
+
+export function reviewState(pr: Reviews): Pick<PullRequest, "needsReview" | "changesRequested"> {
+  const changesRequested: RequestedChanges[] = (pr.latestOpinionatedReviews?.nodes ?? [])
+    .filter((r) => r.state === "CHANGES_REQUESTED" && trusted(r))
+    .map((r) => ({ id: r.id, author: r.author!.login, bot: isBot(r.author) }));
+  return {
+    changesRequested,
+    // Also where the repository does not require it, a person who wants changes is waited for. A bot
+    // may never look again.
+    needsReview: ["CHANGES_REQUESTED", "REVIEW_REQUIRED"].includes(pr.reviewDecision ?? "") || changesRequested.some((r) => !r.bot),
+  };
+}
+
+const REVIEW_FIELDS = `reviewDecision
+  latestOpinionatedReviews(last: 50) { nodes { id state authorAssociation author { login __typename } } }`;
+
+const COMMENT_FIELDS = "body authorAssociation author { login __typename } pullRequestReview { id }";
+const TEXTS_QUERY = `query($url: URI!, $after: String) { resource(url: $url) { ... on PullRequest {
+  latestOpinionatedReviews(last: 50) { nodes { id body } }
+  reviewThreads(first: 50, after: $after) {
+    nodes { isResolved path line originalLine comments(first: 50) { nodes { ${COMMENT_FIELDS} } } }
+    pageInfo { hasNextPage endCursor }
+  }
+} } }`;
+
+export interface Thread {
+  isResolved: boolean;
+  path: string;
+  line: number | null;
+  originalLine: number | null;
+  comments: { nodes: { body: string; authorAssociation: string; author: Author; pullRequestReview: { id: string } | null }[] };
+}
+
+/** One review as a developer is to read it: what it says, then each open thread it took part in. */
+export function reviewText(id: string, body: string, threads: Thread[]): string {
+  const open = threads.filter((t) => !t.isResolved && t.comments.nodes.some((c) => c.pullRequestReview?.id === id));
+  const lines = open.map((t) => {
+    const line = t.line ?? t.originalLine;
+    const said = t.comments.nodes.filter(trusted).map((c) => `${c.author!.login}: ${c.body.trim()}`);
+    return `- ${t.path}${line ? `:${line}` : ""}\n  ${said.join("\n").replace(/\n/g, "\n  ")}`;
+  });
+  return [body.trim(), ...(lines.length ? [lines.join("\n")] : [])].filter(Boolean).join("\n\n") || "(It says nothing more.)";
+}
+
+function toPullRequest(found: PrView & Reviews, checks: Check[] | null): PullRequest {
   return {
     url: found.url,
     state: found.state === "MERGED" ? "merged" : found.state === "OPEN" ? "open" : "closed",
     head: found.headRefName,
     sha: found.headRefOid,
     ...readiness(found, checks),
+    ...reviewState(found),
   };
 }
 
@@ -111,6 +171,7 @@ const SPLIT_FAILURES = 8;
 
 const BATCH_FIELDS = `... on PullRequest {
   url state headRefName headRefOid mergeable mergeStateStatus
+  ${REVIEW_FIELDS}
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
     nodes { ... on CheckRun { name status conclusion } ... on StatusContext { context state } }
     pageInfo { hasNextPage }
@@ -125,7 +186,7 @@ ${each.map((i) => `p${i}: resource(url: $u${i}) { ...pr }`).join("\n")}
 fragment pr on UniformResourceLocatable { ${BATCH_FIELDS} }`;
 }
 
-type BatchPr = PrView & {
+type BatchPr = PrView & Reviews & {
   commits: { nodes: { commit: { statusCheckRollup: { contexts: { nodes: Check[]; pageInfo: { hasNextPage: boolean } } } | null } }[] };
 };
 
@@ -176,6 +237,13 @@ export function githubForge(): Forge {
   const git = (repo: string, ...args: string[]) => run("git", args, repo);
   const onRemote = async (repo: string, branch: string) =>
     (await git(repo, "ls-remote", "origin", `refs/heads/${branch}`)).split(/\s+/)[0] || null;
+
+  const ask = async <T>(repo: string, url: string, text: string, ...fields: string[]): Promise<T> => {
+    const args = ["api", "graphql", "--hostname", new URL(requireUrl(url)).host, "-f", `query=${text}`, "-f", `url=${url}`];
+    const body = JSON.parse(await run("gh", [...args, ...fields], repo)) as { data: { resource: T | null } };
+    if (!body.data.resource) throw new Error("GitHub has no pull request at this URL");
+    return body.data.resource;
+  };
 
   /** One query for pull requests of one host. */
   async function query(
@@ -254,7 +322,11 @@ export function githubForge(): Forge {
             () => null,
           )
         : [];
-      return toPullRequest(found, rollup);
+      // `gh pr view` does not say which of someone's reviews still stands.
+      const reviews = open
+        ? await ask<Reviews>(repo, found.url, `query($url: URI!) { resource(url: $url) { ... on PullRequest { ${REVIEW_FIELDS} } } }`)
+        : {};
+      return toPullRequest({ ...found, ...reviews }, rollup);
     },
     async pullRequests(repo, urls) {
       const results = new Map<string, PullRequest | Error>();
@@ -278,6 +350,24 @@ export function githubForge(): Forge {
         }
       }
       return results;
+    },
+    async reviewTexts(repo, url, ids) {
+      type Page = {
+        latestOpinionatedReviews: { nodes: { id: string; body: string }[] };
+        reviewThreads: { nodes: Thread[]; pageInfo: { hasNextPage: boolean; endCursor: string } };
+      };
+      // As for the checks: a URL from before the repository was renamed is not found by GraphQL.
+      const { url: current } = JSON.parse(await run("gh", ["pr", "view", requireUrl(url), "--json", "url"], repo)) as { url: string };
+      const threads: Thread[] = [];
+      let page = await ask<Page>(repo, current, TEXTS_QUERY);
+      const bodies = new Map(page.latestOpinionatedReviews.nodes.map((r) => [r.id, r.body]));
+      threads.push(...page.reviewThreads.nodes);
+      while (page.reviewThreads.pageInfo.hasNextPage) {
+        page = await ask<Page>(repo, current, TEXTS_QUERY, "-f", `after=${page.reviewThreads.pageInfo.endCursor}`);
+        threads.push(...page.reviewThreads.nodes);
+      }
+      // One that was replaced or dismissed meanwhile is left out.
+      return new Map(ids.flatMap((id) => (bodies.has(id) ? [[id, reviewText(id, bodies.get(id)!, threads)] as const] : [])));
     },
     async headOf(directory) {
       return git(directory, "rev-parse", "HEAD");

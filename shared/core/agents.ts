@@ -87,7 +87,7 @@ export function submitReview(
     const sentBack =
       input.verdict === "approved" &&
       input.findings.length > 0 &&
-      (fixFindings === "while_rounds_left" || (fixFindings === "first_review" && review.round === 1)) &&
+      (fixFindings === "while_rounds_left" || (fixFindings === "first_review" && review.round === 1 && !task.execution!.approvedOnce)) &&
       task.execution!.reviewRounds + 1 < maxRounds;
     draft.comment(task.id, {
       type: "review",
@@ -107,8 +107,14 @@ export function submitReview(
       returnToDeveloper(draft, task.id, what);
       return;
     }
-    const approved = draft.edit(task.id).execution!.currentReview!;
-    approved.verdict = "approved";
+    const execution = draft.edit(task.id).execution!;
+    execution.currentReview!.verdict = "approved";
+    // What comes after an approval, such as failing checks, gets rounds of its own. Only once, or
+    // work that is approved and fails its checks each time would go round for ever.
+    if (!execution.approvedOnce) {
+      execution.approvedOnce = true;
+      execution.reviewRounds = 0;
+    }
     // With a check still to run, a person is asked once it has passed.
     if (draft.settings.mergeMode === "manual" && !input.checkFirst) {
       raiseAttention(draft, task.id, "awaiting_merge", input.direct ? "Approved. Merge it." : "Approved. Merge the PR.", {

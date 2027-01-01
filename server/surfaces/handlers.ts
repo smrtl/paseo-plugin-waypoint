@@ -23,7 +23,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "refuseOnceSent" | "runNow" | "limits" | "queued" | "release" | "direct" | "awaitingCheck">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "refuseOnceSent" | "runNow" | "limits" | "queued" | "release" | "direct" | "awaitingCheck" | "awaitingApproval">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -124,6 +124,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         task,
         {
           activeRole,
+          needsReview: engine.awaitingApproval(project, task),
           mergeBlocked:
             engine.awaitingCheck(project, task) || (!!live.merge && (live.merge.blocked || live.merge.checks === "pending")),
         },

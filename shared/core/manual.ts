@@ -106,6 +106,7 @@ function reopen(draft: Draft, id: string): void {
   if (execution.prUrl) execution.previousPrs.push(execution.prUrl);
   execution.prUrl = null;
   execution.reviewRounds = 0;
+  delete execution.approvedOnce;
 }
 
 /** The escape hatch for PR-backed tasks. App only. */

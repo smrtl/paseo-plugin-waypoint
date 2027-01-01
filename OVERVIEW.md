@@ -24,7 +24,7 @@ Keep talking while it runs. Spec the next feature, add tasks, change priorities.
 
 **Done means merged.** A task with a pull request is done when the pull request is merged. Without GitHub, Waypoint merges the branch itself. An agent cannot mark its own work finished.
 
-**A second pair of eyes, every round.** Each review is a fresh agent session that judges the work against your acceptance criteria and returns a structured verdict. After too many rounds, it comes to you.
+**A second pair of eyes, every round.** Each review is a fresh agent session that judges the work against your acceptance criteria and returns a structured verdict. After too many rounds, it comes to you. Changes your team requests on the pull request go to the developer too.
 
 **The queue dispatches itself.** The next task is chosen by dependencies and priority, within the limits you set on agents and open work.
 
@@ -57,7 +57,7 @@ For each project: how many agents work at once, how many review rounds run befor
 
 Tasks, comments and activity are stored in a SQLite database in the plugin's data directory on the daemon machine.
 
-Task text, comments and review findings are sent in prompts to the agent provider you choose, and so is the code the agents read. Waypoint reaches GitHub through your own `gh` and `git` login: it reads pull requests, and can merge them, close them when you ask, and delete branches it merged. The agents push the code. For repositories without GitHub, Waypoint pushes only the base branch, to the remote you configured, and runs the check command you set.
+Task text, comments and review findings, including reviews on GitHub by people with access to the repository and by bots, are sent in prompts to the agent provider you choose, and so is the code the agents read. Waypoint reaches GitHub through your own `gh` and `git` login: it reads pull requests and their reviews, and can merge them, close them when you ask, and delete branches it merged. The agents push the code. For repositories without GitHub, Waypoint pushes only the base branch, to the remote you configured, and runs the check command you set.
 
 Agents run with your user's permissions, in the mode their preset sets. Plugins are not sandboxed. The `waypoint` command and its MCP server talk to the plugin over a loopback port protected by a token.
 

@@ -37,7 +37,7 @@ import { waitingOn } from "../../shared/core/dependencies";
 import { compareReady, readyTasks } from "../../shared/core/ordering";
 import type { PendingEffect, Preset, PresetHold, ProjectRecord } from "../../shared/core/ports";
 import { developerPrompt, nudgePrompt, resumePrompt, reviewerPrompt } from "../../shared/core/prompts";
-import { needsPullRequest, pullRequestEvent, pullRequestReopened, reviewAgain, startMerge } from "../../shared/core/pull-requests";
+import { needsPullRequest, pullRequestEvent, pullRequestReopened, pullRequestReviewed, reviewAgain, reviewsToTake, startMerge, unhandledReviews } from "../../shared/core/pull-requests";
 import type { Command, Service } from "../../shared/core/service";
 import type { AgentStatus, EngineStatus, MergeState, TaskHold } from "../../shared/views";
 import { isAnswered, toReply } from "../../shared/core/questions";
@@ -56,6 +56,11 @@ const ENGINE: Actor = { kind: "engine" };
 type ErrorSource = "action" | "observe" | "effect" | "cleanup" | "pr" | "repository" | "check";
 /** How long after a check could not be run it is tried again. */
 const CHECK_RETRY_MS = 5 * 60_000;
+/** How long a merge may be blocked for no known reason before a person is asked. */
+const BLOCKED_MS = 30 * 60_000;
+const UNREAD = "`gh` may not read the checks of this pull request, and GitHub does not allow the merge yet or says a check has not passed. Look at the pull request, and give the login on this machine access to checks.";
+const BLOCKED =
+  "GitHub does not allow the merge, though no check has failed. A required check may never have reported or gone stale, a conversation may be unresolved, or the pull request may be a draft. Look at the pull request.";
 /** What stands for the pull request of a branch that is merged without one. */
 const BRANCH_REF = "branch:";
 
@@ -148,6 +153,8 @@ export class Engine {
   private readonly prs = new Map<string, Look>();
   /** The poll under way for each project. Passes do not wait for them. */
   private readonly polls = new Map<string, Promise<void>>();
+  /** Approved tasks whose merge is blocked for no known reason, and since when, by task. */
+  private readonly blocked = new Map<string, number>();
   /** Pull requests being merged right now, whose polls are not to be acted on. */
   private readonly merging = new Set<string>();
   /** Set on shutdown, after which storage may be closed at any time. */
@@ -219,6 +226,7 @@ export class Engine {
     this.pollPullRequests();
     await this.observe();
     await this.runChecks();
+    this.watchBlocked();
     await this.mergeApproved();
 
     for (const project of service.listProjects()) {
@@ -339,6 +347,9 @@ export class Engine {
       failing: [],
       blocked: false,
       behind: false,
+      checksUnread: false,
+      needsReview: false,
+      changesRequested: [],
     };
   }
 
@@ -469,6 +480,7 @@ export class Engine {
       now: this.deps.now(),
       free: this.slots(project).free,
       skip,
+      outside: new Set(tasks.filter((t) => this.awaitingApproval(project, t)).map((t) => t.id)),
     });
     let freed = false;
     for (const action of actions) {
@@ -1315,7 +1327,8 @@ export class Engine {
       }
       if (this.closing) return;
     }
-    if (!this.projectNow(project.id)) return;
+    const texts = await this.readReviews(project, asked, found);
+    if (this.closing || !this.projectNow(project.id)) return;
     // Settled for all before any is applied, as two tasks may share a pull request.
     const current = asked.filter(({ url }) => this.prs.get(url) === before.get(url) && !this.merging.has(url));
     for (const { taskId, url, verdict } of current) {
@@ -1330,11 +1343,39 @@ export class Engine {
       try {
         const pr = found.get(url) ?? new Error("The pull request was not looked up");
         if (pr instanceof Error) throw pr;
+        const said = pr.changesRequested.flatMap((r) => (texts.has(r.id) ? [{ ...r, text: texts.get(r.id)! }] : []));
+        // Before the rest, so that what a person asked for is not held up by a conflict.
+        if (pr.state === "open" && !this.sent.has(url) && reviewsToTake(task, said).length) {
+          this.run(project.id, (s, c) => pullRequestReviewed(s, c, taskId, said));
+        }
         this.see(project.id, taskId, pr, url, verdict);
       } catch (error) {
         this.unread(project.id, taskId, url, verdict, error);
       }
     }
+  }
+
+  /**
+   * What the reviews say that send a task back, by review. A pull request whose reviews cannot be
+   * read counts as not read at all, so that it is tried again and nothing is missed.
+   */
+  private async readReviews(project: ProjectRecord, asked: Asked[], found: Map<string, PullRequest | Error>): Promise<Map<string, string>> {
+    const texts = new Map<string, string>();
+    for (const { taskId, url } of asked) {
+      const pr = found.get(url);
+      const task = this.deps.service.listTasks(project.id).find((t) => t.id === taskId);
+      if (!task || !pr || pr instanceof Error || pr.state !== "open") continue;
+      const ids = reviewsToTake(task, pr.changesRequested).map((r) => r.id);
+      if (!ids.length) continue;
+      try {
+        const read = await this.deps.forge.reviewTexts(await this.repositoryOf(project), url, ids);
+        for (const [id, text] of read) texts.set(id, text);
+      } catch (error) {
+        found.set(url, error as Error);
+      }
+      if (this.closing) break;
+    }
+    return texts;
   }
 
   /** Records that a pull request could not be read, and when to try again. */
@@ -1388,6 +1429,43 @@ export class Engine {
     return task.status === "in_review" && task.execution?.currentReview?.verdict === "approved";
   }
 
+  /** Whether an approved task waits for nothing but a person's approval on its pull request. */
+  awaitingApproval(project: ProjectRecord, task: Task): boolean {
+    if (!this.approved(task) || (task.attention && task.attention.reason !== "awaiting_merge")) return false;
+    const url = this.refOf(project, task);
+    const found = url ? this.prs.get(url)?.pr : null;
+    const pr = found && this.withCheck(project, task, found);
+    return !!pr && pr.state === "open" && pr.needsReview && !pr.conflict && pr.checks === "passed";
+  }
+
+  /** Asks a person about a merge that is blocked for no reason Waypoint can see, as it may never end. */
+  private watchBlocked(): void {
+    const { service, now } = this.deps;
+    const watched = new Set<string>();
+    for (const project of service.listProjects()) {
+      if (!this.merges(project)) continue;
+      for (const task of service.listTasks(project.id)) {
+        const url = this.approved(task) ? this.refOf(project, task) : null;
+        const last = url ? this.prs.get(url) : undefined;
+        if (!last?.pr || last.verdict !== "approved") continue;
+        const { pr } = last;
+        const known = pr.state !== "open" || pr.conflict || pr.behind || pr.needsReview || pr.checks === "failed" || this.sent.has(url!);
+        const stuck = known ? null : pr.checksUnread && (pr.blocked || pr.checks === "pending") ? UNREAD : pr.blocked && pr.checks === "passed" ? BLOCKED : null;
+        const told = task.attention?.reason === "merge_failed" && [UNREAD, BLOCKED].includes(task.attention.message);
+        // It sorted itself out, so the person need not press anything.
+        if (told && !stuck) this.run(project.id, (s, c) => dropMergeFlag(s, c, task.id));
+        if (!stuck || task.attention) continue;
+        watched.add(task.id);
+        const since = this.blocked.get(task.id) ?? now();
+        this.blocked.set(task.id, since);
+        if (now() - since < BLOCKED_MS) continue;
+        watched.delete(task.id);
+        this.run(project.id, (s, c) => escalate(s, c, task.id, "merge_failed", stuck));
+      }
+    }
+    for (const id of this.blocked.keys()) if (!watched.has(id)) this.blocked.delete(id);
+  }
+
   /** Merges what was approved, in auto mode. Merging is automation, so pausing stops it. */
   private async mergeApproved(): Promise<void> {
     const { service, now } = this.deps;
@@ -1431,7 +1509,8 @@ export class Engine {
           if (!task.attention) await this.askToUpdate(project, task);
           continue;
         }
-        if (pr.blocked) continue;
+        // A review not handed over yet is about to send the task back.
+        if (pr.blocked || pr.needsReview || unhandledReviews(task, pr.changesRequested).length) continue;
         try {
           await this.merge(project, task, false);
         } catch (error) {
@@ -1524,6 +1603,8 @@ export class Engine {
     const head = fresh.execution!.currentReview!.head;
     if (!byHand && !head) return;
     if (this.merges(project) && head && pr.sha !== head) return;
+    // Someone may have asked for changes since the last poll. A person may merge all the same.
+    if (!byHand && (pr.needsReview || unhandledReviews(fresh, pr.changesRequested).length)) return;
     // A poll answered while this is under way says nothing about what comes of it.
     this.merging.add(url);
     try {
@@ -1727,6 +1808,7 @@ export class Engine {
             conflict: pr.conflict,
             blocked: pr.blocked,
             behind: pr.behind,
+            needsReview: pr.needsReview,
             newCommits: !!head && pr.sha !== head,
             sent: this.sent.has(url!),
             unchecked: this.unchecked(project!, task),
@@ -1857,7 +1939,7 @@ export class Engine {
       automation: project.automation,
       activeAgents: all.filter((t) => isActive(t, this.observed.get(t.id))).length,
       maxAgents: Math.min(project.settings.maxAgents, this.deps.service.globalSettings().maxAgents),
-      openTasks: all.filter((t) => !t.parentId && (t.status === "in_progress" || t.status === "in_review")).length,
+      openTasks: all.filter((t) => !t.parentId && (t.status === "in_progress" || t.status === "in_review") && !this.awaitingApproval(project, t)).length,
       maxOpenTasks: project.settings.maxOpenTasks,
       working: keys(all.filter((t) => this.observed.get(t.id)?.state === "working")),
       // Unfinished work resumes before anything new starts.
@@ -1869,6 +1951,7 @@ export class Engine {
       agents: this.agents(project, all, presets),
       waiting: all.flatMap((t) => {
         if (!t.attention && this.awaitingCheck(project, t)) return [{ key: t.key, message: "Waiting for the check command" }];
+        if (!t.attention && this.awaitingApproval(project, t)) return [{ key: t.key, message: "Waiting for an approval on the pull request" }];
         const url = this.approved(t) && !t.attention ? this.refOf(project, t) : null;
         const found = url ? this.prs.get(url)?.pr : null;
         const pr = found ? this.withCheck(project, t, found) : null;

@@ -135,6 +135,7 @@ describe("phase (4.10)", () => {
     ["developer still finishing", "in_review", null, null, { activeRole: "developer" }, "manual", "queued"],
     ["reviewer active", "in_review", null, null, { activeRole: "reviewer" }, "manual", "reviewing"],
     ["checks pending", "in_review", null, "approved", { mergeBlocked: true }, "auto", "waiting for checks"],
+    ["approval missing", "in_review", null, "approved", { mergeBlocked: true, needsReview: true }, "auto", "waiting for approval"],
     ["merging", "in_review", null, "approved", {}, "auto", "merging"],
     ["manual approval", "in_review", "awaiting_merge", "approved", {}, "manual", "approved"],
     ["review flagged", "in_review", "merge_failed", "approved", {}, "auto", "needs input"],
