@@ -106,6 +106,13 @@ function Proposal(props: {
   );
 }
 
+/** What was typed over a text, and the text it started from. */
+interface Edit {
+  value: string;
+  was: string;
+}
+const changed = (edit: Edit | null) => (edit && edit.value !== edit.was ? edit : null);
+
 /** Why it is proposed, and the ways to decide. Used by the Inbox and the task panel, which share what is typed. */
 export function ProposalBody(props: {
   theme: PluginTheme;
@@ -117,25 +124,32 @@ export function ProposalBody(props: {
   const { muted, row } = styles(theme);
   const name = `proposal ${task.id}`;
   const [mode, setMode] = useKept<"accept" | "dismiss" | null>(`${name} mode`, null);
-  // What the form started from, as the task can be edited beside it.
-  const [was, setWas] = useKept(`${name} was`, { title: task.title, acceptance: task.acceptance });
-  const [title, setTitle] = useKept(`${name} title`, task.title);
+  // Null until typed in, so that what is changed on the task itself meanwhile is followed.
+  const [title, setTitle] = useKept<Edit | null>(`${name} title`, null);
   /** Null until chosen, so that one changed elsewhere is kept. */
   const [priority, setPriority] = useKept<Priority | null>(`${name} priority`, null);
-  const [acceptance, setAcceptance] = useKept(`${name} acceptance`, task.acceptance);
+  const [acceptance, setAcceptance] = useKept<Edit | null>(`${name} acceptance`, null);
   const [reason, setReason] = useKept(`${name} reason`, "");
   const done = async (result: Promise<unknown>) => {
     if (await result) forget(`${name} `);
   };
   const edit = () => {
-    setWas({ title: task.title, acceptance: task.acceptance });
-    setTitle(task.title);
+    setTitle(null);
     setPriority(null);
-    setAcceptance(task.acceptance);
+    setAcceptance(null);
     setMode("accept");
   };
   const accept = (to: "backlog" | "todo") =>
-    done(act("task.accept", { key: task.id, to, title, priority: priority ?? undefined, acceptance, was }));
+    done(
+      act("task.accept", {
+        key: task.id,
+        to,
+        title: changed(title)?.value,
+        priority: priority ?? undefined,
+        acceptance: changed(acceptance)?.value,
+        was: { title: changed(title)?.was, acceptance: changed(acceptance)?.was },
+      }),
+    );
 
   return (
     <>
@@ -147,8 +161,8 @@ export function ProposalBody(props: {
       </Text>
       {mode === "accept" ? (
         <View style={{ gap: 8 }}>
-          <Field theme={theme} label="Title" initial={title} onChange={setTitle} />
-          <Field theme={theme} label="Acceptance criteria" initial={acceptance} onChange={setAcceptance} multiline />
+          <Field theme={theme} label="Title" key={`title ${task.title}`} initial={title?.value ?? task.title} onChange={(value) => setTitle((edit) => ({ value, was: edit?.was ?? task.title }))} />
+          <Field theme={theme} label="Acceptance criteria" key={`acceptance ${task.acceptance}`} initial={acceptance?.value ?? task.acceptance} onChange={(value) => setAcceptance((edit) => ({ value, was: edit?.was ?? task.acceptance }))} multiline />
           <View style={row}>
             <Text style={muted}>Priority</Text>
             <Dropdown<Priority>

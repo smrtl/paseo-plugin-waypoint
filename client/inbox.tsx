@@ -98,7 +98,7 @@ function Waiting(props: {
     attention.reason === "awaiting_merge" ? (task.approval ?? "") : (questions?.[0]?.question ?? (attention.reason === "question" ? attention.message : null));
   // Commands and output are no Markdown, and are shown as they are.
   const raw = (attention.reason === "permission" && task.permission?.detail) || attention.message;
-  const preview = written === null ? (raw.split("\n").find((line) => line.trim()) ?? "").trim() : previewOf(written);
+  const preview = written === null ? (raw.split("\n").find((line) => line.trim()) ?? "").trim().slice(0, 500) : previewOf(written);
   return (
     <Entry
       theme={theme}

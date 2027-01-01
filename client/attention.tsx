@@ -109,7 +109,7 @@ export function AttentionBody(props: { theme: PluginTheme; task: Waiting; act: A
   // Once it is dealt with, one way or another, what was typed for it is of no more use.
   const settle = async <T,>(result: Promise<T>) => {
     const settled = await result;
-    if (settled) forget(name);
+    if (settled) forget(`${name} `);
     return settled;
   };
   const resolve = (action: "retry" | "rework" | "todo") =>

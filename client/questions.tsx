@@ -28,9 +28,14 @@ export function Questions(props: {
   const tabbed = questions.length > 1;
   const [shown, setShown] = useKept(`${props.name} shown`, 0);
   const [seen, setSeen] = useKept(`${props.name} seen`, [questions[0]!.key]);
+  // A secret is gone after leaving, so its question counts as seen only once it is shown again.
+  const [shownNow, setShownNow] = useState([questions[shown]!.key]);
+  const secretKeys = questions.filter((one) => one.secret).map((one) => one.key);
+  const visited = seen.filter((key) => shownNow.includes(key) || !secretKeys.includes(key));
   const show = (at: number) => {
     setShown(at);
     setSeen((all) => [...all, questions[at]!.key]);
+    setShownNow((all) => [...all, questions[at]!.key]);
   };
   const draft = (q: Question): Draft => {
     const kept = drafts[q.key] ?? { picked: [], typed: "" };
@@ -38,7 +43,7 @@ export function Questions(props: {
   };
   const q = questions[shown]!;
   const answers = toAnswers(questions, Object.fromEntries(questions.map((one) => [one.key, draft(one)])));
-  const next = nextQuestion(questions, answers, seen, shown);
+  const next = nextQuestion(questions, answers, visited, shown);
   const complete = isAnswered(questions, answers);
   const send = async () => {
     if (!complete || sending) return;
