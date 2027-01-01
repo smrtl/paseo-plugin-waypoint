@@ -10,6 +10,7 @@ import { Backlog } from "./backlog";
 import { Board, TaskList } from "./board";
 import { useAct, useTasks, type Act } from "./data";
 import type { Navigation } from "./attention";
+import { useDisplay } from "./display";
 import { Detail } from "./detail";
 import { recentlyDone } from "./done";
 import { activeOf, applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
@@ -22,7 +23,6 @@ import { Button, Dropdown, Field, IconButton, MenuItem, Popover, PRIORITY_ICON, 
 import { onEscape } from "./web";
 
 type Tab = "board" | "backlog" | "inbox";
-type View_ = "auto" | "columns" | "list";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "board", label: "Board", icon: "SquareKanban" },
@@ -37,16 +37,14 @@ const NARROW = 720;
  * more room than four columns, and the project drop-down and an open search box more still.
  */
 const BAR = { base: 820, project: 110, search: 220 };
-/** The width of the task panel, and what it leaves of the view at least. */
+/**
+ * The task panel takes half of the view, and no less than `start` where there is room, until it is
+ * dragged to another width. `rest` is what it leaves of the view at least.
+ */
 const DRAWER = { min: 340, start: 540, rest: 320 };
 
-/** Display choices, remembered while the app is open. */
-const display: { view: View_; cancelled: boolean; drawer: number; project: string } = {
-  view: "auto",
-  cancelled: false,
-  drawer: DRAWER.start,
-  project: "all",
-};
+/** Remembered while the app is open. */
+const session: { /** Null until it is dragged. */ drawer: number | null } = { drawer: null };
 
 /** A page opened from the menu, in place of the tasks. */
 type Page = "project" | "projects" | "global";
@@ -68,14 +66,13 @@ export function Tracker(props: {
   // Counts the choices from the menu, so that a page chosen again starts at its beginning.
   const [visit, setVisit] = useState(0);
   const [filters, setFilters] = useFilters(props.scope);
-  const [view, setView] = useState(display.view);
-  const [cancelled, setCancelled] = useState(display.cancelled);
+  const [display, choose] = useDisplay();
+  const { board: view, cancelled, project: filterProject } = display;
   const [searching, setSearching] = useState(!!filters.search);
-  const [filterProject, setFilterProject] = useState(display.project);
   const [open, setOpen] = useState<{ id: string; edit: boolean } | null>(null);
   const [creating, setCreating] = useState<"backlog" | "todo" | null>(null);
   const [width, setWidth] = useState(0);
-  const [drawer, setDrawer] = useState(display.drawer);
+  const [drawer, setDrawer] = useState(session.drawer);
 
   const narrow = props.compact || (width > 0 && width < NARROW);
   const scoped = projects.some((p) => p.id === filterProject)
@@ -97,10 +94,10 @@ export function Tracker(props: {
   const urgent = mostUrgentColors(theme, tasks);
   const statuses = useEngineStatuses(scoped);
   const onOpen = (id: string) => setOpen({ id, edit: false });
-  const chooseView = (next: View_) => {
-    display.view = next;
-    setView(next);
-  };
+  // A link to another task opens it by its key.
+  const shownTask = open && (tasks.find((t) => t.id === open.id || t.key === open.id)?.id ?? open.id);
+  // While the panel is open, a press on a row shows that task in it.
+  const unfolds = (list: "backlog" | "inbox") => !open && (display[list] === "list" || (display[list] === "auto" && narrow));
   const search = (value: string) => setFilters({ ...filters, search: value });
   const selected = scoped.length === 1 ? scoped[0] : null;
   const shownPage = page === "project" && !selected ? null : page;
@@ -110,7 +107,7 @@ export function Tracker(props: {
     setVisit((n) => n + 1);
   };
   const margin = narrow ? 12 : 20;
-  const drawerWidth = Math.min(drawer, Math.max(DRAWER.min, width - DRAWER.rest));
+  const drawerWidth = Math.min(drawer ?? Math.max(DRAWER.start, Math.round(width / 2)), Math.max(DRAWER.min, width - DRAWER.rest));
   const [resizing, setResizing] = useState(false);
   const root = useRef<View>(null);
   const keyboard = useKeyboardOverlap(root);
@@ -202,8 +199,7 @@ export function Tracker(props: {
           ...projects.map((p) => ({ value: p.id, label: p.prefix, hint: p.name })),
         ]}
         onChange={(id) => {
-          display.project = id;
-          setFilterProject(id);
+          choose({ project: id });
           // There is no one project whose settings could be shown.
           if (id === "all" && page === "project") setPage(null);
         }}
@@ -237,37 +233,55 @@ export function Tracker(props: {
       <Popover theme={theme} label="More" triggerStyle={{ padding: 6 }} trigger={<Icon name="Ellipsis" size={16} color={theme.colors.foregroundMuted} />}>
         {(close) => (
           <>
-            {(
-              [
-                ["auto", "Automatic layout", "MonitorSmartphone"],
-                ["columns", "Columns", "SquareKanban"],
-                ["list", "List", "List"],
-              ] as const
-            ).map(([value, label, icon]) => (
-              <MenuItem
-                key={value}
-                theme={theme}
-                label={label}
-                icon={icon}
-                checked={view === value}
-                onPress={() => {
-                  chooseView(value);
-                  close();
-                }}
-              />
-            ))}
-            <MenuItem
-              theme={theme}
-              label="Show cancelled"
-              icon="CircleX"
-              checked={cancelled}
-              onPress={() => {
-                display.cancelled = !cancelled;
-                setCancelled(!cancelled);
-                close();
-              }}
-            />
-            <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 4 }} />
+            {/* First what is about the tab being looked at, which a settings page is not. */}
+            {shownPage ? null : (
+              <>
+                {tab === "board" ? (
+                  <Choices
+                    theme={theme}
+                    value={view}
+                    options={[
+                      ["auto", "Automatic layout", "MonitorSmartphone"],
+                      ["columns", "Columns", "SquareKanban"],
+                      ["list", "List", "List"],
+                    ]}
+                    onChoose={(next) => {
+                      choose({ board: next });
+                      close();
+                    }}
+                  />
+                ) : (
+                  <Choices
+                    theme={theme}
+                    value={display[tab]}
+                    options={[
+                      ["auto", "Automatic layout", "MonitorSmartphone"],
+                      ["drawer", "Open in drawer", "PanelRight"],
+                      ["list", "Unfold in list", "List"],
+                    ]}
+                    onChoose={(next) => {
+                      choose({ [tab]: next });
+                      // So that the choice shows: with the panel open, rows never unfold.
+                      if (next === "list") setOpen(null);
+                      close();
+                    }}
+                  />
+                )}
+                {tab === "board" ? (
+                  <MenuItem
+                    theme={theme}
+                    label="Show cancelled"
+                    icon="CircleX"
+                    checked={cancelled}
+                    onPress={() => {
+                      choose({ cancelled: !cancelled });
+                      close();
+                    }}
+                  />
+                ) : null}
+                <View style={{ height: 1, backgroundColor: theme.colors.border, marginVertical: 4 }} />
+              </>
+            )}
             {/* With several projects shown there is no one whose settings to open. */}
             <MenuItem
               theme={theme}
@@ -377,17 +391,17 @@ export function Tracker(props: {
               {above}
             </View>
           ) : null}
-          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={shownTask} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
         </View>
       ) : (
         <FormScroll contentContainerStyle={{ padding: margin, gap: 12 }}>
           {above}
           {tab === "board" ? (
-            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={shownTask} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
           ) : tab === "backlog" ? (
-            <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} onOpen={onOpen} />
+            <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} selected={shownTask} unfolds={unfolds("backlog")} compact={narrow} onOpen={onOpen} />
           ) : (
-            <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} onOpen={onOpen} />
+            <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} selected={shownTask} unfolds={unfolds("inbox")} compact={narrow} onOpen={onOpen} />
           )}
         </FormScroll>
       )}
@@ -431,8 +445,8 @@ export function Tracker(props: {
                   width={drawerWidth}
                   onDragging={setResizing}
                   onResize={(next) => {
-                    display.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
-                    setDrawer(display.drawer);
+                    session.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
+                    setDrawer(session.drawer);
                   }}
                 />
                 {detail}
@@ -443,6 +457,13 @@ export function Tracker(props: {
       )}
     </View>
   );
+}
+
+/** Menu items of which one is chosen. */
+function Choices<V extends string>(props: { theme: PluginTheme; value: V; options: [value: V, label: string, icon: string][]; onChoose(value: V): void }) {
+  return props.options.map(([value, label, icon]) => (
+    <MenuItem key={value} theme={props.theme} label={label} icon={icon} checked={props.value === value} onPress={() => props.onChoose(value)} />
+  ));
 }
 
 /** The drawer's left edge, which drags to change its width. */

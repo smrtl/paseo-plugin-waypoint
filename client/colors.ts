@@ -28,20 +28,20 @@ export function phaseColor(theme: PluginTheme, phase: PhaseName): string {
   return theme.colors.foregroundMuted;
 }
 
-// The highlights have a `mark` for icons, borders and washes, and a `text` for words, which has to be
-// much darker or lighter than the mark to be read on a card washed with it. Themes have only muted
-// warning and success colors.
+// The highlights have a `mark` for icons, borders and washes, and a `text` for words and the icon beside
+// them. On dark themes they are one color. On light ones words have to be much darker to be read.
+// Themes have only muted warning and success colors.
 
 /** What waits on a person. */
 export function needsInput(theme: PluginTheme): { mark: string; text: string } {
   const light = theme.appearance === "light";
-  return { mark: light ? "#eab308" : "#ffd21f", text: light ? "#806102" : "#ffe286" };
+  return { mark: light ? "#eab308" : "#ffd21f", text: light ? "#806102" : "#ffd21f" };
 }
 
 /** An approved pull request that waits for a person to merge it. */
 export function readyToMerge(theme: PluginTheme): { mark: string; text: string } {
   const light = theme.appearance === "light";
-  return { mark: light ? "#16a34a" : "#4ade80", text: light ? "#016a2b" : "#5eef90" };
+  return { mark: light ? "#16a34a" : "#4ade80", text: light ? "#016a2b" : "#4ade80" };
 }
 
 /** The highlight of a task that waits on a person. */
@@ -72,6 +72,21 @@ export function automationColor(theme: PluginTheme, state: "running" | "limited"
   if (state === "troubled") return theme.colors.statusWarning;
   return state === "running" ? theme.colors.statusSuccess : theme.colors.foregroundMuted;
 }
+
+/**
+ * Behind a row of a list: a little lighter than a plain surface on dark themes, and darker on light
+ * ones. Solid, as a row that is dragged passes over others.
+ */
+export function rowColor(theme: PluginTheme): string {
+  const { surface1, foreground } = theme.colors;
+  const hex = /^#[0-9a-f]{6}$/i;
+  if (!hex.test(surface1) || !hex.test(foreground)) return surface1;
+  const channel = (color: string, at: number) => parseInt(color.slice(at, at + 2), 16);
+  const mixed = [1, 3, 5].map((at) => Math.round(channel(surface1, at) * (1 - ROW) + channel(foreground, at) * ROW));
+  return `#${mixed.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+/** How much of the text color is in a row. */
+const ROW = 0.03;
 
 /** A faint wash of a color. Falls back to nothing for a color that is not `#rrggbb`. */
 function tint(color: string, alpha: string): string | undefined {

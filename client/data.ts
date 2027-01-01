@@ -6,7 +6,7 @@ import type { GlobalSettings } from "../shared/core/model";
 import type { Preset, ProjectRecord } from "../shared/core/ports";
 import type { Input, OperationName } from "../shared/operations";
 import { changes, RPC } from "../shared/rpc";
-import type { TaskSummary } from "../shared/views";
+import type { TaskDetail, TaskSummary } from "../shared/views";
 
 export type PaseoProject = { id: string; name: string; path: string };
 export type Item = TaskSummary & { project: ProjectRecord };
@@ -136,5 +136,14 @@ export function useAddProject(onAdded?: () => void) {
       void refresh();
       onAdded?.();
     },
+  });
+}
+
+/** Everything about one task. */
+export function useTask(id: string) {
+  const getTask = useRpc(RPC["task.get"]);
+  return useQuery({
+    queryKey: ["waypoint", "task", id],
+    queryFn: () => getTask({ key: id }) as Promise<TaskDetail>,
   });
 }
