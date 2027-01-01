@@ -504,6 +504,44 @@ cd '${clone}' && git pull -q && echo "rival $n" > '${file}' && git add . && git 
       expect(run(repo, "rev-parse", "main")).toBe(merged);
     });
 
+    it("names every backup that refused or could not be reached", async () => {
+      const bare = addRemote();
+      refuse(withBackup(bare));
+      const ssh = join(dir, "ssh");
+      // Counts what is asked of the server that is down.
+      writeFileSync(ssh, `#!/bin/sh\necho x >> '${join(dir, "asked")}'\necho 'ssh: connect to host down.test port 22: Connection refused' >&2\nexit 255\n`, { mode: 0o755 });
+      run(repo, "config", "core.sshCommand", ssh);
+      run(repo, "config", "ssh.variant", "simple");
+      run(repo, "remote", "set-url", "--push", "--add", "origin", "ssh://down.test/r.git");
+      const { behind } = await mergeFully(commit(tree, "b", "theirs\n"), { remote: "origin" });
+      expect(behind).toMatch(/backup\.git and ssh:\/\/down\.test\/r\.git as well/);
+      expect(read(dir, "asked")).toBe("x\n");
+    });
+
+    it("keeps to the remote's settings, and tells hooks its name", async () => {
+      const bare = addRemote();
+      const backup = withBackup(bare);
+      const pack = join(dir, "pack");
+      writeFileSync(pack, `#!/bin/sh\necho x >> '${join(dir, "packs")}'\nexec git-receive-pack "$@"\n`, { mode: 0o755 });
+      run(repo, "config", "remote.origin.receivepack", pack);
+      writeFileSync(join(repo, ".git", "hooks", "pre-push"), `#!/bin/sh\necho "$1 $2" >> '${join(dir, "told")}'\n`, { mode: 0o755 });
+      await merge(commit(tree, "b", "theirs\n"), { remote: "origin" });
+      expect(read(dir, "told")).toBe(`origin ${bare}\norigin ${backup}\n`);
+      expect(read(dir, "packs")).toBe("x\nx\n");
+      expect(run(repo, "remote", "get-url", "--push", "--all", "origin")).toBe(`${bare}\n${backup}`);
+    });
+
+    it("needs nothing of it for work that is in already", async () => {
+      const bare = addRemote();
+      const other = join(dir, "other.git");
+      run(dir, "clone", "-q", "--bare", bare, other);
+      const sha = commit(tree, "b", "theirs\n");
+      run(tree, "push", "-q", "origin", "task:main");
+      run(repo, "remote", "set-url", "--push", "origin", other);
+      expect(await merge(sha, { remote: "origin" })).toBe(sha);
+      expect(run(repo, "rev-parse", "main")).toBe(sha);
+    });
+
     it("leaves nothing on the backup of a push that lost a race", async () => {
       const bare = addRemote();
       const backup = withBackup(bare);
@@ -625,6 +663,37 @@ cd '${clone}' && git pull -q && echo "rival $n" > '${file}' && git add . && git 
     expect(ref).toBe("refs/remotes/origin/main");
     expect(run(repo, "show", `${ref}:c`)).toBe("from elsewhere");
     expect(await git.startPoint(repo, "main", null)).toBe("main");
+  });
+});
+
+describe("a git command that is cut off", () => {
+  it("is told of without the command, which may hold a token", async () => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    const bare = addRemote();
+    const url = "https://me:s3cret@push.test/o/r.git";
+    run(repo, "remote", "set-url", "origin", url);
+    run(repo, "remote", "set-url", "--push", "origin", url);
+    run(repo, "remote", "set-url", "--push", "--add", "origin", join(dir, "backup.git"));
+    // Answers for the server, dies without a word when it pushes, and cannot narrow the URLs, as an older git.
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh
+case "$1" in
+  push) echo "$*" > '${join(dir, "ran")}'; kill -9 $$;;
+  ls-remote) [ "$2" = origin ] && { shift 2; exec '${real}' ls-remote '${bare}' "$@"; };;
+esac
+unset GIT_CONFIG_COUNT
+exec '${real}' "$@"
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    const error = await merge(commit(tree, "b", "theirs\n"), { remote: "origin" }).catch((e) => e);
+    expect(read(dir, "ran")).toContain("s3cret");
+    expect(error.message).toMatch(/git push was stopped/);
+    expect(error.message).not.toContain("s3cret");
   });
 });
 

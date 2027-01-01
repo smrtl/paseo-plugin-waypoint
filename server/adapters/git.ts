@@ -15,6 +15,8 @@ const HEAD_FAILED_MS = 60_000;
 const PUSH_MS = 3 * 60_000;
 /** How often a merge is made and pushed again because someone else pushed first. */
 const PUSHES = 3;
+/** How long a second push URL may take to say what it has, as a merge waits for it. */
+const BACKUP_MS = 10_000;
 /** How long the output of a check may stay open after it has ended. */
 const DRAIN_MS = 5000;
 
@@ -24,15 +26,17 @@ interface Ran {
   stderr: string;
 }
 
-function ran(command: string, args: string[], cwd?: string, timeout = 60_000): Promise<Ran> {
+function ran(command: string, args: string[], cwd?: string, timeout = 60_000, env: Record<string, string> = {}): Promise<Ran> {
   return new Promise((resolve, reject) => {
     execFile(
       command,
       args,
-      { cwd, timeout, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" } },
+      { cwd, timeout, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1", ...env } },
       (error, stdout, stderr) => {
         if (error && typeof error.code !== "number") {
-          const text = stderr.trim() || error.message;
+          // Node's own words hold the whole command, and a URL in that may hold a token.
+          const ended = `${command} ${args[0]} ${error.killed ? `did not finish in ${Math.round(timeout / 1000)} seconds` : "was stopped"}`;
+          const text = stderr.trim() || (error.message.startsWith("Command failed") ? ended : error.message);
           return reject(error.killed || isUnreachable(text) ? new Unreachable(text) : new Error(text));
         }
         resolve({ code: error ? (error.code as number) : 0, stdout: stdout.trim(), stderr: stderr.trim() });
@@ -168,18 +172,41 @@ const pushUrls = async (repo: string, remote: string) =>
   (await git(repo, "remote", "get-url", "--push", "--all", remote)).split("\n").filter(Boolean);
 
 /**
+ * Pushes to one of the remote's push URLs. By the remote's name, so that its settings apply and
+ * hooks are told it, where this git lets an empty value clear the list of URLs.
+ */
+async function pushOnly(repo: string, remote: string, url: string, refspec: string): Promise<Ran> {
+  const set = Number(process.env.GIT_CONFIG_COUNT) || 0;
+  const key = `remote.${remote}.pushurl`;
+  const env = {
+    GIT_CONFIG_COUNT: String(set + 2),
+    [`GIT_CONFIG_KEY_${set}`]: key,
+    [`GIT_CONFIG_VALUE_${set}`]: "",
+    [`GIT_CONFIG_KEY_${set + 1}`]: key,
+    [`GIT_CONFIG_VALUE_${set + 1}`]: url,
+  };
+  const left = await ran("git", ["remote", "get-url", "--push", "--all", remote], repo, undefined, env);
+  const named = !left.code && left.stdout === url;
+  return ran("git", ["push", "--no-follow-tags", named ? remote : url, refspec], repo, PUSH_MS, named ? env : {});
+}
+
+/**
  * Why a push would not reach the base that was fetched, where the remote has a push URL of its own.
  * Two URLs of one repository can look quite different, so it is asked what is there. One that does
  * not say is left for the push to find out. So is one that is only behind, where the push goes to
  * the fetched repository too: a backup that missed a push catches up with the next.
+ * URLs that could not be reached are added to `silent`.
  */
-async function pushedElsewhere(repo: string, remote: string, branch: string, there: string): Promise<string | null> {
+async function pushedElsewhere(repo: string, remote: string, branch: string, there: string, silent = new Set<string>()): Promise<string | null> {
   const from = await fetchUrl(repo, remote);
   const to = await pushUrls(repo, remote);
   for (const url of to) {
     if (url === from) continue;
-    const asked = await ran("git", ["ls-remote", "--", url, `refs/heads/${branch}`], repo).catch(() => null);
-    if (!asked || asked.code) continue;
+    const asked = await ran("git", ["ls-remote", "--", url, `refs/heads/${branch}`], repo, BACKUP_MS).catch(() => null);
+    if (!asked || asked.code) {
+      if (!asked || isUnreachable(asked.stderr)) silent.add(url);
+      continue;
+    }
     const tip = tipIn(asked.stdout, branch);
     if (tip === there) continue;
     if (to.includes(from) && (!tip || ((await commitAt(repo, tip)) && (await isAncestor(repo, tip, there))))) continue;
@@ -557,6 +584,7 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
         const name = remote ? await nameThere(repo, base, remote) : base;
         const attempts = [...(made ?? [])];
         let missed: string | undefined;
+        const silent = new Set<string>();
         // Again from the start when someone else pushed first.
         for (let pushes = 0; ; ) {
           const there = remote ? await fetched(repo, remote, name) : null;
@@ -574,7 +602,7 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
             }
             // What is in already needs no push.
             const landed = (await heldBy(repo, attempts, there)) ?? (await isAncestor(repo, sha, there));
-            const elsewhere = landed ? null : await pushedElsewhere(repo, remote, name, there);
+            const elsewhere = landed ? null : await pushedElsewhere(repo, remote, name, there, silent);
             if (elsewhere) {
               // Or someone pushed between the two looks.
               if (pushes++ < PUSHES && (await onRemote(repo, remote, name)) !== there) continue;
@@ -638,13 +666,16 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
             if (pushes++ >= PUSHES) throw new Error(failure(`Others pushed to ${name} first, ${PUSHES} times in a row`));
             await note();
             // The commit alone: no tags, and nothing a person puts on the base meanwhile.
-            const push = (to: string) => ran("git", ["push", "--no-follow-tags", to, `${next}:refs/heads/${name}`], repo, PUSH_MS);
+            const refspec = `${next}:refs/heads/${name}`;
             // Git pushes to each URL whatever the others say, so a backup would keep a commit that
             // the repository itself refused. That one goes first, alone.
             const from = await fetchUrl(repo, remote);
             const to = await pushUrls(repo, remote);
             const backups = to.includes(from) ? to.filter((url) => url !== from) : [];
-            const result = await push(backups.length ? from : remote).catch(
+            const push = backups.length
+              ? pushOnly(repo, remote, from, refspec)
+              : ran("git", ["push", "--no-follow-tags", remote, refspec], repo, PUSH_MS);
+            const result = await push.catch(
               (error: Error) => {
                 throw error instanceof Unreachable ? new Unreachable(unfinished(error.message)) : new Error(failure(error.message));
               },
@@ -657,11 +688,16 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
               if (now && now !== there) continue;
               throw new NeedsPerson(failure(why));
             }
+            const without: string[] = [];
             for (const url of backups) {
-              const copied = await push(url).catch(() => null);
-              if (!copied || copied.code) missed = `The work is on ${remote}/${name}, but could not be pushed to ${shown(url)} as well. The next merge tries again.`;
+              // One that did not answer just now would only be waited for again.
+              const copied = silent.has(url) ? null : await pushOnly(repo, remote, url, refspec).catch(() => null);
+              if (!copied || copied.code) without.push(shown(url));
             }
-            // Only a push to the remote by its name moves what is known of it here.
+            if (without.length) {
+              missed = `The work is on ${remote}/${name}, but could not be pushed to ${without.join(" and ")} as well. The next merge tries again.`;
+            }
+            // A push by URL does not move what is known of the remote here.
             if (backups.length) await fetched(repo, remote, name).catch(() => null);
           }
           // An upstream is set only where the branch has none, so that nothing set up is changed.
