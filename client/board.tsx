@@ -4,13 +4,14 @@ import { Icon, ScrollView as ColumnScroll, useToast } from "@getpaseo/plugin/cli
 import { useEffect, useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, ScrollView, Text, View } from "react-native";
 import type { Status } from "../shared/core/model";
-import { Card } from "./card";
+import { Card, TaskRow } from "./card";
 import type { Act, Item } from "./data";
 import { recentlyDone } from "./done";
+import { EntryGroup } from "./entry";
 import { compare, type Filters, type Sort } from "./filters";
 import { confirmation, dropZone, type DropZone } from "./moves";
 import { mostUrgentColors, needsInput, shade, statusColor } from "./colors";
-import { Button, Confirm, GroupTitle, STATUS, styles } from "./ui";
+import { Button, Confirm, GroupTitle, STATUS, styles, TextButton } from "./ui";
 
 interface Props {
   theme: PluginTheme;
@@ -377,13 +378,13 @@ export function TaskList(props: Props) {
   };
   const order: Status[] = ["in_review", "in_progress", "todo", "backlog", "done", "cancelled"];
   return (
-    <View style={{ gap: 16 }}>
+    <View style={{ gap: 20 }}>
       {order.map((status) => {
         const group = arrange(tasks, status, filters);
         if (!group.length) return null;
         if (status === "cancelled" && !props.cancelled) return null;
         const open = !closed.includes(status);
-        // A closed group hides its cards' highlights, so its title carries the most urgent one.
+        // A closed group hides the highlights of its rows, so its title carries the most urgent one.
         const urgent = open ? null : mostUrgentColors(theme, group);
         const waiting = urgent ? group.filter((t) => t.attention).length : 0;
         const title = (
@@ -400,24 +401,20 @@ export function TaskList(props: Props) {
             {urgent ? <Icon name="TriangleAlert" size={14} color={urgent.mark} /> : null}
           </Pressable>
         );
-        if (!open) return <View key={status}>{title}</View>;
+        const rows = status === "done" && !allDone ? group.filter((t) => recentlyDone(t)) : group;
         return (
-          <View key={status} style={{ gap: 8 }}>
-            {title}
-            {(status === "done" && !allDone ? group.filter((t) => recentlyDone(t)) : group).map((task) => (
-              <Card
-                key={task.id}
-                theme={theme}
-                task={task}
-                compact={props.compact}
-                selected={props.selected === task.id}
-                onPress={() => props.onOpen(task.id)}
-              />
-            ))}
-            {status === "done" && !allDone && !group.every((t) => recentlyDone(t)) ? (
-              <Button theme={theme} label={`Show all ${group.length}`} onPress={() => setAllDone(true)} />
+          <EntryGroup key={status} title={title}>
+            {open
+              ? rows.map((task) => (
+                  <TaskRow key={task.id} theme={theme} task={task} selected={props.selected === task.id} onPress={() => props.onOpen(task.id)} />
+                ))
+              : null}
+            {open && rows.length < group.length ? (
+              <View style={{ flexDirection: "row", paddingHorizontal: 9 }}>
+                <TextButton theme={theme} muted icon="ChevronsDown" label={`Show all ${group.length}`} onPress={() => setAllDone(true)} />
+              </View>
             ) : null}
-          </View>
+          </EntryGroup>
         );
       })}
     </View>

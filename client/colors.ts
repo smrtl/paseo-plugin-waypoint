@@ -96,7 +96,7 @@ function tint(color: string, alpha: string): string | undefined {
 /**
  * Background and border for something that belongs to a status or a warning. Dark themes need
  * more color than light ones for the same separation. `alert` is for a card that waits on a
- * person, which gets more color than any status.
+ * person. Its bright outline makes it stand out, so the fill only has to hint at the color.
  */
 export function shade(theme: PluginTheme, color: string, strength: "faint" | "card" | "strong" | "alert") {
   const dark = theme.appearance !== "light";
@@ -104,7 +104,7 @@ export function shade(theme: PluginTheme, color: string, strength: "faint" | "ca
     faint: dark ? ["17", "24"] : ["0f", "1f"],
     card: dark ? ["3d", "70"] : ["26", "59"],
     strong: dark ? ["57", "99"] : ["38", "80"],
-    alert: dark ? ["70", "99"] : ["4d", "80"],
+    alert: dark ? ["29", "99"] : ["1f", "80"],
   }[strength];
   return { backgroundColor: tint(color, fill), borderColor: tint(color, edge) ?? theme.colors.border };
 }

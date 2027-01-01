@@ -1,10 +1,11 @@
-// A task as it appears on the board and in the list (spec 11.2).
+// A task as it appears on the board, as a card or as a row of the list (spec 11.2).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, Pressable, Text, View } from "react-native";
-import { since } from "./attention";
+import { since, whatFor } from "./attention";
 import type { Item } from "./data";
+import { Facts, rowStyle, RowText } from "./entry";
 import { resetTime } from "./limits";
 import { attentionColors, nextColor, phaseColor, priorityColor, shade, statusColor } from "./colors";
 import { PHASE, STATUS, styles } from "./ui";
@@ -46,6 +47,67 @@ function Glow({ color, still }: { color: string; still: boolean }) {
   );
 }
 
+/** Where a task stands, in a few words. What is asked is read in the task or the Inbox. */
+function standing(theme: PluginTheme, task: Item): { text: string; color?: string; icon?: string; iconColor?: string } | null {
+  if (task.attention) {
+    const { label, icon } = whatFor(task.attention);
+    return { text: label, icon, color: attentionColors(theme, task.attention).text };
+  }
+  if (task.waitingOn.length) return { text: `Waits on ${task.waitingOn.join(", ")}` };
+  if (task.hold) return { text: `Waiting for ${task.hold.preset} · ${resetTime(task.hold.until)}` };
+  if (task.next) return { text: "Next", color: nextColor(theme) };
+  if (!task.phase) return null;
+  const { name, round, maxRounds } = task.phase;
+  return { text: `${PHASE[name].label} (${round}/${maxRounds})`, icon: PHASE[name].icon, iconColor: phaseColor(theme, name) };
+}
+
+/** A task in the list. One that waits for a person is led by what it waits for, as in the Inbox. */
+export function TaskRow(props: { theme: PluginTheme; task: Item; selected: boolean; onPress(): void }) {
+  const { theme, task } = props;
+  const { muted } = styles(theme);
+  const state = standing(theme, task);
+  const { done, total } = task.subtaskCount;
+  return (
+    <View style={[rowStyle(theme, props.selected), { flexDirection: "row", gap: 8, padding: 8 }]}>
+      <RowText
+        theme={theme}
+        lead={
+          task.attention && state?.icon ? (
+            <Icon name={state.icon} size={16} color={state.color} />
+          ) : (
+            <Icon name={STATUS[task.status].icon} size={16} color={statusColor(theme, task.status)} />
+          )
+        }
+        title={task.title}
+        meta={
+          <>
+            {task.key}
+            {state ? (
+              <>
+                {" · "}
+                <Text style={state.color ? { color: state.color } : null}>{state.text}</Text>
+              </>
+            ) : null}
+            {" · "}
+            <Facts theme={theme} priority={task.priority} labels={task.labels} />
+            {total ? ` · ☑ ${done}/${total}` : ""}
+            {task.parent ? ` · part of ${task.parent}` : ""}
+          </>
+        }
+        end={
+          <>
+            {task.agent ? <Icon name="Bot" size={14} color={theme.colors.foregroundMuted} /> : null}
+            {task.prUrl ? <Icon name="GitPullRequest" size={14} color={theme.colors.foregroundMuted} /> : null}
+            {task.attention ? <Text style={muted}>{since(task.attention.since)}</Text> : null}
+          </>
+        }
+        selected={props.selected}
+        onPress={props.onPress}
+      />
+    </View>
+  );
+}
+
 export function Card(props: {
   theme: PluginTheme;
   task: Item;
@@ -55,7 +117,6 @@ export function Card(props: {
 }) {
   const { theme, task } = props;
   const { text, muted } = styles(theme);
-  const approved = task.attention?.reason === "awaiting_merge";
   const alert = task.attention ? attentionColors(theme, task.attention) : null;
   const fill = alert
     ? shade(theme, alert.mark, "alert").backgroundColor
@@ -63,22 +124,8 @@ export function Card(props: {
   // Muted theme text is too faint on a tinted card.
   const meta = [muted, { color: theme.colors.foreground, opacity: 0.78, flexShrink: 0 }];
 
-  // One line that says where the task stands. The message itself is read in the task or the Inbox.
-  const state = task.attention
-    ? { text: `${approved ? "Ready to merge" : "Needs input"} · ${since(task.attention.since)}`, color: alert!.text, icon: "TriangleAlert" }
-    : task.waitingOn.length
-      ? { text: `Waits on ${task.waitingOn.join(", ")}` }
-      : task.hold
-        ? { text: `Waiting for ${task.hold.preset} · ${resetTime(task.hold.until)}` }
-        : task.next
-          ? { text: "Next", color: nextColor(theme) }
-          : task.phase
-            ? {
-                text: `${PHASE[task.phase.name].label} (${task.phase.round}/${task.phase.maxRounds})`,
-                icon: PHASE[task.phase.name].icon,
-                iconColor: phaseColor(theme, task.phase.name),
-              }
-            : null;
+  const state = standing(theme, task);
+  const said = state && task.attention ? `${state.text} · ${since(task.attention.since)}` : state?.text;
 
   // Every card has the same three rows at the same height, whatever it has to say.
   const line = { flexDirection: "row" as const, gap: 8, alignItems: "center" as const, height: 20, overflow: "hidden" as const };
@@ -87,7 +134,7 @@ export function Card(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${task.key} ${task.title}${state ? `, ${state.text}` : ""}`}
+      accessibilityLabel={`${task.key} ${task.title}${said ? `, ${said}` : ""}`}
       onPress={props.onPress}
       style={{
         height: titleLine + 70,
@@ -114,7 +161,7 @@ export function Card(props: {
           <View style={{ flexDirection: "row", gap: 4, alignItems: "center", flexShrink: 0, maxWidth: "100%" }}>
             {state.icon ? <Icon name={state.icon} size={13} color={state.iconColor ?? state.color} /> : null}
             <Text style={[meta, state.color ? { color: state.color, opacity: 1, fontWeight: "600" }  : null]} numberOfLines={1}>
-              {state.text}
+              {said}
             </Text>
           </View>
         ) : null}

@@ -1,4 +1,4 @@
-// The rows of the Backlog and the Inbox: two lines each, in titled groups, which can unfold.
+// The rows of the Backlog, the Inbox and the board's list: two lines each, in titled groups, which can unfold.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
@@ -138,6 +138,19 @@ export function Unfolded(props: {
   );
 }
 
+/** A group of rows under a title of any kind. */
+export function EntryGroup(props: { title: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <View style={{ gap: 4 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "center", columnGap: 16, minHeight: 28 }}>
+        {props.title}
+        {props.actions}
+      </View>
+      {props.children}
+    </View>
+  );
+}
+
 /** A titled group of rows. */
 export function Entries(props: {
   theme: PluginTheme;
@@ -150,18 +163,19 @@ export function Entries(props: {
 }) {
   const { text, muted } = styles(props.theme);
   return (
-    <View style={{ gap: 4 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "center", columnGap: 16, minHeight: 28 }}>
+    <EntryGroup
+      actions={props.actions}
+      title={
         <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
           <Text accessibilityRole="header" style={[text, { fontWeight: "600" }, props.color ? { color: props.color } : null]}>
             {props.title}
           </Text>
           <Text style={muted}>{props.count}</Text>
         </View>
-        {props.actions}
-      </View>
+      }
+    >
       {props.children}
-    </View>
+    </EntryGroup>
   );
 }
 
