@@ -355,6 +355,20 @@ cd '${clone}' && git pull -q && echo "rival $n" > '${file}' && git add . && git 
     expect(run(bare, "log", "--format=%s", "main").match(/Rival/g)).toHaveLength(2);
   });
 
+  it("is not confused by looks at other branches meanwhile", async () => {
+    const bare = addRemote();
+    const clone = join(dir, "busy");
+    run(dir, "clone", "-q", bare, clone);
+    for (let round = 0; round < 8; round++) {
+      commit(clone, "busy", `${round}\n`);
+      run(clone, "push", "-q", "origin", "main");
+      const look = () => git.state(repo, { base: "main", branch: "task", remote: "origin" });
+      await Promise.all([look(), look(), look(), git.startPoint(repo, "main", "origin")]);
+      // What is asked now is not answered from before.
+      expect(run(repo, "rev-parse", "origin/main")).toBe(run(bare, "rev-parse", "main"));
+    }
+  });
+
   it("gives up for now, without a person, when others keep pushing first", async () => {
     const bare = addRemote();
     const before = run(repo, "rev-parse", "main");

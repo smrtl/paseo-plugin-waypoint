@@ -114,11 +114,38 @@ async function nameThere(repo: string, base: string, remote: string): Promise<st
   return upstream?.startsWith("refs/heads/") ? upstream.slice("refs/heads/".length) : base;
 }
 
+/** The branch's commit on the remote now, or null if it does not have it. Changes nothing here. */
+async function onRemote(repo: string, remote: string, branch: string): Promise<string | null> {
+  return (await git(repo, "ls-remote", remote, `refs/heads/${branch}`)).split(/\s/)[0] || null;
+}
+
+/** Fetches of one repository take turns: git refuses one whose ref another moves meanwhile. */
+const fetches = new Map<string, Promise<unknown>>();
+/** Those whose turn has yet to come, which answer everyone who asks until then. */
+const waiting = new Map<string, Promise<string | null>>();
+
 /** Fetches the branch, and resolves with its commit there, or null if the remote does not have it. */
-async function fetched(repo: string, remote: string, branch: string): Promise<string | null> {
-  if (!(await git(repo, "ls-remote", remote, `refs/heads/${branch}`))) return null;
-  await git(repo, "fetch", remote, `+refs/heads/${branch}:${remoteRef(remote, branch)}`);
-  return commitAt(repo, remoteRef(remote, branch));
+function fetched(repo: string, remote: string, branch: string): Promise<string | null> {
+  const key = JSON.stringify([repo, remote, branch]);
+  const shared = waiting.get(key);
+  if (shared) return shared;
+  const fetch = async () => {
+    waiting.delete(key);
+    const there = await onRemote(repo, remote, branch);
+    if (!there) return null;
+    const ref = remoteRef(remote, branch);
+    // Asking is half of what it takes over a network, and there is seldom anything new.
+    if ((await commitAt(repo, ref)) === there) return there;
+    const result = await ran("git", ["fetch", remote, `+refs/heads/${branch}:${ref}`], repo);
+    const now = await commitAt(repo, ref);
+    // A person's or an agent's fetch may have been first, which is as good.
+    if (result.code && now !== there) throw failed(result);
+    return now;
+  };
+  const next = (fetches.get(repo) ?? Promise.resolve()).then(fetch, fetch);
+  waiting.set(key, next);
+  fetches.set(repo, next.catch(() => undefined));
+  return next;
 }
 
 /** The first of the commits that the ref holds. */
@@ -533,7 +560,7 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
             const elsewhere = await pushedElsewhere(repo, remote, name, there);
             if (elsewhere) {
               // Or someone pushed between the two looks.
-              if (pushes++ < PUSHES && (await fetched(repo, remote, name)) !== there) continue;
+              if (pushes++ < PUSHES && (await onRemote(repo, remote, name)) !== there) continue;
               throw new NeedsPerson(elsewhere);
             }
             // Waypoint moves the local base only to what the remote has, so any other commit on it is
@@ -603,7 +630,7 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
               const why = result.stderr || result.stdout;
               if (isUnreachable(why)) throw new Unreachable(unfinished(why));
               // What git says of it depends on the language and on the server, so it is looked at instead.
-              const now = await fetched(repo, remote, name).catch(() => null);
+              const now = await onRemote(repo, remote, name).catch(() => null);
               if (now && now !== there) continue;
               throw new NeedsPerson(failure(why));
             }
