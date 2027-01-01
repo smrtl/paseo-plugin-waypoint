@@ -18,7 +18,9 @@ export class FakeWorld {
   merged: { url: string; method: string; sha: string }[] = [];
   deleted: string[] = [];
   /** Who was asked to review again, by call. */
-  requested: string[][] = [];
+  requested: string[] = [];
+  /** Someone who cannot be asked. */
+  refuses: string | null = null;
   answered: { session: string; requestId: string; allow: boolean; answers?: Record<string, string> }[] = [];
   forgeProblem: string | null = null;
   /** The repository's remote. Null for none. */
@@ -183,10 +185,12 @@ export class FakeWorld {
       this.step("reviewTexts", () => {});
       return new Map(ids.map((id) => [id, `Text of ${id}`]));
     },
-    requestReview: async (_, url, logins) =>
+    requestReview: async (_, url, login) =>
       this.step("requestReview", () => {
-        this.requested.push(logins);
-        this.prs.get(url)!.reviewRequests = logins;
+        if (this.refuses === login) throw new Error(`${login} is not a collaborator`);
+        this.requested.push(login);
+        const pr = this.prs.get(url)!;
+        pr.reviewRequests = [...pr.reviewRequests, login];
       }),
     close: async (_, url) => void (this.prs.get(url)!.state = "closed"),
   };

@@ -229,8 +229,16 @@ type BatchPr = PrView & Reviews & {
 
 interface BatchBody {
   data?: Record<string, BatchPr | null> | null;
-  errors?: { message: string; path?: (string | number)[] }[];
+  errors?: GraphError[];
 }
+
+interface GraphError {
+  message: string;
+  path?: (string | number)[];
+}
+
+/** Whether a pull request can do without what this error is about: who is asked for a review, which may be a team. */
+const isOptional = (error: GraphError) => !!error.path?.includes("reviewRequests");
 
 /**
  * Reads the answer to `batchQuery`, in the order asked. "alone" is for a pull request that has to
@@ -247,7 +255,7 @@ export function readBatch(body: BatchBody, count: number): (PullRequest | Error 
     const errors = (body.errors ?? []).filter((e) => e.path?.[0] === `p${i}`);
     // A token may not be allowed to read checks; the merge state then has to do.
     const unreadable = errors.some((e) => e.path!.includes("statusCheckRollup"));
-    const other = errors.find((e) => !e.path!.includes("statusCheckRollup"));
+    const other = errors.find((e) => !e.path!.includes("statusCheckRollup") && !isOptional(e));
     if (other) return failure(other.message);
     if (!found && general) return failure(general);
     // `gh pr view` follows a renamed or transferred repository, which `resource` does not.
@@ -277,8 +285,14 @@ export function githubForge(): Forge {
 
   const ask = async <T>(repo: string, url: string, text: string, ...fields: string[]): Promise<T> => {
     const args = ["api", "graphql", "--hostname", new URL(requireUrl(url)).host, "-f", `query=${text}`, "-f", `url=${url}`];
-    const body = JSON.parse(await run("gh", [...args, ...fields], repo)) as { data: { resource: T | null } };
-    if (!body.data.resource) throw new Error("GitHub has no pull request at this URL");
+    const output = await run("gh", [...args, ...fields], repo).catch((error: Error & { stdout?: string }) => {
+      if (!isAnswer(error.stdout)) throw error;
+      return error.stdout!;
+    });
+    const body = JSON.parse(output) as { data?: { resource: T | null } | null; errors?: GraphError[] };
+    const fatal = body.errors?.find((e) => !isOptional(e));
+    if (fatal) throw failure(fatal.message);
+    if (!body.data?.resource) throw new Error("GitHub has no pull request at this URL");
     return body.data.resource;
   };
 
@@ -407,12 +421,12 @@ export function githubForge(): Forge {
       }
       return texts;
     },
-    async requestReview(repo, url, logins) {
+    async requestReview(repo, url, login) {
       const { host, pathname } = new URL(requireUrl(url));
       const [, owner, name, number] = /^\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(pathname) ?? [];
       if (!number) throw new Error("This is not the URL of a pull request on GitHub");
       const path = `repos/${owner}/${name}/pulls/${number}/requested_reviewers`;
-      await run("gh", ["api", "--method", "POST", "--hostname", host, path, ...logins.flatMap((l) => ["-f", `reviewers[]=${l}`])], repo);
+      await run("gh", ["api", "--method", "POST", "--hostname", host, path, "-f", `reviewers[]=${login}`], repo);
     },
     async headOf(directory) {
       return git(directory, "rev-parse", "HEAD");

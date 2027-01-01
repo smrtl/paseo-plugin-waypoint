@@ -104,8 +104,8 @@ export interface Forge {
    * `handled` are those that were read before.
    */
   reviewTexts(repo: string, url: string, ids: string[], handled: string[]): Promise<Map<string, string>>;
-  /** Asks people who reviewed the pull request to look at it again. */
-  requestReview(repo: string, url: string, logins: string[]): Promise<void>;
+  /** Asks someone who reviewed the pull request to look at it again. */
+  requestReview(repo: string, url: string, login: string): Promise<void>;
   close(repo: string, url: string): Promise<void>;
 }
 

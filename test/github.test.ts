@@ -92,3 +92,12 @@ else {
   const texts = await githubForge().reviewTexts(dir, urls[0], ["r1", "gone"], []);
   expect([...texts]).toEqual([["r1", "Two things.\n\n- a.ts:1\n  ann: Fix\n- b.ts:1\n  ann: Fix"]]);
 });
+
+it("asks for a review on the pull request's own server", async () => {
+  writeFileSync(join(dir, "gh"), `#!/usr/bin/env node\nrequire("fs").writeFileSync(process.env.GH_LOG, JSON.stringify(process.argv.slice(2)));\n`);
+  await githubForge().requestReview(dir, "https://git.corp.test/o/r/pull/12", "ann");
+  expect(JSON.parse(readFileSync(join(dir, "log"), "utf8"))).toEqual(
+    ["api", "--method", "POST", "--hostname", "git.corp.test", "repos/o/r/pulls/12/requested_reviewers", "-f", "reviewers[]=ann"],
+  );
+  await expect(githubForge().requestReview(dir, "https://git.corp.test/o/r", "ann")).rejects.toThrow(/not the URL/);
+});

@@ -1268,7 +1268,7 @@ describe("merging", () => {
         // Nobody is asked to merge before the person has looked again, which they are asked for once.
         expect(task(id)).toMatchObject({ status: "in_review", attention: null, execution: { currentReview: { verdict: "approved" } } });
         expect(world.merged).toEqual([]);
-        expect(world.requested).toEqual([["ann"]]);
+        expect(world.requested).toEqual(["ann"]);
         expect(service.activity(projectId, id).at(-1)).toMatchObject({ kind: "pr_review_requested", detail: "ann" });
         ask(pr);
         await tick(MINUTE);
@@ -1335,8 +1335,118 @@ describe("merging", () => {
       expect(world.requested).toEqual([]);
       await tick(5 * MINUTE);
       await tick(5 * MINUTE);
-      expect(world.requested).toEqual([["ann"]]);
+      expect(world.requested).toEqual(["ann"]);
       expect(engine.status(projectId).errors).toEqual([]);
+    });
+
+    /** Approved here, with the change ann asked for made. */
+    const fixed = async (mode: "auto" | "manual", ...others: (typeof ann)[]) => {
+      const t = await approve(mode);
+      ask(t.pr, ann, ...others);
+      await finishTurn(t.id);
+      await tick(MINUTE);
+      await fix(t.id, t.developer);
+      return t;
+    };
+    const raised = (id: string) => service.activity(projectId, id).filter((e) => e.kind === "attention_raised").length;
+
+    it("asks each person once, whoever else answers, fails or restarts meanwhile", async () => {
+      world.refuses = "bob";
+      const { id, pr } = await fixed("auto", { ...ann, id: "r2", author: "bob" });
+      await tick(MINUTE);
+      expect(world.requested).toEqual(["ann"]);
+      expect(engine.status(projectId).errors).toMatchObject([{ message: "Cannot ask bob for another review: bob is not a collaborator" }]);
+      // Ann only comments, which ends the request but not what she asked for.
+      pr.reviewRequests = [];
+      await tick(MINUTE);
+      engine = build();
+      world.refuses = null;
+      await tick(MINUTE);
+      await tick(MINUTE);
+      expect(world.requested).toEqual(["ann", "bob"]);
+      expect(task(id).attention).toBeNull();
+    });
+
+    it("forgets that someone could not be asked once they are", async () => {
+      world.refuses = "ann";
+      const { pr } = await fixed("auto");
+      await tick(MINUTE);
+      expect(engine.status(projectId).errors).toHaveLength(1);
+      pr.reviewRequests = ["ann"];
+      await tick(MINUTE);
+      expect(engine.status(projectId).errors).toEqual([]);
+    });
+
+    it("asks again where the checks cannot be read, and for commits a person pushed in manual mode", async () => {
+      const first = await approve();
+      Object.assign(first.pr, { checks: "pending", checksUnread: true });
+      ask(first.pr, ann);
+      await finishTurn(first.id);
+      await tick(MINUTE);
+      await fix(first.id, first.developer);
+      await tick(MINUTE);
+      expect(world.requested).toEqual(["ann"]);
+      run((s, c) => setStatus(s, c, { id: first.id, to: "cancelled", surface: "ui" }));
+      const { pr } = await approve("manual").then(async (t) => {
+        ask(t.pr, ann);
+        await finishTurn(t.id);
+        await tick(MINUTE);
+        t.pr.sha = "c9";
+        await fix(t.id, t.developer);
+        return t;
+      });
+      await tick(MINUTE);
+      expect(pr.reviewRequests).toEqual(["ann"]);
+    });
+
+    it("says once that the check command cannot run, after the approval", async () => {
+      settings({ checkCommand: "make" });
+      const check = vi.spyOn(world.ports.git, "check").mockRejectedValue(new Error("The workspace is gone"));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { id, pr } = await approve("manual");
+      ask(pr, ann);
+      await finishTurn(id);
+      await tick(MINUTE);
+      const developer = attached(id).session;
+      const before = raised(id);
+      await fix(id, developer);
+      check.mockClear();
+      for (let i = 0; i < 10; i++) await tick(1000);
+      expect(raised(id)).toBe(before);
+      expect(check.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(world.requested).toEqual(["ann"]);
+      ask(pr);
+      for (let i = 0; i < 4; i++) await tick(MINUTE);
+      expect(raised(id)).toBe(before + 1);
+      expect(task(id).attention!.message).toContain("check command cannot run");
+    });
+
+    it("offers a pull request for merging that an unfinished task shares", async () => {
+      settings({ maxAgents: 2 });
+      const { id, url, pr } = await approve("manual");
+      pr.needsReview = true;
+      await finishTurn(id);
+      const other = add("b");
+      await tick();
+      pr.head = task(other).execution!.branch!;
+      await engine.setPullRequest(other, url, { kind: "agent", session: attached(other).session });
+      await tick(MINUTE);
+      expect(task(id).attention).toBeNull();
+      pr.needsReview = false;
+      for (let i = 0; i < 3; i++) await tick(MINUTE);
+      expect(task(id).attention).toMatchObject({ reason: "awaiting_merge" });
+    });
+
+    it("waits for the approval before it asks to update the branch", async () => {
+      const { id, pr } = await approve();
+      Object.assign(pr, { behind: true, blocked: true, needsReview: true });
+      await finishTurn(id);
+      await tick(MINUTE);
+      expect(task(id).attention).toBeNull();
+      pr.needsReview = false;
+      await tick(MINUTE);
+      await tick();
+      expect(task(id).attention!.message).toContain("behind the base branch");
     });
 
     it("does not wait for a bot to look again", async () => {
@@ -1997,6 +2107,12 @@ describe("asking GitHub about many pull requests", () => {
   it("goes by the merge state when the checks may not be read", () => {
     const errors = [{ message: "Resource not accessible", path: ["p0", "commits", "nodes", 0, "commit", "statusCheckRollup"] }];
     expect(readBatch({ data: { p0: found({}, null) }, errors }, 1)[0]).toMatchObject({ checks: "pending" });
+  });
+
+  it("does without who is asked for a review, but not without the reviews", () => {
+    const error = (field: string) => [{ message: "Resource not accessible", path: ["p0", field, "nodes", 0] }];
+    expect(readBatch({ data: { p0: found() }, errors: error("reviewRequests") }, 1)[0]).toMatchObject({ state: "open" });
+    expect(readBatch({ data: { p0: found() }, errors: error("latestOpinionatedReviews") }, 1)[0]).toBeInstanceOf(Error);
   });
 
   it("fails as a whole when there is no answer", () => {
