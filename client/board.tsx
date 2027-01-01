@@ -393,8 +393,7 @@ export function TaskList(props: Props) {
             accessibilityLabel={`${STATUS[status].label}, ${group.length}${waiting ? `, ${waiting} waiting for you` : ""}`}
             accessibilityState={{ expanded: open }}
             onPress={() => toggle(status)}
-            hitSlop={6}
-            style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+            style={{ flexGrow: 1, minHeight: 28, flexDirection: "row", alignItems: "center", gap: 6 }}
           >
             <ColumnTitle theme={theme} status={status} count={group.length} sort={filters.sort} />
             <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />

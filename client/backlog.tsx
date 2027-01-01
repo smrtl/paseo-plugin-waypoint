@@ -1,7 +1,7 @@
 // The ranked backlog (spec 11.3). Ranks are per project, so each project has its own list.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
-import { useRef, useState } from "react";
+import { Markdown } from "@getpaseo/plugin/client/ui";
+import { useEffect, useRef, useState } from "react";
 import { Animated, PanResponder, Text, View } from "react-native";
 import { useTask, type Act, type Item } from "./data";
 import { compare, type Filters } from "./filters";
@@ -9,6 +9,7 @@ import { Arrow, Entries, Facts, Picking, rowStyle, RowText, Unfolded } from "./e
 import { useKept } from "./kept";
 import { rankBetween } from "./rank";
 import { Check, Section, styles, TextButton } from "./ui";
+import { watchPointer } from "./web";
 
 export function Backlog(props: {
   theme: PluginTheme;
@@ -99,6 +100,7 @@ export function Backlog(props: {
                         onPress={() => setPicked((all) => (all.includes(task.id) ? all.filter((id) => id !== task.id) : [...all, task.id]))}
                       />
                     }
+                    leadPresses
                     title={task.title}
                     meta={
                       <>
@@ -121,7 +123,7 @@ export function Backlog(props: {
               }}
               below={(index) =>
                 isOpen(ids[index]!) ? (
-                  <Unfolded compact={props.compact} before={canDrag ? GRIP + 8 : 0}>
+                  <Unfolded compact={props.compact}>
                     <Spec theme={theme} task={list[index]!} onOpen={() => props.onOpen(ids[index]!)} />
                   </Unfolded>
                 ) : null
@@ -155,10 +157,12 @@ function Spec({ theme, task, onOpen }: { theme: PluginTheme; task: Item; onOpen(
   );
 }
 
-/** The width of a grip. */
-const GRIP = 24;
+/** How long a finger rests on a row to pick it up, in ms. Moving sooner scrolls the list. */
+const HOLD = 300;
+/** How far a press moves before it is no longer one. */
+const SLOP = 8;
 
-/** A list whose rows can be reordered by their grip. */
+/** A list whose rows can be reordered by dragging them. */
 function Rows(props: {
   theme: PluginTheme;
   canDrag: boolean;
@@ -214,16 +218,63 @@ function Row(props: {
   const latest = useRef(props);
   latest.current = props;
   const [active, setActive] = useState(false);
+  const handle = useRef<View>(null);
+  /** A mouse drags at once, as it has a wheel to scroll with. */
+  const mouse = useRef(false);
+  const held = useRef(false);
+  /** Whether the last press picked the row up. */
+  const moved = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const letGo = useRef(() => {
+    clearTimeout(timer.current);
+    held.current = false;
+    setActive(false);
+  }).current;
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    return watchPointer(handle.current, {
+      onDown: (type) => {
+        mouse.current = type === "mouse";
+        moved.current = false;
+      },
+      // The browser would scroll the list under a row that is picked up.
+      keepsTouch: () => held.current,
+      // The row is still under the pointer that lets it go.
+      dropsClick: () => moved.current,
+    });
+  }, []);
   const responder = useRef(
     (() => {
+      const drags = (_: unknown, g: { dx: number; dy: number }) => {
+        if (!latest.current.canDrag) return false;
+        if (held.current) return true;
+        if (Math.abs(g.dx) + Math.abs(g.dy) <= SLOP) return false;
+        clearTimeout(timer.current);
+        return mouse.current;
+      };
       const finish = (dy: number) => {
-        setActive(false);
+        letGo();
         offset.setValue(0);
         latest.current.onDrop(dy);
       };
       return PanResponder.create({
-        onStartShouldSetPanResponder: () => latest.current.canDrag,
-        onPanResponderGrant: () => setActive(true),
+        // Only looks on: a press without movement still reaches what is pressed.
+        onStartShouldSetPanResponderCapture: () => {
+          clearTimeout(timer.current);
+          if (latest.current.canDrag && !mouse.current)
+            timer.current = setTimeout(() => {
+              held.current = true;
+              moved.current = true;
+              setActive(true);
+            }, HOLD);
+          return false;
+        },
+        onMoveShouldSetPanResponder: drags,
+        onMoveShouldSetPanResponderCapture: drags,
+        onPanResponderGrant: () => {
+          moved.current = true;
+          setActive(true);
+        },
         onPanResponderMove: (_, g) => offset.setValue(g.dy),
         onPanResponderRelease: (_, g) => finish(g.dy),
         onPanResponderTerminate: () => finish(0),
@@ -238,16 +289,20 @@ function Row(props: {
       onLayout={(e) => props.onHeight(e.nativeEvent.layout.height + 4)}
       style={{
         ...rowStyle(props.theme, props.selected),
+        ...(active ? { borderColor: props.theme.colors.foregroundMuted } : null),
         transform: [{ translateY: offset }],
         zIndex: active ? 10 : 0,
       }}
     >
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center", padding: 8 }}>
-        {props.canDrag ? (
-          <View {...responder.panHandlers} accessibilityLabel="Drag to reorder" style={{ width: GRIP, padding: 4 }}>
-            <Icon name="GripVertical" size={16} color={props.theme.colors.foregroundMuted} />
-          </View>
-        ) : null}
+      {/* Not what is unfolded below, whose text can be selected. */}
+      <View
+        ref={handle}
+        collapsable={false}
+        {...responder.panHandlers}
+        onTouchEnd={letGo}
+        onTouchCancel={letGo}
+        style={props.canDrag ? ({ userSelect: "none" } as object) : null}
+      >
         {props.children}
       </View>
       {props.below}

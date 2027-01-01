@@ -54,3 +54,33 @@ export function onEscape(view: () => unknown, close: () => void): () => void {
   page.addEventListener("keydown", listener, true);
   return () => page.removeEventListener("keydown", listener, true);
 }
+
+/**
+ * For an element that is dragged. Tells what kind of pointer presses it ("mouse", "touch" or "pen"), keeps the
+ * browser from scrolling with a touch while `keepsTouch` says so, and ignores a click when `dropsClick` does.
+ * Does nothing on native. Returns a function that stops listening.
+ */
+export function watchPointer(view: unknown, on: { onDown(type: string): void; keepsTouch(): boolean; dropsClick(): boolean }): () => void {
+  if (Platform.OS !== "web" || !view) return () => {};
+  type Listener = (event: { pointerType: string; cancelable: boolean; preventDefault(): void; stopPropagation(): void }) => void;
+  const element = view as {
+    addEventListener(type: string, listener: Listener, options: object): void;
+    removeEventListener(type: string, listener: Listener, options: object): void;
+  };
+  const down: Listener = (e) => on.onDown(e.pointerType);
+  const move: Listener = (e) => {
+    if (e.cancelable && on.keepsTouch()) e.preventDefault();
+  };
+  const click: Listener = (e) => {
+    if (on.dropsClick()) e.stopPropagation();
+  };
+  element.addEventListener("pointerdown", down, { capture: true });
+  element.addEventListener("click", click, { capture: true });
+  // Browsers take a listener for one that never prevents scrolling unless told.
+  element.addEventListener("touchmove", move, { passive: false });
+  return () => {
+    element.removeEventListener("pointerdown", down, { capture: true });
+    element.removeEventListener("click", click, { capture: true });
+    element.removeEventListener("touchmove", move, {});
+  };
+}

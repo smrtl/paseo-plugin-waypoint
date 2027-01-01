@@ -3,7 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, Pressable, Text, View } from "react-native";
-import { since, whatFor } from "./attention";
+import { since, wanted } from "./attention";
 import type { Item } from "./data";
 import { Facts, rowStyle, RowText } from "./entry";
 import { resetTime } from "./limits";
@@ -50,7 +50,7 @@ function Glow({ color, still }: { color: string; still: boolean }) {
 /** Where a task stands, in a few words. What is asked is read in the task or the Inbox. */
 function standing(theme: PluginTheme, task: Item): { text: string; color?: string; icon?: string; iconColor?: string } | null {
   if (task.attention) {
-    const { label, icon } = whatFor(task.attention);
+    const { label, icon } = wanted({ ...task, attention: task.attention });
     return { text: label, icon, color: attentionColors(theme, task.attention).text };
   }
   if (task.waitingOn.length) return { text: `Waits on ${task.waitingOn.join(", ")}` };
@@ -68,7 +68,7 @@ export function TaskRow(props: { theme: PluginTheme; task: Item; selected: boole
   const state = standing(theme, task);
   const { done, total } = task.subtaskCount;
   return (
-    <View style={[rowStyle(theme, props.selected), { flexDirection: "row", gap: 8, padding: 8 }]}>
+    <View style={rowStyle(theme, props.selected)}>
       <RowText
         theme={theme}
         lead={
@@ -89,17 +89,20 @@ export function TaskRow(props: { theme: PluginTheme; task: Item; selected: boole
               </>
             ) : null}
             {" · "}
-            <Facts theme={theme} priority={task.priority} labels={task.labels} />
-            {total ? ` · ☑ ${done}/${total}` : ""}
-            {task.parent ? ` · part of ${task.parent}` : ""}
+            <Facts theme={theme} priority={task.priority} labels={task.labels}>
+              {total ? ` · ☑ ${done}/${total}` : ""}
+              {task.parent ? ` · part of ${task.parent}` : ""}
+            </Facts>
           </>
         }
         end={
-          <>
-            {task.agent ? <Icon name="Bot" size={14} color={theme.colors.foregroundMuted} /> : null}
-            {task.prUrl ? <Icon name="GitPullRequest" size={14} color={theme.colors.foregroundMuted} /> : null}
-            {task.attention ? <Text style={muted}>{since(task.attention.since)}</Text> : null}
-          </>
+          task.agent || task.prUrl || task.attention ? (
+            <>
+              {task.agent ? <Icon name="Bot" size={14} color={theme.colors.foregroundMuted} /> : null}
+              {task.prUrl ? <Icon name="GitPullRequest" size={14} color={theme.colors.foregroundMuted} /> : null}
+              {task.attention ? <Text style={muted}>{since(task.attention.since)}</Text> : null}
+            </>
+          ) : null
         }
         selected={props.selected}
         onPress={props.onPress}

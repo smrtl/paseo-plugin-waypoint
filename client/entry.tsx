@@ -18,10 +18,12 @@ export const rowStyle = (theme: PluginTheme, selected: boolean) => ({
   backgroundColor: rowColor(theme),
 });
 
-/** The two lines of a row, beside what leads it. */
+/** The two lines of a row, beside what leads it. A press anywhere on them counts. */
 export function RowText(props: {
   theme: PluginTheme;
   lead: React.ReactNode;
+  /** For a lead with a press of its own, such as a checkbox. */
+  leadPresses?: boolean;
   title: string;
   /** The second line, kept to one line. */
   meta: React.ReactNode;
@@ -35,15 +37,17 @@ export function RowText(props: {
   onPress(): void;
 }) {
   const { text, muted } = styles(props.theme);
+  const lead = <View style={{ width: LEAD, alignItems: "center", alignSelf: "flex-start", paddingTop: 1 }}>{props.lead}</View>;
   return (
-    <>
-      <View style={{ width: LEAD, alignItems: "center", alignSelf: "flex-start", paddingTop: 1 }}>{props.lead}</View>
+    <View style={{ flexDirection: "row" }}>
+      {props.leadPresses ? <View style={{ paddingLeft: 8, paddingTop: 8 }}>{lead}</View> : null}
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: props.expanded, selected: props.selected }}
         onPress={props.onPress}
-        style={{ flex: 1, minWidth: 0, flexDirection: "row", gap: 8 }}
+        style={{ flex: 1, minWidth: 0, flexDirection: "row", gap: 8, padding: 8 }}
       >
+        {props.leadPresses ? null : lead}
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text numberOfLines={props.full ? undefined : 1} style={[text, { fontWeight: "600" }]}>
             {props.title}
@@ -54,15 +58,16 @@ export function RowText(props: {
         </View>
         {props.end ? <View style={{ flexDirection: "row", gap: 8, height: 18, alignItems: "center" }}>{props.end}</View> : null}
       </Pressable>
-    </>
+    </View>
   );
 }
 
-/** A task's priority and labels, as rows give them. */
-export function Facts({ theme, priority, labels }: { theme: PluginTheme; priority: Priority; labels: string[] }) {
+/** A task's priority and labels, as rows give them. What is put between them is cut off after the labels are. */
+export function Facts({ theme, priority, labels, children }: { theme: PluginTheme; priority: Priority; labels: string[]; children?: React.ReactNode }) {
   return (
     <>
       <Text style={{ color: priorityColor(theme, priority) }}>{priority}</Text>
+      {children}
       {labels.map((label) => ` · ${label}`)}
     </>
   );
@@ -72,6 +77,7 @@ export function Entry(props: {
   theme: PluginTheme;
   /** In front of the title: an icon or a checkbox. */
   lead: React.ReactNode;
+  leadPresses?: boolean;
   title: string;
   age: string;
   /** The second line, kept to one line. */
@@ -91,29 +97,28 @@ export function Entry(props: {
   const { muted } = styles(theme);
   return (
     <View style={rowStyle(theme, props.selected)}>
-      <View style={{ flexDirection: "row", gap: 8, padding: 8 }}>
-        <RowText
-          theme={theme}
-          lead={props.lead}
-          title={props.title}
-          meta={
-            <>
-              {props.meta}
-              {!open && props.preview ? ` · ${props.preview}` : ""}
-            </>
-          }
-          end={
-            <>
-              <Text style={muted}>{props.age}</Text>
-              {props.unfolds ? <Arrow theme={theme} open={open} /> : null}
-            </>
-          }
-          full={open}
-          expanded={props.unfolds ? open : undefined}
-          selected={props.selected}
-          onPress={props.onPress}
-        />
-      </View>
+      <RowText
+        theme={theme}
+        lead={props.lead}
+        leadPresses={props.leadPresses}
+        title={props.title}
+        meta={
+          <>
+            {props.meta}
+            {!open && props.preview ? ` · ${props.preview}` : ""}
+          </>
+        }
+        end={
+          <>
+            <Text style={muted}>{props.age}</Text>
+            {props.unfolds ? <Arrow theme={theme} open={open} /> : null}
+          </>
+        }
+        full={open}
+        expanded={props.unfolds ? open : undefined}
+        selected={props.selected}
+        onPress={props.onPress}
+      />
       {open ? <Unfolded compact={props.compact}>{props.children}</Unfolded> : null}
     </View>
   );
@@ -125,14 +130,9 @@ export const Arrow = ({ theme, open }: { theme: PluginTheme; open: boolean }) =>
 );
 
 /** What a row unfolds into, under its title where there is room for that. */
-export function Unfolded(props: {
-  compact: boolean;
-  /** The room taken in front of what leads the row. */
-  before?: number;
-  children: React.ReactNode;
-}) {
+export function Unfolded(props: { compact: boolean; children: React.ReactNode }) {
   return (
-    <View style={{ gap: 12, maxWidth: READABLE, padding: 8, paddingTop: 4, paddingBottom: 12, paddingLeft: props.compact ? 8 : 8 + (props.before ?? 0) + LEAD + 8 }}>
+    <View style={{ gap: 12, maxWidth: READABLE, padding: 8, paddingTop: 4, paddingBottom: 12, paddingLeft: props.compact ? 8 : 8 + LEAD + 8 }}>
       {props.children}
     </View>
   );
