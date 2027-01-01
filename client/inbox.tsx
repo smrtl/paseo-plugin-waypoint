@@ -1,56 +1,133 @@
-// Where a person has to act: tasks that need input, then proposals (spec 11.4).
+// Where a person has to act: tasks that need input, those ready to merge, then proposals (spec 11.4).
 import type { PluginTheme } from "@getpaseo/plugin";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
 import { Text, View } from "react-native";
-import { AttentionBox, type Navigation } from "./attention";
+import { previewOf } from "../shared/core/questions";
+import { AttentionBody, questionsOf, since, whatFor, type Navigation } from "./attention";
+import { attentionColors, needsInput, readyToMerge } from "./colors";
 import type { Act, Item } from "./data";
+import { Entries, Entry } from "./entry";
 import { TextLink } from "./links";
 import { Proposals } from "./proposals";
-import { mostUrgentColors, needsInput, shade, statusColor } from "./colors";
-import { GroupTitle, STATUS, styles } from "./ui";
+import { styles, TextButton } from "./ui";
 
-const WIDTH = 800;
-
-export function Inbox(props: { theme: PluginTheme; tasks: Item[]; act: Act; navigation?: Navigation; onOpen(id: string): void }) {
-  const { theme, act, onOpen } = props;
+export function Inbox(props: {
+  theme: PluginTheme;
+  tasks: Item[];
+  act: Act;
+  navigation?: Navigation;
+  /** The task in the task panel. */
+  selected: string | null;
+  compact: boolean;
+  onOpen(id: string): void;
+  /** Closes the task panel. */
+  onClose(): void;
+}) {
+  const { theme } = props;
   const { muted } = styles(theme);
+  const merge = (task: Item) => task.attention!.reason === "awaiting_merge";
   const waiting = props.tasks
     .filter((t) => t.attention)
-    .sort((a, b) => a.attention!.since.localeCompare(b.attention!.since));
+    .sort((a, b) => Number(merge(a)) - Number(merge(b)) || a.attention!.since.localeCompare(b.attention!.since));
+  const idOf = (task: Item) => `${task.id}-${task.attention!.since}`;
 
-  const proposals = props.tasks.filter((t) => t.status === "proposed").length;
+  // The first is unfolded, and the next one once that is dealt with. One that comes in above it
+  // later does not take its place, as it may be being answered.
+  const [first, setFirst] = useState<string | null>(null);
+  const current = waiting.some((t) => idOf(t) === first) ? first : waiting.length ? idOf(waiting[0]!) : null;
+  if (current !== first) setFirst(current);
+  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+
+  const rows = (tasks: Item[]) =>
+    tasks.map((task) => {
+      const id = idOf(task);
+      const selected = props.selected === task.id;
+      // What is in the task panel is not shown twice.
+      const open = !selected && (chosen[id] ?? id === current);
+      return (
+        <Waiting
+          key={id}
+          {...props}
+          task={task}
+          selected={selected}
+          open={open}
+          onPress={() => {
+            if (selected) props.onClose();
+            setChosen((all) => ({ ...all, [id]: !open }));
+          }}
+        />
+      );
+    });
+  const merges = waiting.filter(merge);
+  const inputs = waiting.filter((t) => !merge(t));
 
   return (
-    // Narrow enough for the eye to follow a question from one line to the next.
-    <View style={{ gap: 20, width: "100%", maxWidth: WIDTH }}>
-      <Block theme={theme} icon="TriangleAlert" color={(mostUrgentColors(theme, waiting) ?? needsInput(theme)).mark} label="Needs input" count={waiting.length}>
-        {waiting.map((task) => (
-          <AttentionBox
-            key={`${task.id}-${task.attention!.since}`}
-            theme={theme}
-            task={task}
-            act={act}
-            navigation={props.navigation}
-            heading={{ title: task.title, onOpen: () => onOpen(task.id) }}
-            // A merge approval has the link in its box already.
-            aside={task.prUrl && task.attention!.reason !== "awaiting_merge" ? <TextLink theme={theme} url={task.prUrl} label="Pull request" /> : null}
-          />
-        ))}
-        {waiting.length ? null : <Text style={muted}>Nothing is waiting on you.</Text>}
-      </Block>
-      <Block theme={theme} icon={STATUS.proposed.icon} color={statusColor(theme, "proposed")} label="Proposals" count={proposals}>
-        <Proposals theme={theme} tasks={props.tasks} act={act} onOpen={onOpen} />
-      </Block>
+    <View style={{ gap: 20 }}>
+      {waiting.length ? null : <Text style={muted}>Nothing is waiting on you.</Text>}
+      {inputs.length ? (
+        <Entries theme={theme} title="Needs input" color={needsInput(theme).text} count={inputs.length}>
+          {rows(inputs)}
+        </Entries>
+      ) : null}
+      {merges.length ? (
+        <Entries theme={theme} title="Ready to merge" color={readyToMerge(theme).text} count={merges.length}>
+          {rows(merges)}
+        </Entries>
+      ) : null}
+      <Proposals theme={theme} tasks={props.tasks} act={props.act} selected={props.selected} compact={props.compact} onOpen={props.onOpen} onClose={props.onClose} />
     </View>
   );
 }
 
-/** A tinted box with its title inside, like a column of the board. */
-function Block(props: React.ComponentProps<typeof GroupTitle> & { children: React.ReactNode }) {
-  const { children, ...title } = props;
+function Waiting(props: {
+  theme: PluginTheme;
+  task: Item;
+  act: Act;
+  navigation?: Navigation;
+  selected: boolean;
+  compact: boolean;
+  open: boolean;
+  onPress(): void;
+  onOpen(id: string): void;
+}) {
+  const { theme, task, navigation } = props;
+  const { row } = styles(theme);
+  const attention = task.attention!;
+  const { label, icon } = whatFor(attention);
+  const color = attentionColors(theme, attention).text;
+  const questions = questionsOf(task);
+  // That it can be merged is said already, so for that what the reviewer wrote.
+  const about =
+    attention.reason === "awaiting_merge"
+      ? (task.approval ?? "")
+      : (questions?.[0]?.question ?? (attention.reason === "permission" ? task.permission?.detail : null) ?? attention.message);
   return (
-    <View style={{ gap: 8, padding: 8, borderRadius: 10, backgroundColor: shade(title.theme, title.color, "faint").backgroundColor }}>
-      <GroupTitle {...title} />
-      {children}
-    </View>
+    <Entry
+      theme={theme}
+      lead={<Icon name={icon} size={16} color={color} />}
+      title={task.title}
+      age={since(attention.since)}
+      meta={
+        <>
+          {task.key} · <Text style={{ color }}>{questions && questions.length > 1 ? `${questions.length} questions` : label}</Text>
+        </>
+      }
+      preview={previewOf(about)}
+      open={props.open}
+      selected={props.selected}
+      compact={props.compact}
+      onPress={props.onPress}
+    >
+      <View style={[row, { columnGap: 16, rowGap: 4 }]}>
+        <TextButton theme={theme} muted icon="PanelRight" label="Open task" onPress={() => props.onOpen(task.id)} />
+        {task.session && navigation ? (
+          <TextButton theme={theme} muted icon="SquareArrowOutUpRight" label="Open session" onPress={() => navigation.openAgent({ agentId: task.session! })} />
+        ) : null}
+        {/* A merge approval has the link below already. */}
+        {task.prUrl && attention.reason !== "awaiting_merge" ? <TextLink theme={theme} url={task.prUrl} label="Pull request" /> : null}
+      </View>
+      <AttentionBody theme={theme} task={task} act={props.act} />
+    </Entry>
   );
 }

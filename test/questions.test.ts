@@ -5,6 +5,7 @@ import {
   isAnswered,
   nextQuestion,
   parseQuestions,
+  previewOf,
   providerAnswers,
   providerQuestions,
   questionsInMessage,
@@ -124,5 +125,12 @@ describe("questions", () => {
       expect(inlineMarkdown(plain)).toEqual([{ text: plain }]);
     }
     expect(inlineMarkdown("")).toEqual([]);
+  });
+
+  it("previews the first line that says something, without its Markdown", () => {
+    expect(previewOf("\n## Which `one` of [these](https://x.test)?\n\nMore")).toBe("Which one of these?");
+    expect(previewOf("```\nnpm test\n```")).toBe("npm test");
+    expect(previewOf("- **First**")).toBe("First");
+    expect(previewOf("  \n")).toBe("");
   });
 });

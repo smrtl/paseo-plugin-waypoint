@@ -165,3 +165,14 @@ export function inlineMarkdown(text: string): Span[] {
   if (end < text.length) spans.push({ text: text.slice(end) });
   return spans;
 }
+
+/** The first line with something to read, without its Markdown, for where there is room for one line. */
+export function previewOf(text: string): string {
+  for (const line of text.split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) continue;
+    const plain = line.replace(/^\s*(#{1,6}\s+|>\s*|[-*+]\s+)+/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+    const read = inlineMarkdown(plain).map((span) => span.text).join("").trim();
+    if (read) return read;
+  }
+  return "";
+}

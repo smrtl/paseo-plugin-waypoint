@@ -201,7 +201,7 @@ function Body(props: {
         />
       ) : null}
 
-      {attention ? <AttentionBox key={attention.since} theme={theme} task={task} act={act} navigation={navigation} /> : null}
+      {attention ? <AttentionBox key={attention.since} theme={theme} task={task} act={act} /> : null}
 
       {sub ? null : (
         <Section theme={theme} title="Labels" inset={EDITABLE}>

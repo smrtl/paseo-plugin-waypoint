@@ -1,15 +1,26 @@
 // Suggested follow-up work waiting for a person to decide (spec 11.4).
 import type { PluginTheme } from "@getpaseo/plugin";
+import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { PRIORITIES, type Priority } from "../shared/core/model";
-import { Heading, since } from "./attention";
+import { previewOf } from "../shared/core/questions";
+import { since } from "./attention";
 import type { Act, Item } from "./data";
-import { Button, Check, Dropdown, Field, styles } from "./ui";
+import { Entries, Entry } from "./entry";
+import { Button, Check, Dropdown, Field, styles, TextButton } from "./ui";
 
-export function Proposals(props: { theme: PluginTheme; tasks: Item[]; act: Act; onOpen(id: string): void }) {
+export function Proposals(props: {
+  theme: PluginTheme;
+  tasks: Item[];
+  act: Act;
+  /** The task in the task panel. */
+  selected: string | null;
+  compact: boolean;
+  onOpen(id: string): void;
+  onClose(): void;
+}) {
   const { theme, act } = props;
-  const { muted, row } = styles(theme);
   const [selected, setSelected] = useState<string[]>([]);
   const proposals = props.tasks
     .filter((t) => t.status === "proposed")
@@ -21,25 +32,21 @@ export function Proposals(props: { theme: PluginTheme; tasks: Item[]; act: Act; 
     setSelected([]);
   }
 
-  if (!proposals.length) return <Text style={muted}>No proposals to look at.</Text>;
+  if (!proposals.length) return null;
   return (
-    <View style={{ gap: 12 }}>
-      {chosen.length ? (
-        <View style={row}>
-          <Button
-            theme={theme}
-            selected
-            label={`Accept ${chosen.length} to backlog`}
-            onPress={() => each((t) => act("task.accept", { key: t.id, to: "backlog" }))}
-          />
-          <Button
-            theme={theme}
-            danger
-            label={`Dismiss ${chosen.length}`}
-            onPress={() => each((t) => act("task.dismiss", { key: t.id }))}
-          />
-        </View>
-      ) : null}
+    <Entries
+      theme={theme}
+      title="Proposals"
+      count={proposals.length}
+      actions={
+        chosen.length ? (
+          <>
+            <TextButton theme={theme} icon="ArrowRight" label={`Accept ${chosen.length} to backlog`} onPress={() => each((t) => act("task.accept", { key: t.id, to: "backlog" }))} />
+            <TextButton theme={theme} icon="X" label={`Dismiss ${chosen.length}`} onPress={() => each((t) => act("task.dismiss", { key: t.id }))} />
+          </>
+        ) : null
+      }
+    >
       {proposals.map((task) => (
         <Proposal
           key={task.id}
@@ -50,10 +57,13 @@ export function Proposals(props: { theme: PluginTheme; tasks: Item[]; act: Act; 
           onCheck={() =>
             setSelected((s) => (s.includes(task.id) ? s.filter((id) => id !== task.id) : [...s, task.id]))
           }
+          selected={props.selected === task.id}
+          compact={props.compact}
           onOpen={() => props.onOpen(task.id)}
+          onClose={props.onClose}
         />
       ))}
-    </View>
+    </Entries>
   );
 }
 
@@ -63,10 +73,16 @@ function Proposal(props: {
   act: Act;
   checked: boolean;
   onCheck(): void;
+  selected: boolean;
+  compact: boolean;
   onOpen(): void;
+  onClose(): void;
 }) {
   const { theme, task, act } = props;
-  const { text, muted, row } = styles(theme);
+  const { muted, row } = styles(theme);
+  const [unfolded, setUnfolded] = useState(false);
+  // What is in the task panel is not shown twice.
+  const open = unfolded && !props.selected;
   const [mode, setMode] = useState<"accept" | "dismiss" | null>(null);
   // What the form started from, as the task can be edited beside it.
   const [was, setWas] = useState({ title: task.title, acceptance: task.acceptance });
@@ -86,19 +102,28 @@ function Proposal(props: {
     act("task.accept", { key: task.id, to, title, priority: priority ?? undefined, acceptance, was });
 
   return (
-    <View style={{ gap: 12, padding: 12, borderRadius: 8, backgroundColor: theme.colors.surface1 }}>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Check theme={theme} label={`Select ${task.key}`} checked={props.checked} onPress={props.onCheck} />
-        <Pressable accessibilityRole="button" style={{ flex: 1, gap: 8 }} onPress={props.onOpen}>
-          <Heading theme={theme} taskKey={task.key} age={`${since(task.createdAt)} ago`} title={task.title} />
-          <Text style={text}>{task.proposal?.rationale}</Text>
-          <Text style={muted}>
-            {task.project.name} · {task.priority}
-            {task.proposal?.sourceTask ? ` · from ${task.proposal.sourceTask}` : ""}
-            {task.proposal?.similar.length ? ` · similar to ${task.proposal.similar.join(", ")}` : ""}
-          </Text>
-        </Pressable>
-      </View>
+    <Entry
+      theme={theme}
+      lead={<Check theme={theme} label={`Select ${task.key}`} checked={props.checked} onPress={props.onCheck} />}
+      title={task.title}
+      age={since(task.createdAt)}
+      meta={`${task.key} · ${task.priority}`}
+      preview={previewOf(task.proposal?.rationale ?? "")}
+      open={open}
+      selected={props.selected}
+      compact={props.compact}
+      onPress={() => {
+        if (props.selected) props.onClose();
+        setUnfolded(!open);
+      }}
+    >
+      <TextButton theme={theme} muted icon="PanelRight" label="Open task" onPress={props.onOpen} />
+      {task.proposal?.rationale ? <Markdown>{task.proposal.rationale}</Markdown> : null}
+      <Text style={muted}>
+        {task.project.name}
+        {task.proposal?.sourceTask ? ` · from ${task.proposal.sourceTask}` : ""}
+        {task.proposal?.similar.length ? ` · similar to ${task.proposal.similar.join(", ")}` : ""}
+      </Text>
       {mode === "accept" ? (
         <View style={{ gap: 8 }}>
           <Field theme={theme} label="Title" initial={title} onChange={setTitle} />
@@ -133,6 +158,6 @@ function Proposal(props: {
           <Button theme={theme} label="Dismiss…" onPress={() => setMode("dismiss")} />
         </View>
       )}
-    </View>
+    </Entry>
   );
 }

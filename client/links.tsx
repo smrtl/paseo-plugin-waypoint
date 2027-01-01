@@ -78,15 +78,15 @@ export function PullRequestRow({ theme, url }: { theme: PluginTheme; url: string
   );
 }
 
-/** A link under a short label. */
+/** A link under a short label, the size of the muted text buttons it stands beside. */
 export function TextLink({ theme, url, label }: { theme: PluginTheme; url: string; label: string }) {
-  const { text } = styles(theme);
+  const { muted } = styles(theme);
   const linkColor = useLinkColor(theme);
   return (
-    <View style={{ alignSelf: "flex-start" }}>
+    <View>
       {linkColor.probe}
       <ExternalLink href={url}>
-        <Text style={[text, { color: linkColor.value }]}>{label}</Text>
+        <Text style={[muted, { color: linkColor.value }]}>{label}</Text>
       </ExternalLink>
     </View>
   );
