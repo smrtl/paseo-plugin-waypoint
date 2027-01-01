@@ -44,10 +44,7 @@ const BAR = { base: 820, project: 110, search: 220 };
 const DRAWER = { min: 340, start: 540, rest: 320 };
 
 /** Remembered while the app is open. */
-const session: { /** Null until it is dragged. */ drawer: number | null; project: string } = {
-  drawer: null,
-  project: "all",
-};
+const session: { /** Null until it is dragged. */ drawer: number | null } = { drawer: null };
 
 /** A page opened from the menu, in place of the tasks. */
 type Page = "project" | "projects" | "global";
@@ -70,9 +67,8 @@ export function Tracker(props: {
   const [visit, setVisit] = useState(0);
   const [filters, setFilters] = useFilters(props.scope);
   const [display, choose] = useDisplay();
-  const { board: view, cancelled } = display;
+  const { board: view, cancelled, project: filterProject } = display;
   const [searching, setSearching] = useState(!!filters.search);
-  const [filterProject, setFilterProject] = useState(session.project);
   const [open, setOpen] = useState<{ id: string; edit: boolean } | null>(null);
   const [creating, setCreating] = useState<"backlog" | "todo" | null>(null);
   const [width, setWidth] = useState(0);
@@ -201,8 +197,7 @@ export function Tracker(props: {
           ...projects.map((p) => ({ value: p.id, label: p.prefix, hint: p.name })),
         ]}
         onChange={(id) => {
-          session.project = id;
-          setFilterProject(id);
+          choose({ project: id });
           // There is no one project whose settings could be shown.
           if (id === "all" && page === "project") setPage(null);
         }}

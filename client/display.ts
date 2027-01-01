@@ -1,4 +1,4 @@
-// How each tab shows its tasks, as chosen in the menu. Kept by Paseo on this device, as a choice made
+// Which project is shown, and how each tab shows its tasks. Kept by Paseo on this device, as a choice made
 // for a wide screen need not suit a phone.
 import { useSettings } from "@getpaseo/plugin/client";
 import { defineSettings } from "@getpaseo/plugin";
@@ -14,6 +14,8 @@ const schema = z.object({
   cancelled: z.boolean().catch(false),
   backlog: rows,
   inbox: rows,
+  /** An ID, or "all". One that is gone by now shows all too. */
+  project: z.string().catch("all"),
 });
 export type Display = z.infer<typeof schema>;
 
