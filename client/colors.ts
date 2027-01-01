@@ -73,6 +73,21 @@ export function automationColor(theme: PluginTheme, state: "running" | "limited"
   return state === "running" ? theme.colors.statusSuccess : theme.colors.foregroundMuted;
 }
 
+/**
+ * Behind a row of a list: a little lighter than a plain surface on dark themes, and darker on light
+ * ones. Solid, as a row that is dragged passes over others.
+ */
+export function rowColor(theme: PluginTheme): string {
+  const { surface1, foreground } = theme.colors;
+  const hex = /^#[0-9a-f]{6}$/i;
+  if (!hex.test(surface1) || !hex.test(foreground)) return surface1;
+  const channel = (color: string, at: number) => parseInt(color.slice(at, at + 2), 16);
+  const mixed = [1, 3, 5].map((at) => Math.round(channel(surface1, at) * (1 - ROW) + channel(foreground, at) * ROW));
+  return `#${mixed.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+/** How much of the text color is in a row. */
+const ROW = 0.03;
+
 /** A faint wash of a color. Falls back to nothing for a color that is not `#rrggbb`. */
 function tint(color: string, alpha: string): string | undefined {
   return /^#[0-9a-f]{6}$/i.test(color) ? color + alpha : undefined;

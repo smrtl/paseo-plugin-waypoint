@@ -2,10 +2,10 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
-import { Animated, PanResponder, Pressable, Text, View } from "react-native";
+import { Animated, PanResponder, Text, View } from "react-native";
 import type { Act, Item } from "./data";
 import { compare, type Filters } from "./filters";
-import { priorityColor } from "./colors";
+import { Entries, Facts, Picking, rowStyle, RowText } from "./entry";
 import { rankBetween } from "./rank";
 import { Check, styles, TextButton } from "./ui";
 
@@ -16,22 +16,18 @@ export function Backlog(props: {
   all: Item[];
   filters: Filters;
   act: Act;
+  /** The task in the task panel. */
+  selected: string | null;
   onOpen(id: string): void;
 }) {
   const { theme, filters, act } = props;
-  const { muted, row, text } = styles(theme);
-  const [selected, setSelected] = useState<string[]>([]);
+  const { muted } = styles(theme);
+  const [picked, setPicked] = useState<string[]>([]);
   const tasks = props.tasks.filter((t) => t.status === "backlog").sort(compare(filters.sort));
   const projects = [...new Map(tasks.map((t) => [t.project.id, t.project])).values()];
-  const chosen = tasks.filter((t) => selected.includes(t.id));
   // Dragging sets the manual order, which priority order keeps within each priority.
   const byPriority = filters.sort === "default" || filters.sort === "priority";
   const canDrag = filters.sort === "rank" || byPriority;
-
-  async function promote() {
-    for (const task of chosen) await act("task.set_status", { key: task.id, status: "todo" });
-    setSelected([]);
-  }
 
   /** Gives the task a rank between its new neighbours. */
   async function reorder(list: Item[], from: number, to: number) {
@@ -51,59 +47,67 @@ export function Backlog(props: {
 
   if (!tasks.length) return <Text style={muted}>The backlog is empty. Planned tasks land here.</Text>;
   return (
-    <View style={{ gap: 12 }}>
-      <View style={[row, { columnGap: 20 }]}>
-        {chosen.length < tasks.length ? (
-          <TextButton theme={theme} icon="ListChecks" label="Select all" onPress={() => setSelected(tasks.map((t) => t.id))} />
-        ) : null}
-        {chosen.length ? (
-          <>
-            <TextButton theme={theme} icon="ListX" label="Clear selection" onPress={() => setSelected([])} />
-            <TextButton theme={theme} icon="ArrowRight" label={`Move ${chosen.length} to To Do`} onPress={promote} />
-          </>
-        ) : null}
-      </View>
+    <View style={{ gap: 20 }}>
       {projects.map((project) => {
         const list = tasks.filter((t) => t.project.id === project.id);
+        const ids = list.map((t) => t.id);
+        const chosen = list.filter((t) => picked.includes(t.id));
+        const none = () => setPicked((all) => all.filter((id) => !ids.includes(id)));
         return (
-          <View key={project.id} style={{ gap: 4 }}>
-            {projects.length > 1 ? <Text style={[text, { fontWeight: "600" }]}>{project.name}</Text> : null}
+          <Entries
+            key={project.id}
+            theme={theme}
+            title={project.name}
+            count={list.length}
+            actions={
+              <Picking theme={theme} total={list.length} picked={chosen.length} onAll={() => setPicked((all) => [...new Set([...all, ...ids])])} onNone={none}>
+                <TextButton
+                  theme={theme}
+                  muted
+                  icon="ArrowRight"
+                  label={`Move ${chosen.length} to To Do`}
+                  onPress={async () => {
+                    for (const task of chosen) await act("task.set_status", { key: task.id, status: "todo" });
+                    none();
+                  }}
+                />
+              </Picking>
+            }
+          >
             <Rows
               theme={theme}
               canDrag={canDrag}
-              ids={list.map((t) => t.id)}
+              ids={ids}
+              selected={props.selected}
               onReorder={(from, to) => void reorder(list, from, to)}
               render={(index) => {
                 const task = list[index];
                 return (
-                  <View style={{ flexDirection: "row", gap: 8, alignItems: "center", flex: 1 }}>
-                    <Check
-                      theme={theme}
-                      label={`Select ${task.key}`}
-                      checked={selected.includes(task.id)}
-                      onPress={() =>
-                        setSelected((s) =>
-                          s.includes(task.id) ? s.filter((id) => id !== task.id) : [...s, task.id],
-                        )
-                      }
-                    />
-                    <Pressable accessibilityRole="button" style={{ flex: 1 }} onPress={() => props.onOpen(task.id)}>
-                      <Text style={text}>
-                        <Text style={muted}>{task.key} </Text>
-                        {task.title}
-                      </Text>
-                      <Text style={muted}>
-                        <Text style={{ color: priorityColor(theme, task.priority) }}>{task.priority}</Text>
-                        {task.labels.map((l) => ` · ${l}`)}
+                  <RowText
+                    theme={theme}
+                    lead={
+                      <Check
+                        theme={theme}
+                        label={`Select ${task.key}`}
+                        checked={picked.includes(task.id)}
+                        onPress={() => setPicked((all) => (all.includes(task.id) ? all.filter((id) => id !== task.id) : [...all, task.id]))}
+                      />
+                    }
+                    title={task.title}
+                    meta={
+                      <>
+                        {task.key} · <Facts theme={theme} priority={task.priority} labels={task.labels} />
                         {task.dependsOn.length ? ` · depends on ${task.dependsOn.join(", ")}` : ""}
                         {task.acceptance ? "" : " · no acceptance"}
-                      </Text>
-                    </Pressable>
-                  </View>
+                      </>
+                    }
+                    selected={props.selected === task.id}
+                    onPress={() => props.onOpen(task.id)}
+                  />
                 );
               }}
             />
-          </View>
+          </Entries>
         );
       })}
     </View>
@@ -115,6 +119,7 @@ function Rows(props: {
   theme: PluginTheme;
   canDrag: boolean;
   ids: string[];
+  selected: string | null;
   render(index: number): React.ReactNode;
   onReorder(from: number, to: number): void;
 }) {
@@ -138,6 +143,7 @@ function Rows(props: {
           key={id}
           theme={props.theme}
           canDrag={props.canDrag}
+          selected={props.selected === id}
           onHeight={(h) => heights.current.set(id, h)}
           onDrop={(dy) => props.onReorder(index, target(index, dy))}
         >
@@ -151,6 +157,7 @@ function Rows(props: {
 function Row(props: {
   theme: PluginTheme;
   canDrag: boolean;
+  selected: boolean;
   onHeight(height: number): void;
   onDrop(dy: number): void;
   children: React.ReactNode;
@@ -182,12 +189,11 @@ function Row(props: {
       onStartShouldSetResponder={() => true}
       onLayout={(e) => props.onHeight(e.nativeEvent.layout.height + 4)}
       style={{
+        ...rowStyle(props.theme, props.selected),
         flexDirection: "row",
         gap: 8,
         alignItems: "center",
         padding: 8,
-        borderRadius: 6,
-        backgroundColor: props.theme.colors.surface1,
         transform: [{ translateY: offset }],
         zIndex: active ? 10 : 0,
       }}

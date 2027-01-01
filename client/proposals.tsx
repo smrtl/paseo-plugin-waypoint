@@ -7,7 +7,7 @@ import { PRIORITIES, type Priority } from "../shared/core/model";
 import { previewOf } from "../shared/core/questions";
 import { since } from "./attention";
 import type { Act, Item } from "./data";
-import { Entries, Entry } from "./entry";
+import { Entries, Entry, Facts, Picking } from "./entry";
 import { Button, Check, Dropdown, Field, styles, TextButton } from "./ui";
 
 export function Proposals(props: {
@@ -39,12 +39,10 @@ export function Proposals(props: {
       title="Proposals"
       count={proposals.length}
       actions={
-        chosen.length ? (
-          <>
-            <TextButton theme={theme} icon="ArrowRight" label={`Accept ${chosen.length} to backlog`} onPress={() => each((t) => act("task.accept", { key: t.id, to: "backlog" }))} />
-            <TextButton theme={theme} icon="X" label={`Dismiss ${chosen.length}`} onPress={() => each((t) => act("task.dismiss", { key: t.id }))} />
-          </>
-        ) : null
+        <Picking theme={theme} total={proposals.length} picked={chosen.length} onAll={() => setSelected(proposals.map((t) => t.id))} onNone={() => setSelected([])}>
+          <TextButton theme={theme} muted icon="ArrowRight" label={`Accept ${chosen.length} to backlog`} onPress={() => each((t) => act("task.accept", { key: t.id, to: "backlog" }))} />
+          <TextButton theme={theme} muted icon="X" label={`Dismiss ${chosen.length}`} onPress={() => each((t) => act("task.dismiss", { key: t.id }))} />
+        </Picking>
       }
     >
       {proposals.map((task) => (
@@ -107,7 +105,11 @@ function Proposal(props: {
       lead={<Check theme={theme} label={`Select ${task.key}`} checked={props.checked} onPress={props.onCheck} />}
       title={task.title}
       age={since(task.createdAt)}
-      meta={`${task.key} · ${task.priority}`}
+      meta={
+        <>
+          {task.key} · <Facts theme={theme} priority={task.priority} labels={task.labels} />
+        </>
+      }
       preview={previewOf(task.proposal?.rationale ?? "")}
       open={open}
       selected={props.selected}

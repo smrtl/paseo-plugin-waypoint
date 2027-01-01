@@ -1,13 +1,73 @@
-// A row of the Inbox: what it is about in two lines, which a press unfolds into what can be done about it.
+// The rows of the Backlog and the Inbox: two lines each, in titled groups. Those of the Inbox unfold.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { styles } from "./ui";
+import type { Priority } from "../shared/core/model";
+import { priorityColor, rowColor } from "./colors";
+import { styles, TextButton } from "./ui";
 
 /** Narrow enough for the eye to follow a text from one line to the next. */
 const READABLE = 800;
 const LEAD = 20;
+
+/** The surface of a row, outlined while its task is in the task panel. */
+export const rowStyle = (theme: PluginTheme, selected: boolean) => ({
+  borderRadius: 6,
+  borderWidth: 1,
+  borderColor: selected ? theme.colors.foreground : "transparent",
+  backgroundColor: rowColor(theme),
+});
+
+/** The two lines of a row, beside what leads it. */
+export function RowText(props: {
+  theme: PluginTheme;
+  lead: React.ReactNode;
+  title: string;
+  /** The second line, kept to one line. */
+  meta: React.ReactNode;
+  /** At the far end of the title. */
+  end?: React.ReactNode;
+  /** Shows all of a long title. */
+  full?: boolean;
+  selected: boolean;
+  /** For a row that unfolds, whether it is. */
+  expanded?: boolean;
+  onPress(): void;
+}) {
+  const { text, muted } = styles(props.theme);
+  return (
+    <>
+      <View style={{ width: LEAD, alignItems: "center", alignSelf: "flex-start", paddingTop: 1 }}>{props.lead}</View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded, selected: props.selected }}
+        onPress={props.onPress}
+        style={{ flex: 1, minWidth: 0, flexDirection: "row", gap: 8 }}
+      >
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text numberOfLines={props.full ? undefined : 1} style={[text, { fontWeight: "600" }]}>
+            {props.title}
+          </Text>
+          <Text numberOfLines={1} style={muted}>
+            {props.meta}
+          </Text>
+        </View>
+        {props.end ? <View style={{ flexDirection: "row", gap: 8, height: 18, alignItems: "center" }}>{props.end}</View> : null}
+      </Pressable>
+    </>
+  );
+}
+
+/** A task's priority and labels, as rows give them. */
+export function Facts({ theme, priority, labels }: { theme: PluginTheme; priority: Priority; labels: string[] }) {
+  return (
+    <>
+      <Text style={{ color: priorityColor(theme, priority) }}>{priority}</Text>
+      {labels.map((label) => ` · ${label}`)}
+    </>
+  );
+}
 
 export function Entry(props: {
   theme: PluginTheme;
@@ -27,34 +87,34 @@ export function Entry(props: {
   children: React.ReactNode;
 }) {
   const { theme, open } = props;
-  const { text, muted } = styles(theme);
+  const { muted } = styles(theme);
   // Made when first unfolded, and only hidden after that, so that what was typed in it stays.
   const [made, setMade] = useState(open);
   if (open && !made) setMade(true);
   return (
-    <View style={{ borderRadius: 6, borderWidth: 1, borderColor: props.selected ? theme.colors.foreground : "transparent", backgroundColor: theme.colors.surface1 }}>
+    <View style={rowStyle(theme, props.selected)}>
       <View style={{ flexDirection: "row", gap: 8, padding: 8 }}>
-        <View style={{ width: LEAD, alignItems: "center", paddingTop: 1 }}>{props.lead}</View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: open, selected: props.selected }}
-          onPress={props.onPress}
-          style={{ flex: 1, minWidth: 0, flexDirection: "row", gap: 8 }}
-        >
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text numberOfLines={open ? undefined : 1} style={[text, { fontWeight: "600" }]}>
-              {props.title}
-            </Text>
-            <Text numberOfLines={1} style={muted}>
+        <RowText
+          theme={theme}
+          lead={props.lead}
+          title={props.title}
+          meta={
+            <>
               {props.meta}
               {!open && props.preview ? ` · ${props.preview}` : ""}
-            </Text>
-          </View>
-          <View style={{ flexDirection: "row", gap: 8, height: 18, alignItems: "center" }}>
-            <Text style={muted}>{props.age}</Text>
-            <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />
-          </View>
-        </Pressable>
+            </>
+          }
+          end={
+            <>
+              <Text style={muted}>{props.age}</Text>
+              <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />
+            </>
+          }
+          full={open}
+          expanded={open}
+          selected={props.selected}
+          onPress={props.onPress}
+        />
       </View>
       {made ? (
         // Under the title, where there is room for that.
@@ -79,7 +139,7 @@ export function Entries(props: {
   const { text, muted } = styles(props.theme);
   return (
     <View style={{ gap: 4 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "center", columnGap: 20, minHeight: 28 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignContent: "center", columnGap: 16, minHeight: 28 }}>
         <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
           <Text accessibilityRole="header" style={[text, { fontWeight: "600" }, props.color ? { color: props.color } : null]}>
             {props.title}
@@ -90,5 +150,21 @@ export function Entries(props: {
       </View>
       {props.children}
     </View>
+  );
+}
+
+/** For the title of a group whose rows can be picked: picks them all or none, then what to do with those picked. */
+export function Picking(props: { theme: PluginTheme; total: number; picked: number; onAll(): void; onNone(): void; children: React.ReactNode }) {
+  const { theme } = props;
+  return (
+    <>
+      {props.picked < props.total ? <TextButton theme={theme} muted icon="ListChecks" label="Select all" onPress={props.onAll} /> : null}
+      {props.picked ? (
+        <>
+          <TextButton theme={theme} muted icon="ListX" label="Clear" onPress={props.onNone} />
+          {props.children}
+        </>
+      ) : null}
+    </>
   );
 }

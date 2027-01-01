@@ -388,7 +388,7 @@ export function Tracker(props: {
           {tab === "board" ? (
             <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={open?.id ?? null} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
           ) : tab === "backlog" ? (
-            <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} onOpen={onOpen} />
+            <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} selected={open?.id ?? null} onOpen={onOpen} />
           ) : (
             <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} selected={open?.id ?? null} compact={narrow} onOpen={onOpen} onClose={() => setOpen(null)} />
           )}
