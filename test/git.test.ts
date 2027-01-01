@@ -408,6 +408,16 @@ cd '${clone}' && git pull -q && echo "rival $n" > '${file}' && git add . && git 
     expect(run(repo, "rev-parse", "main")).toBe(tip);
   });
 
+  it("is not misled by another ref that ends in the base's name", async () => {
+    const bare = addRemote();
+    elsewhere(bare, "c", "moved\n");
+    run(bare, "update-ref", "refs/backup/refs/heads/main", run(repo, "rev-parse", "main"));
+    refuse(bare);
+    const error = await merge(commit(tree, "b", "theirs\n"), { remote: "origin" }).catch((e) => e);
+    expect(error).toBeInstanceOf(NeedsPerson);
+    expect(error.message).toMatch(/protected/);
+  });
+
   it("does not take commits added since for merged", async () => {
     addRemote();
     const sha = commit(tree, "b", "theirs\n");
@@ -460,6 +470,37 @@ cd '${clone}' && git pull -q && echo "rival $n" > '${file}' && git add . && git 
       run(repo, "remote", "set-url", "--push", "origin", `file://${bare}`);
       const merged = await merge(commit(tree, "b", "theirs\n"), { remote: "origin" });
       expect(run(bare, "rev-parse", "main")).toBe(merged);
+    });
+
+    const withBackup = (bare: string) => {
+      const backup = join(dir, "backup.git");
+      run(dir, "clone", "-q", "--bare", bare, backup);
+      run(repo, "remote", "set-url", "--push", "origin", bare);
+      run(repo, "remote", "set-url", "--push", "--add", "origin", backup);
+      return backup;
+    };
+
+    it.each(["behind", "empty"])("levels a backup that is %s", async (how) => {
+      const bare = addRemote();
+      const backup = withBackup(bare);
+      if (how === "behind") elsewhere(bare, "c", "missed\n");
+      else run(backup, "update-ref", "-d", "refs/heads/main");
+      const merged = await merge(commit(tree, "b", "theirs\n"), { remote: "origin" });
+      expect([bare, backup].map((r) => run(r, "rev-parse", "main"))).toEqual([merged, merged]);
+    });
+
+    it("merges nothing where a backup has gone its own way", async () => {
+      const bare = addRemote();
+      elsewhere(withBackup(bare), "x", "only there\n");
+      await expect(merge(commit(tree, "b", "theirs\n"), { remote: "origin" })).rejects.toThrow(/but pushed to/);
+    });
+
+    it("is done once the repository has it, though the backup refused", async () => {
+      const bare = addRemote();
+      refuse(withBackup(bare));
+      const merged = await merge(commit(tree, "b", "theirs\n"), { remote: "origin", method: "squash" });
+      expect(run(bare, "rev-parse", "main")).toBe(merged);
+      expect(run(repo, "rev-parse", "main")).toBe(merged);
     });
 
     it("shows no token", async () => {

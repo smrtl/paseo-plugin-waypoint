@@ -116,7 +116,13 @@ async function nameThere(repo: string, base: string, remote: string): Promise<st
 
 /** The branch's commit on the remote now, or null if it does not have it. Changes nothing here. */
 async function onRemote(repo: string, remote: string, branch: string): Promise<string | null> {
-  return (await git(repo, "ls-remote", remote, `refs/heads/${branch}`)).split(/\s/)[0] || null;
+  return tipIn(await git(repo, "ls-remote", remote, `refs/heads/${branch}`), branch);
+}
+
+/** The branch's commit in what `ls-remote` said, which also lists refs that only end in its name. */
+function tipIn(listed: string, branch: string): string | null {
+  const line = listed.split("\n").find((l) => l.split("\t")[1] === `refs/heads/${branch}`);
+  return line?.split("\t")[0] ?? null;
 }
 
 /** Fetches of one repository take turns: git refuses one whose ref another moves meanwhile. */
@@ -160,7 +166,8 @@ const shown = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "
 /**
  * Why a push would not reach the base that was fetched, where the remote has a push URL of its own.
  * Two URLs of one repository can look quite different, so it is asked what is there. One that does
- * not say is left for the push to find out.
+ * not say is left for the push to find out. So is one that is only behind, where the push goes to
+ * the fetched repository too: a backup that missed a push catches up with the next.
  */
 async function pushedElsewhere(repo: string, remote: string, branch: string, there: string): Promise<string | null> {
   const from = await git(repo, "remote", "get-url", remote);
@@ -168,7 +175,10 @@ async function pushedElsewhere(repo: string, remote: string, branch: string, the
   for (const url of to) {
     if (!url || url === from) continue;
     const asked = await ran("git", ["ls-remote", "--", url, `refs/heads/${branch}`], repo).catch(() => null);
-    if (!asked || asked.code || asked.stdout.split(/\s/)[0] === there) continue;
+    if (!asked || asked.code) continue;
+    const tip = tipIn(asked.stdout, branch);
+    if (tip === there) continue;
+    if (to.includes(from) && (!tip || ((await commitAt(repo, tip)) && (await isAncestor(repo, tip, there))))) continue;
     return `${remote} is fetched from ${shown(from)} but pushed to ${shown(url)}, and ${branch} is not the same on both. Point both at one repository with \`git remote set-url\`, or bring them level, then try again`;
   }
   return null;
@@ -557,7 +567,9 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
                   : "";
               throw new NeedsPerson(`${remote} has no branch ${name} yet. Push ${base} first, then try again${hint}`);
             }
-            const elsewhere = await pushedElsewhere(repo, remote, name, there);
+            // What is in already needs no push.
+            const landed = (await heldBy(repo, attempts, there)) ?? (await isAncestor(repo, sha, there));
+            const elsewhere = landed ? null : await pushedElsewhere(repo, remote, name, there);
             if (elsewhere) {
               // Or someone pushed between the two looks.
               if (pushes++ < PUSHES && (await onRemote(repo, remote, name)) !== there) continue;

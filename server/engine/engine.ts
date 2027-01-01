@@ -1297,7 +1297,7 @@ export class Engine {
         const verdict = task.execution!.currentReview?.verdict ?? "none";
         const last = this.prs.get(url);
         const sentAt = this.sent.get(url);
-        if (sentAt !== undefined && now() - sentAt >= MERGE_SENT_MS) {
+        if (sentAt !== undefined && !this.merging.has(url) && now() - sentAt >= MERGE_SENT_MS) {
           this.sent.delete(url);
           service.notify(project.id, [task.id]);
         }
@@ -1448,7 +1448,9 @@ export class Engine {
     // A merge of Waypoint's own that was cut off, and got through all the same.
     const execution = this.deps.service.getTask(taskId).execution;
     const made = pr.mergedAs ? execution?.currentReview?.mergeTries?.find((t) => t.commit === pr.mergedAs) : undefined;
-    const extra = made && { mergedSha: made.commit, pushedTo: made.host, leftPr: !!execution!.prUrl };
+    // A fast-forward leaves the task's own commit, which a person may have pushed as well.
+    const own = made?.commit !== execution?.currentReview?.mergeSha;
+    const extra = made && { mergedSha: made.commit, pushedTo: own ? made.host : undefined, leftPr: !!execution!.prUrl };
     this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, event, [], extra));
   }
 

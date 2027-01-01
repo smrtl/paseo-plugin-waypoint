@@ -224,6 +224,36 @@ describe("a project without a remote", () => {
     expect(task(id).execution!.pushedTo).toBeUndefined();
   });
 
+  it("claims no push of the task's own commit, which a person may have made", async () => {
+    world.remote = PLAIN;
+    const id = await approve();
+    world.ports.git.merge = async (_, input) => {
+      await input.making?.(input.sha);
+      throw new NeedsPerson("protected");
+    };
+    await expect(engine.mergeNow(id)).rejects.toThrow(/protected/);
+    world.branchState = { sha: "c1", merged: true, mergedAs: "c1", conflict: false };
+    await tick(31_000);
+    expect(task(id)).toMatchObject({ status: "done", execution: { mergedSha: "c1" } });
+    expect(task(id).execution!.pushedTo).toBeUndefined();
+  });
+
+  it("cannot be sent back for as long as the merge runs", async () => {
+    const id = await approve();
+    let finish!: () => void;
+    let begun!: () => void;
+    const running = new Promise<void>((resolve) => (begun = resolve));
+    world.duringMerge = () => (begun(), new Promise((resolve) => (finish = resolve)));
+    const merged = engine.mergeNow(id);
+    await running;
+    await tick(6 * 60_000);
+    await tick(31_000);
+    expect(() => engine.refuseOnceSent(id)).toThrow(/has been sent/);
+    finish();
+    await merged;
+    expect(task(id).status).toBe("done");
+  });
+
   it("forgets what it made of a commit once another is merged", async () => {
     const id = await approve();
     world.mergeError = new Error("no");
