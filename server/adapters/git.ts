@@ -661,6 +661,8 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
               const copied = await push(url).catch(() => null);
               if (!copied || copied.code) missed = `The work is on ${remote}/${name}, but could not be pushed to ${shown(url)} as well. The next merge tries again.`;
             }
+            // Only a push to the remote by its name moves what is known of it here.
+            if (backups.length) await fetched(repo, remote, name).catch(() => null);
           }
           // An upstream is set only where the branch has none, so that nothing set up is changed.
           if (!(await config(repo, `branch.${base}.merge`))) {

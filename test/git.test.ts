@@ -510,6 +510,7 @@ cd '${clone}' && git pull -q && echo "rival $n" > '${file}' && git add . && git 
       racing(bare, 2, "rival");
       const merged = await merge(commit(tree, "b", "theirs\n"), { remote: "origin", method: "squash" });
       expect([bare, backup].map((r) => run(r, "rev-parse", "main"))).toEqual([merged, merged]);
+      expect(run(repo, "rev-parse", "origin/main")).toBe(merged);
     });
 
     it("shows no token", async () => {
