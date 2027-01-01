@@ -61,6 +61,7 @@ const BLOCKED_MS = 30 * 60_000;
 const UNREAD = "`gh` may not read the checks of this pull request, and GitHub does not allow the merge yet or says a check has not passed. Look at the pull request, and give the login on this machine access to checks.";
 const BLOCKED =
   "GitHub does not allow the merge, though no check has failed. A required check may never have reported or gone stale, a conversation may be unresolved, a bot may still ask for changes, or the pull request may be a draft. Look at the pull request.";
+const CHECK_UNABLE = "Approved, but the check command cannot run";
 /** What stands for the pull request of a branch that is merged without one. */
 const BRANCH_REF = "branch:";
 
@@ -90,6 +91,8 @@ interface Look {
   at: number;
   verdict: string;
   retryIn?: number;
+  /** It failed for want of an answer, which says nothing about the pull request. */
+  offline?: boolean;
 }
 
 /** What was last seen of a project's repository. */
@@ -413,13 +416,15 @@ export class Engine {
           }
           if (found.state !== "unable") continue;
           // Nothing else would say that this approval is going nowhere.
+          // Whether an approval is missing is not known yet, as after a restart.
+          if (!found.told && !task.attention && this.approvalUnknown(project, task)) continue;
           // Nor is a person needed while an approval is missing on the forge. It is tried now and then.
           if (!found.told && !task.attention && this.pullRequestToApprove(project, task)) {
             if (now() - found.at < CHECK_RETRY_MS) continue;
           } else if (!found.told && !task.attention) {
             found.told = true;
             const reason = this.merges(project) ? "merge_failed" : "awaiting_merge";
-            const text = `Approved, but the check command cannot run: ${found.output}. Merge now merges without it.`;
+            const text = `${CHECK_UNABLE}: ${found.output}. Merge now merges without it.`;
             this.run(project.id, (s, c) => escalate(s, c, task.id, reason, text));
             continue;
           }
@@ -716,7 +721,7 @@ export class Engine {
         // Not ready until the check has passed. One that fails or cannot run is seen to apart.
         if (this.awaitingCheck(project, task)) return;
         // Nor while someone has yet to approve it on the forge.
-        if (this.pullRequestToApprove(project, task) || (!this.direct(project, task) && !this.lookedAt(project, task))) return;
+        if (this.pullRequestToApprove(project, task) || this.approvalUnknown(project, task)) return;
         const ask = this.direct(project, task) ? "Approved. Merge it." : "Approved. Merge the PR.";
         return this.run(project.id, (s, c) => escalate(s, c, id, "awaiting_merge", ask));
       }
@@ -1396,7 +1401,7 @@ export class Engine {
     // limit. A lost connection is different: it should be noticed soon after it is back.
     const retryIn =
       error instanceof Unreachable ? PR_POLL_MS : Math.min(last?.retryIn ? last.retryIn * 2 : PR_POLL_MS, PR_RETRY_MS);
-    this.prs.set(url, { pr: last?.pr ?? null, at: this.deps.now(), verdict, retryIn });
+    this.prs.set(url, { pr: last?.pr ?? null, at: this.deps.now(), verdict, retryIn, offline: error instanceof Unreachable });
     this.noteLook(taskId, url, verdict);
     this.setError(projectId, "pr", taskId, message(error));
   }
@@ -1470,6 +1475,21 @@ export class Engine {
     return !url || this.looked.get(task.id) === this.lookKey(task, url);
   }
 
+  /**
+   * Whether nothing is known of the task's pull request so far, but should be soon. One that cannot
+   * be read for another reason is not waited for.
+   */
+  private neverRead(project: ProjectRecord, task: Task): boolean {
+    const url = this.direct(project, task) ? null : this.refOf(project, task);
+    const last = url ? this.prs.get(url) : undefined;
+    return !!url && (!last || (!last.pr && !!last.offline));
+  }
+
+  /** Whether it has yet to be seen if an approval is missing on the forge. */
+  private approvalUnknown(project: ProjectRecord, task: Task): boolean {
+    return !this.direct(project, task) && (!this.lookedAt(project, task) || this.neverRead(project, task));
+  }
+
   /** The task's pull request, if a person has yet to approve it on the forge. */
   private pullRequestToApprove(project: ProjectRecord, task: Task): PullRequest | null {
     const url = this.refOf(project, task);
@@ -1491,7 +1511,9 @@ export class Engine {
           this.clearErrors(project.id, "review", task.id);
           continue;
         }
-        if (task.attention?.reason === "awaiting_merge") this.run(project.id, (s, c) => dropMergeFlag(s, c, task.id));
+        const { attention } = task;
+        const early = attention?.reason === "awaiting_merge" || (attention?.reason === "merge_failed" && attention.message.startsWith(CHECK_UNABLE));
+        if (early) this.run(project.id, (s, c) => dropMergeFlag(s, c, task.id));
         const handled = task.execution!.handledReviews ?? [];
         const people = pr.changesRequested
           .filter((r) => !r.bot && handled.includes(r.id) && !pr.reviewRequests.includes(r.author))
@@ -1836,7 +1858,7 @@ export class Engine {
       throw new Error("The merge has been sent, so the approval can no longer be withdrawn");
     }
     // A person is asked to merge only once nothing else is waited for.
-    const checkFirst = !!project.settings.checkCommand.trim() || (!!url && !direct && !this.prs.has(url)) || !!this.pullRequestToApprove(project, task);
+    const checkFirst = !!project.settings.checkCommand.trim() || this.neverRead(project, task) || !!this.pullRequestToApprove(project, task);
     this.deps.service.execute(projectId, { kind: "agent", session }, (s, c) =>
       submitReview(s, c, { id: task.id, verdict, findings, direct, checkFirst }),
     );

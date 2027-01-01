@@ -101,7 +101,7 @@ interface Reviews {
   latestOpinionatedReviews?: { nodes: ({ id: string; state: string } & By)[] } | null;
   /** The same, of people who can write to the repository. */
   writers?: { nodes: { author: Author }[] } | null;
-  reviewRequests?: { nodes: { requestedReviewer: { login?: string } | null }[] } | null;
+  reviewRequests?: { nodes: ({ requestedReviewer: { login?: string } | null } | null)[] } | null;
 }
 
 const isBot = (author: Author) => author?.__typename === "Bot";
@@ -124,7 +124,7 @@ export function reviewState(pr: Reviews): Pick<PullRequest, "needsReview" | "cha
     .map((r) => ({ id: r.id, author: r.author!.login, bot: isBot(r.author) }));
   return {
     changesRequested,
-    reviewRequests: (pr.reviewRequests?.nodes ?? []).flatMap((r) => r.requestedReviewer?.login ?? []),
+    reviewRequests: (pr.reviewRequests?.nodes ?? []).flatMap((r) => r?.requestedReviewer?.login ?? []),
     // A person who wants changes is waited for, also where the repository does not require it. The
     // decision CHANGES_REQUESTED does not say so much: it may be that of a bot, which may never look
     // again, or of a stranger. Where that blocks the merge, a person is asked after a while.

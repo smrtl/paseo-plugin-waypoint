@@ -1421,6 +1421,58 @@ describe("merging", () => {
       expect(task(id).attention!.message).toContain("check command cannot run");
     });
 
+    for (const mode of ["auto", "manual"] as const) {
+      it(`keeps waiting for the approval after a restart when the check command cannot run, in ${mode} mode`, async () => {
+        settings({ checkCommand: "make" });
+        vi.spyOn(world.ports.git, "check").mockRejectedValue(new Error("The workspace is gone"));
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const { id, pr } = await approve(mode);
+        pr.needsReview = true;
+        await finishTurn(id);
+        await tick(MINUTE);
+        const before = raised(id);
+        engine = build();
+        // GitHub takes its time, and the check fails at once.
+        world.holds = () => true;
+        for (let i = 0; i < 5; i++) {
+          clock += 1000;
+          await engine.tick();
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        expect(raised(id)).toBe(before);
+        world.release();
+        await engine.polled();
+        for (let i = 0; i < 3; i++) await tick(MINUTE);
+        expect(raised(id)).toBe(before);
+        expect(engine.awaitingApproval(service.getProject(projectId), task(id))).toBe(true);
+        pr.needsReview = false;
+        await tick(MINUTE);
+        await tick();
+        expect(raised(id)).toBe(before + 1);
+        // The repository comes to require an approval after all.
+        pr.needsReview = true;
+        for (let i = 0; i < 3; i++) await tick(MINUTE);
+        expect(task(id).attention).toBeNull();
+        expect(raised(id)).toBe(before + 1);
+      });
+    }
+
+    it("asks nobody to merge before GitHub could be reached, but does when it refuses", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { id, pr } = await approve("manual");
+      pr.needsReview = true;
+      await finishTurn(id);
+      await tick(MINUTE);
+      const before = raised(id);
+      engine = build();
+      world.down = new Unreachable("offline");
+      for (let i = 0; i < 3; i++) await tick(MINUTE);
+      expect(raised(id)).toBe(before);
+      world.down = new Error("HTTP 404");
+      for (let i = 0; i < 3; i++) await tick(MINUTE);
+      expect(raised(id)).toBe(before + 1);
+    });
+
     it("offers a pull request for merging that an unfinished task shares", async () => {
       settings({ maxAgents: 2 });
       const { id, url, pr } = await approve("manual");
@@ -2111,7 +2163,10 @@ describe("asking GitHub about many pull requests", () => {
 
   it("does without who is asked for a review, but not without the reviews", () => {
     const error = (field: string) => [{ message: "Resource not accessible", path: ["p0", field, "nodes", 0] }];
-    expect(readBatch({ data: { p0: found() }, errors: error("reviewRequests") }, 1)[0]).toMatchObject({ state: "open" });
+    expect(readBatch({ data: { p0: found({ reviewRequests: { nodes: [null, { requestedReviewer: null }, { requestedReviewer: { login: "ann" } }] } }) }, errors: error("reviewRequests") }, 1)[0]).toMatchObject({
+      state: "open",
+      reviewRequests: ["ann"],
+    });
     expect(readBatch({ data: { p0: found() }, errors: error("latestOpinionatedReviews") }, 1)[0]).toBeInstanceOf(Error);
   });
 
