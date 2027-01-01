@@ -5,13 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { localGit, remoteHost } from "../server/adapters/git";
-import { NeedsPerson } from "../shared/core/engine-ports";
+import { NeedsPerson, Unreachable } from "../shared/core/engine-ports";
 
 let dir: string;
 let repo: string;
 let tree: string;
 const git = localGit();
 
+/** Whether this git is at least 2.x. Older ones do some things in a plainer way. */
+const since = (minor: number) => {
+  const [major, own] = execFileSync("git", ["--version"], { encoding: "utf8" }).match(/\d+/g)!.map(Number);
+  return major > 2 || own >= minor;
+};
 const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const write = (cwd: string, file: string, text: string) => writeFileSync(join(cwd, file), text);
 const read = (cwd: string, file: string) => readFileSync(join(cwd, file), "utf8");
@@ -167,7 +172,7 @@ describe.each(["merge", "squash", "rebase"] as const)("the %s method", (method) 
     expect(read(repo, "b")).toBe("two\n");
     expect(read(repo, "c")).toBe("main moved on\n");
     const subjects = run(repo, "log", "--format=%s", "-3").split("\n");
-    expect(subjects[0]).toBe({ merge: "Merge branch 'task'", squash: "PRJ-1 Task", rebase: "Second" }[method]);
+    expect(subjects[0]).toBe({ merge: "Merge branch 'task'", squash: "PRJ-1 Task", rebase: since(40) ? "Second" : "PRJ-1 Task" }[method]);
     expect(run(repo, "rev-list", "--count", "--merges", "main")).toBe(method === "merge" ? "1" : "0");
   });
 });
@@ -518,7 +523,7 @@ cd '${clone}' && git pull -q && echo "rival $n" > '${file}' && git add . && git 
       expect(read(dir, "asked")).toBe("x\n");
     });
 
-    it("keeps to the remote's settings, and tells hooks its name", async () => {
+    it.skipIf(!since(46))("keeps to the remote's settings, and tells hooks its name", async () => {
       const bare = addRemote();
       const backup = withBackup(bare);
       const pack = join(dir, "pack");
@@ -664,6 +669,106 @@ cd '${clone}' && git pull -q && echo "rival $n" > '${file}' && git add . && git 
     expect(run(repo, "show", `${ref}:c`)).toBe("from elsewhere");
     expect(await git.startPoint(repo, "main", null)).toBe("main");
   });
+});
+
+/** Puts a script in front of git. It gets the arguments, and goes on to the real one with `real "$@"`. */
+const wrapGit = (script: string) => {
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  writeFileSync(join(bin, "git"), `#!/bin/sh\nreal() { '${real}' "$@"; }\n${script}\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+};
+
+describe("an older git", () => {
+  it("pushes to a backup that is a second URL, where the list cannot be cleared", async () => {
+    const bare = addRemote();
+    const backup = join(dir, "backup.git");
+    run(dir, "clone", "-q", "--bare", bare, backup);
+    run(repo, "remote", "set-url", "--add", "origin", backup);
+    const sha = commit(tree, "b", "theirs\n");
+    // Takes an empty URL for one more, as before 2.46.
+    wrapGit(`if [ -n "$GIT_CONFIG_COUNT" ]; then
+  [ "$1 $2" = "remote get-url" ] && { echo; echo "$GIT_CONFIG_VALUE_1"; exit 0; }
+  [ "$1" = push ] && { echo "fatal: no path specified" >&2; exit 128; }
+fi`);
+    const merged = await merge(sha, { remote: "origin" });
+    expect([bare, backup].map((r) => run(r, "rev-parse", "main"))).toEqual([merged, merged]);
+  });
+
+  it("rebases as one commit where it cannot replay", async () => {
+    commit(tree, "b", "one\n", "First");
+    const sha = commit(tree, "b", "two\n", "Second");
+    commit(repo, "c", "moved\n");
+    wrapGit(`case "$*" in *--merge-base=*) echo "usage: git merge-tree" >&2; exit 129;; esac`);
+    await merge(sha, { method: "rebase" });
+    expect(run(repo, "log", "--format=%s", "-2").split("\n")).toEqual(["PRJ-1 Task", "Change c"]);
+    expect(read(repo, "b")).toBe("two\n");
+  });
+});
+
+describe("a connection that drops during the push", () => {
+  it.each([true, false])("is not taken for a refusal (arrived: %s)", async (arrived) => {
+    const bare = addRemote();
+    const sha = commit(tree, "b", "theirs\n");
+    wrapGit(`if [ -f '${join(dir, "down")}' ] && [ "$1" = ls-remote ]; then echo "fatal: the remote end hung up unexpectedly" >&2; exit 128; fi
+if [ "$1" = push ]; then
+  ${arrived ? 'real "$@" 2>/dev/null' : ":"}
+  touch '${join(dir, "down")}'; echo "send-pack: unexpected disconnect" >&2; exit 128
+fi`);
+    const made: string[] = [];
+    const error = await merge(sha, { remote: "origin", method: "squash", making: (c) => void made.push(c) }).catch((e) => e);
+    expect(error).toBeInstanceOf(Unreachable);
+    expect(error.message).toMatch(/may or may not have arrived/);
+    rmSync(join(dir, "down"));
+    const state = await git.state(repo, { base: "main", branch: "task", remote: "origin", head: sha, made: { sha, commits: made } });
+    expect(state.merged).toBe(arrived);
+    expect(run(bare, "rev-parse", "main") === made[0]).toBe(arrived);
+  });
+});
+
+describe("a base with a submodule", () => {
+  /** The submodule's next commit, recorded on the task's branch. */
+  const moveOn = (library: string, text: string) => {
+    const next = commit(library, "lib", text);
+    run(tree, "update-index", "--cacheinfo", `160000,${next},sub`);
+    run(tree, "commit", "-qm", `Library ${text.trim()}`);
+    return run(tree, "rev-parse", "HEAD");
+  };
+  let library: string;
+  beforeEach(() => {
+    library = join(dir, "library");
+    run(dir, "init", "-q", library);
+    commit(library, "lib", "one\n");
+    run(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "sub");
+    run(repo, "commit", "-qm", "Add the library");
+    run(tree, "merge", "-q", "--ff-only", "main");
+  });
+
+  it("takes one merge after another that moves it on", async () => {
+    await merge(moveOn(library, "two\n"));
+    expect(run(repo, "status", "--porcelain")).toBe("M sub");
+    const sha = moveOn(library, "three\n");
+    await merge(sha);
+    expect(run(repo, "rev-parse", "main:sub")).toBe(run(library, "rev-parse", "HEAD"));
+  });
+
+  it("leaves what a person staged of it alone", async () => {
+    const before = run(repo, "rev-parse", "main");
+    commit(join(repo, "sub"), "lib", "mine\n");
+    run(repo, "add", "sub");
+    await expect(merge(moveOn(library, "two\n"))).rejects.toThrow(/uncommitted changes/);
+    expect(run(repo, "rev-parse", "main")).toBe(before);
+  });
+});
+
+it("does not say the base is behind when only a hook after the merge was cut off", async () => {
+  addRemote();
+  const sha = commit(tree, "b", "theirs\n");
+  // Moves the base, then is ended as it would be for taking too long.
+  wrapGit(`[ "$1" = merge ] && { real "$@"; kill -9 $$; }`);
+  await merge(sha, { remote: "origin" });
+  expect(read(repo, "b")).toBe("theirs\n");
 });
 
 describe("a git command that is cut off", () => {

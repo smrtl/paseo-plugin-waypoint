@@ -39,11 +39,13 @@ function ran(command: string, args: string[], cwd?: string, timeout = 60_000, en
           const text = stderr.trim() || (error.message.startsWith("Command failed") ? ended : error.message);
           return reject(error.killed || isUnreachable(text) ? new Unreachable(text) : new Error(text));
         }
-        resolve({ code: error ? (error.code as number) : 0, stdout: stdout.trim(), stderr: stderr.trim() });
+        resolve({ code: error ? (error.code as number) : 0, stdout: stdout.trimEnd(), stderr: stderr.trim() });
       },
     );
   });
 }
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function failed({ stderr, stdout, code }: Ran): Error {
   const text = stderr || stdout || `git exited with ${code}`;
@@ -219,6 +221,8 @@ async function pushedElsewhere(repo: string, remote: string, branch: string, the
 async function mergeTree(repo: string, ours: string, theirs: string, base?: string): Promise<string | null> {
   const args = ["merge-tree", "--write-tree", ...(base ? [`--merge-base=${base}`] : []), ours, theirs];
   const result = await ran("git", args, repo);
+  // Before 2.40 git does not take a merge base here, and says how it is used. No replay then.
+  if (base && result.code === 129) return null;
   if (result.code > 1) throw failed(result);
   return result.code ? null : result.stdout.split("\n")[0];
 }
@@ -290,6 +294,15 @@ async function busyWith(repo: string, branch: string): Promise<string | null> {
 }
 
 /**
+ * Whether tracked files have changes. A submodule that is not at the commit recorded for it is none,
+ * as it is left behind by every merge that moves it on, unless a person has staged that.
+ */
+async function hasChanges(directory: string): Promise<boolean> {
+  if (await git(directory, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all")) return true;
+  return !!(await git(directory, "diff", "--cached", "--name-only", "--ignore-submodules=none"));
+}
+
+/**
  * Why the local base could not be moved to `to`, as far as can be told without trying. Asked
  * before a push, so that what is plainly in the way stops the merge rather than leaving the local
  * base behind.
@@ -299,7 +312,7 @@ async function inTheWay(repo: string, base: string, from: string, to: string): P
   if (busy) return `A rebase or bisect of ${base} is under way in ${busy}. Finish it, then try again`;
   const directory = await checkoutOf(repo, base);
   if (!directory) return null;
-  if (await git(directory, "status", "--porcelain", "--untracked-files=no")) {
+  if (await hasChanges(directory)) {
     return `${base} is checked out in ${directory} with uncommitted changes. Commit or stash them, then try again`;
   }
   const added = await git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", from, to);
@@ -329,7 +342,7 @@ async function advance(repo: string, base: string, from: string | null, to: stri
     await git(repo, "update-ref", `refs/heads/${base}`, to, from ?? "");
     return;
   }
-  if (await git(directory, "status", "--porcelain", "--untracked-files=no")) {
+  if (await hasChanges(directory)) {
     throw new NeedsPerson(`${base} is checked out in ${directory} with uncommitted changes. Commit or stash them, then try again`);
   }
   // Asked again right before, as a person may have switched branches.
@@ -337,9 +350,14 @@ async function advance(repo: string, base: string, from: string | null, to: stri
   if (current.stdout !== `refs/heads/${base}`) {
     throw new NeedsPerson(`${directory} was switched away from ${base} during the merge. Try again`);
   }
-  const result = await ran("git", ["merge", "--ff-only", "--no-overwrite-ignore", to], directory);
-  if (result.code) {
-    throw new NeedsPerson(`${base} could not be updated in ${directory}: ${result.stderr || result.stdout}`);
+  // It runs the repository's hooks too.
+  const why = await ran("git", ["merge", "--ff-only", "--no-overwrite-ignore", to], directory, PUSH_MS).then(
+    (result) => (result.code ? result.stderr || result.stdout : null),
+    message,
+  );
+  // A hook that runs after the merge may be what was cut off.
+  if (why !== null && (await commitAt(repo, `refs/heads/${base}`)) !== to) {
+    throw new NeedsPerson(`${base} could not be updated in ${directory}: ${why}`);
   }
 }
 
@@ -684,7 +702,10 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
               const why = result.stderr || result.stdout;
               if (isUnreachable(why)) throw new Unreachable(unfinished(why));
               // What git says of it depends on the language and on the server, so it is looked at instead.
-              const now = await onRemote(repo, remote, name).catch(() => null);
+              const now = await onRemote(repo, remote, name).catch(() => {
+                // Nothing can be told of the push either, and the connection is the likely reason.
+                throw new Unreachable(unfinished(why));
+              });
               if (now && now !== there) continue;
               throw new NeedsPerson(failure(why));
             }
@@ -711,8 +732,7 @@ export function localGit({ timeout = CHECK_TIMEOUT_MS } = {}): Git {
             await advance(repo, base, local, next);
             return { commit, behind: missed };
           } catch (error) {
-            const why = error instanceof Error ? error.message : String(error);
-            return { commit, behind: `The work is on ${remote}/${name}, but ${base} here is behind it. ${why}${missed ? `\n\n${missed}` : ""}` };
+            return { commit, behind: `The work is on ${remote}/${name}, but ${base} here is behind it. ${message(error)}${missed ? `\n\n${missed}` : ""}` };
           }
         }
       }),
