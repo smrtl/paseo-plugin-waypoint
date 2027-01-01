@@ -1,8 +1,8 @@
 // The ranked backlog (spec 11.3). Ranks are per project, so each project has its own list.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Markdown } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState } from "react";
-import { Animated, PanResponder, Text, View } from "react-native";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Animated, PanResponder, Text, View, type GestureResponderEvent } from "react-native";
 import { useTask, type Act, type Item } from "./data";
 import { compare, type Filters } from "./filters";
 import { Arrow, Entries, Facts, Picking, rowStyle, RowText, Unfolded } from "./entry";
@@ -36,14 +36,16 @@ export function Backlog(props: {
   const byPriority = filters.sort === "default" || filters.sort === "priority";
   const canDrag = filters.sort === "rank" || byPriority;
 
+  /** The first and last place a task can be dragged to. */
+  function reach(list: Item[], from: number): [number, number] {
+    if (!byPriority) return [0, list.length - 1];
+    // Stay among tasks of the same priority; priority itself is changed on the task.
+    const same = list.flatMap((t, i) => (t.priority === list[from].priority ? [i] : []));
+    return [same[0], same[same.length - 1]];
+  }
+
   /** Gives the task a rank between its new neighbours. */
   async function reorder(list: Item[], from: number, to: number) {
-    if (byPriority) {
-      // Stay among tasks of the same priority; priority itself is changed on the task.
-      const same = list.flatMap((t, i) => (t.priority === list[from].priority ? [i] : []));
-      to = Math.max(same[0], Math.min(to, same[same.length - 1]));
-    }
-    if (from === to) return;
     const rest = list.filter((_, i) => i !== from);
     const group = (tasks: Item[]) => tasks.filter((t) => !byPriority || t.priority === list[from].priority);
     const project = props.all.filter((t) => t.project.id === list[from].project.id);
@@ -86,7 +88,8 @@ export function Backlog(props: {
               canDrag={canDrag}
               ids={ids}
               selected={props.selected}
-              onReorder={(from, to) => void reorder(list, from, to)}
+              reach={(from) => reach(list, from)}
+              onReorder={(from, to) => reorder(list, from, to)}
               render={(index) => {
                 const task = list[index];
                 return (
@@ -161,8 +164,12 @@ function Spec({ theme, task, onOpen }: { theme: PluginTheme; task: Item; onOpen(
 const HOLD = 300;
 /** How far a press moves before it is no longer one. */
 const SLOP = 8;
+/** How long rows take to make room, in ms. */
+const GLIDE = 150;
+/** How much is left of a row that the dragged one cannot trade places with. */
+const FADED = 0.3;
 
-/** A list whose rows can be reordered by dragging them. */
+/** A list whose rows can be reordered by dragging them. The others make room where the dragged one would drop, or fade if it cannot go there. */
 function Rows(props: {
   theme: PluginTheme;
   canDrag: boolean;
@@ -171,36 +178,81 @@ function Rows(props: {
   render(index: number): React.ReactNode;
   /** Under a row, while it is unfolded. */
   below(index: number): React.ReactNode;
-  onReorder(from: number, to: number): void;
+  /** The first and last place a row can go to. */
+  reach(from: number): [number, number];
+  /** Done once the new order has been read back. */
+  onReorder(from: number, to: number): Promise<void>;
 }) {
   const heights = useRef(new Map<string, number>());
+  const heightOf = (id: string) => heights.current.get(id) ?? 56;
+  const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
+  /** The order after a drop, shown while it is being saved. */
+  const [dropped, setDropped] = useState<string[] | null>(null);
+  const [still, setStill] = useState(false);
+  useEffect(() => void AccessibilityInfo.isReduceMotionEnabled().then(setStill), []);
+  const { ids } = props;
+  const shown = dropped ? [...dropped.filter((id) => ids.includes(id)), ...ids.filter((id) => !dropped.includes(id))] : ids;
+
   const target = (from: number, dy: number) => {
+    const [first, last] = props.reach(from);
     let to = from;
     let left = Math.abs(dy);
     const step = dy < 0 ? -1 : 1;
-    while (props.ids[to + step]) {
-      const height = heights.current.get(props.ids[to + step]) ?? 56;
+    while (to + step >= first && to + step <= last) {
+      const height = heightOf(ids[to + step]!);
       if (left < height / 2) break;
       left -= height;
       to += step;
     }
     return to;
   };
+  /** Returns how far down the row's own place has moved. */
+  const drop = (id: string, dy: number) => {
+    setDrag(null);
+    const from = ids.indexOf(id);
+    const to = from < 0 ? from : target(from, dy);
+    if (to === from) return 0;
+    const order = ids.filter((other) => other !== id);
+    order.splice(to, 0, id);
+    setDropped(order);
+    void props.onReorder(from, to).finally(() => setDropped(null));
+    const passed = to > from ? ids.slice(from + 1, to + 1) : ids.slice(to, from);
+    return Math.sign(to - from) * passed.reduce((sum, other) => sum + heightOf(other), 0);
+  };
+
+  const from = drag ? shown.indexOf(drag.id) : -1;
+  const shift = (place: number) => {
+    if (!drag || from < 0) return 0;
+    if (place > from && place <= drag.to) return -heightOf(drag.id);
+    return place < from && place >= drag.to ? heightOf(drag.id) : 0;
+  };
+  const [first, last] = drag && ids.includes(drag.id) ? props.reach(ids.indexOf(drag.id)) : [0, ids.length - 1];
   return (
     <>
-      {props.ids.map((id, index) => (
-        <Row
-          key={id}
-          theme={props.theme}
-          canDrag={props.canDrag}
-          selected={props.selected === id}
-          onHeight={(h) => heights.current.set(id, h)}
-          onDrop={(dy) => props.onReorder(index, target(index, dy))}
-          below={props.below(index)}
-        >
-          {props.render(index)}
-        </Row>
-      ))}
+      {shown.map((id, place) => {
+        const index = ids.indexOf(id);
+        return (
+          <Row
+            key={id}
+            theme={props.theme}
+            canDrag={props.canDrag && !dropped}
+            selected={props.selected === id}
+            place={place}
+            shift={shift(place)}
+            faded={place < first || place > last}
+            still={still}
+            onHeight={(h) => heights.current.set(id, h)}
+            onMove={(dy) => {
+              const to = target(index, dy);
+              setDrag((now) => (now?.id === id && now.to === to ? now : { id, to }));
+            }}
+            onDrop={(dy) => drop(id, dy)}
+            below={props.below(index)}
+          >
+            {props.render(index)}
+          </Row>
+        );
+      })}
     </>
   );
 }
@@ -209,8 +261,19 @@ function Row(props: {
   theme: PluginTheme;
   canDrag: boolean;
   selected: boolean;
+  /** Its position in the list as shown. */
+  place: number;
+  /** How far it is out of its place, to make room for the dragged row. */
+  shift: number;
+  /** Out of reach of the dragged row. */
+  faded: boolean;
+  /** Moves without animation. */
+  still: boolean;
   onHeight(height: number): void;
-  onDrop(dy: number): void;
+  /** With 0 when it is picked up. */
+  onMove(dy: number): void;
+  /** Returns how far down the row's own place has moved. */
+  onDrop(dy: number): number;
   below: React.ReactNode;
   children: React.ReactNode;
 }) {
@@ -222,14 +285,49 @@ function Row(props: {
   /** A mouse drags at once, as it has a wheel to scroll with. */
   const mouse = useRef(false);
   const held = useRef(false);
+  const dragging = useRef(false);
+  /** Where the press began, and how far down it is now. A quick mouse is not seen on all of its way, so steps are not added up. */
+  const start = useRef({ x: 0, y: 0 });
+  const down = useRef(0);
+  /** Where a dropped row is let go, from its new place. Null once it is on its way there. */
+  const landing = useRef<number | null>(null);
   /** Whether the last press picked the row up. */
   const moved = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const letGo = useRef(() => {
     clearTimeout(timer.current);
     held.current = false;
+    if (dragging.current) return;
     setActive(false);
+    // Picked up, but not moved.
+    if (moved.current) latest.current.onDrop(0);
   }).current;
+  const glide = useRef((to: number, then?: () => void) => {
+    Animated.timing(offset, { toValue: to, duration: latest.current.still ? 0 : GLIDE, useNativeDriver: false }).start(then);
+  }).current;
+  const settle = useRef(() =>
+    glide(0, () => {
+      if (!dragging.current) setActive(false);
+    }),
+  ).current;
+  const opacity = useRef(new Animated.Value(1)).current;
+  const { place, shift, faded } = props;
+  useEffect(() => {
+    Animated.timing(opacity, { toValue: faded ? FADED : 1, duration: latest.current.still ? 0 : GLIDE, useNativeDriver: false }).start();
+  }, [faded, opacity]);
+  const placed = useRef(place);
+  // Before the new order is painted, as what moved a row out of its place and its new place are the same spot.
+  useLayoutEffect(() => {
+    const replaced = placed.current !== place;
+    placed.current = place;
+    if (dragging.current) return;
+    if (landing.current !== null) {
+      offset.setValue(landing.current);
+      landing.current = null;
+      settle();
+    } else if (replaced) offset.setValue(shift);
+    else glide(shift);
+  }, [place, shift]);
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
     return watchPointer(handle.current, {
@@ -241,31 +339,40 @@ function Row(props: {
       keepsTouch: () => held.current,
       // The row is still under the pointer that lets it go.
       dropsClick: () => moved.current,
+      follows: () => latest.current.canDrag,
     });
   }, []);
   const responder = useRef(
     (() => {
-      const drags = (_: unknown, g: { dx: number; dy: number }) => {
+      const drags = ({ nativeEvent: { pageX, pageY } }: GestureResponderEvent) => {
         if (!latest.current.canDrag) return false;
         if (held.current) return true;
-        if (Math.abs(g.dx) + Math.abs(g.dy) <= SLOP) return false;
+        if (Math.abs(pageX - start.current.x) + Math.abs(pageY - start.current.y) <= SLOP) return false;
         clearTimeout(timer.current);
         return mouse.current;
       };
       const finish = (dy: number) => {
-        letGo();
-        offset.setValue(0);
-        latest.current.onDrop(dy);
+        dragging.current = false;
+        clearTimeout(timer.current);
+        held.current = false;
+        const replaced = latest.current.onDrop(dy);
+        if (replaced) landing.current = dy - replaced;
+        else settle();
       };
       return PanResponder.create({
         // Only looks on: a press without movement still reaches what is pressed.
-        onStartShouldSetPanResponderCapture: () => {
+        onStartShouldSetPanResponderCapture: ({ nativeEvent: { pageX, pageY } }) => {
+          // Another finger.
+          if (dragging.current) return false;
+          start.current = { x: pageX, y: pageY };
+          down.current = 0;
           clearTimeout(timer.current);
           if (latest.current.canDrag && !mouse.current)
             timer.current = setTimeout(() => {
               held.current = true;
               moved.current = true;
               setActive(true);
+              latest.current.onMove(0);
             }, HOLD);
           return false;
         },
@@ -273,10 +380,16 @@ function Row(props: {
         onMoveShouldSetPanResponderCapture: drags,
         onPanResponderGrant: () => {
           moved.current = true;
+          dragging.current = true;
           setActive(true);
+          latest.current.onMove(0);
         },
-        onPanResponderMove: (_, g) => offset.setValue(g.dy),
-        onPanResponderRelease: (_, g) => finish(g.dy),
+        onPanResponderMove: ({ nativeEvent: { pageY } }) => {
+          down.current = pageY - start.current.y;
+          offset.setValue(down.current);
+          latest.current.onMove(down.current);
+        },
+        onPanResponderRelease: () => finish(down.current),
         onPanResponderTerminate: () => finish(0),
         onPanResponderTerminationRequest: () => false,
       });
@@ -290,6 +403,7 @@ function Row(props: {
       style={{
         ...rowStyle(props.theme, props.selected),
         ...(active ? { borderColor: props.theme.colors.foregroundMuted } : null),
+        opacity,
         transform: [{ translateY: offset }],
         zIndex: active ? 10 : 0,
       }}
