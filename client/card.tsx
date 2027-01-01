@@ -123,7 +123,7 @@ export function Card(props: {
   const alert = task.attention ? attentionColors(theme, task.attention) : null;
   const fill = alert
     ? shade(theme, alert.mark, "alert").backgroundColor
-    : shade(theme, statusColor(theme, task.status), "card").backgroundColor;
+    : shade(theme, statusColor(theme, task.status), "quiet").backgroundColor;
   // Muted theme text is too faint on a tinted card.
   const meta = [muted, { color: theme.colors.foreground, opacity: 0.78, flexShrink: 0 }];
 
