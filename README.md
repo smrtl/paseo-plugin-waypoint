@@ -17,17 +17,10 @@ See [what it does and what it needs](OVERVIEW.md).
 
 ## Install
 
-Needs Paseo 0.23.0 or later (checked on 0.23.0 and 0.23.1) with plugins enabled, and `git` 2.40 or later on the daemon machine. Projects on GitHub also need a signed in `gh`.
+Needs Paseo 0.23.0 or later with plugins enabled, and `git` 2.40 or later on the daemon machine. Projects on GitHub also need a signed in `gh`.
 
 ```bash
-paseo plugin install npm:paseo-plugin-waypoint
-```
-
-If you installed from GitHub, your plugin still updates from `master`. To switch to releases, remove it and install from npm. Your projects and tasks are kept as long as the plugin ID stays `waypoint`.
-
-```bash
-paseo plugin remove waypoint
-paseo plugin install npm:paseo-plugin-waypoint
+paseo plugin add smrtl/waypoint
 ```
 
 Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Global settings**, in **Agent presets**, choose a model for both the **Developer** and the **Reviewer** preset. Put a small task in **To Do**, open **Paused** in the top bar and press **Start**.
@@ -46,11 +39,11 @@ Then open **Waypoint** in the sidebar and add a project. Under ⋯ > **Global se
 
 ## Without GitHub
 
-| The repository has | After approval |
-| --- | --- |
-| A GitHub remote | A pull request, as above |
-| Another remote | Waypoint merges into the base branch and pushes it |
-| No remote | Waypoint merges into the local base branch |
+| The repository has | After approval                                     |
+| ------------------ | -------------------------------------------------- |
+| A GitHub remote    | A pull request, as above                           |
+| Another remote     | Waypoint merges into the base branch and pushes it |
+| No remote          | Waypoint merges into the local base branch         |
 
 **How work is merged**, in the project settings, overrides this. A GitHub Enterprise server counts as GitHub once `gh` is signed in to it, and `origin` being on GitHub wins over another remote the base branch tracks.
 
@@ -102,13 +95,6 @@ The plugin writes a `waypoint` command into its data directory, and puts it on t
 For an agent outside Paseo, register the MCP server with its host, for example `claude mcp add waypoint -- "$PWD/.paseo-dev/plugin-data/waypoint/bin/waypoint" mcp`. Both talk to the plugin over a loopback port, so Paseo must be running.
 
 The instance has its own data, but not its own machine: agents use your installed provider CLIs and their logins, and plugins run unsandboxed with your user's permissions. To test the engine, add a throwaway GitHub repository, cloned outside this one, as a project. The engine creates branches and pull requests in it.
-
-## Releasing
-
-Merging to `master` reaches no npm installation. To ship what is on `master`:
-
-1. Raise the version with `npm version <patch|minor|major> --no-git-tag-version` and merge that.
-2. Create a GitHub release on `master` with the tag `v<version>`. The `Publish` workflow checks the code and publishes it to npm.
 
 ## License
 
