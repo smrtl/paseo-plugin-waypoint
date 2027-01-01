@@ -1,13 +1,17 @@
 // An agent's instructions are long text, so they are read and edited in a dialog (spec 11.8).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { TextInput } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { builtInPrompt } from "../shared/core/prompts";
 import { BACKDROP } from "./colors";
+import { useKeyboardOverlap } from "./keyboard";
 import { Button, IconButton, styles } from "./ui";
 
-/** Most of the window, up to a comfortable line length. All of it when the window is narrow. */
+/**
+ * Most of the window, up to a comfortable line length. All of it when the window is narrow.
+ * Either way no more than the on-screen keyboard leaves, so that the buttons stay in reach.
+ */
 function Dialog(props: {
   theme: PluginTheme;
   title: string;
@@ -19,14 +23,21 @@ function Dialog(props: {
   const window = useWindowDimensions();
   const narrow = window.width < 600;
   const { heading, row } = styles(theme);
+  const root = useRef<View>(null);
+  const keyboard = useKeyboardOverlap(root);
   return (
     <Modal transparent visible onRequestClose={props.onClose}>
       {/* A press beside the dialog does nothing, so that it cannot throw text away. */}
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: BACKDROP }}>
+      <View
+        ref={root}
+        collapsable={false}
+        style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingBottom: keyboard, backgroundColor: BACKDROP }}
+      >
         <View
           style={{
             width: narrow ? window.width : Math.min(820, window.width - 48),
-            height: narrow ? window.height : window.height * 0.85,
+            height: narrow ? "100%" : window.height * 0.85,
+            maxHeight: "100%",
             gap: 10,
             padding: 16,
             borderRadius: narrow ? 0 : 10,
