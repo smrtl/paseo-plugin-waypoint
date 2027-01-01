@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
-import { NeedsPerson, type Remote } from "../shared/core/engine-ports";
+import { NeedsPerson, Unreachable, type Remote } from "../shared/core/engine-ports";
 import type { Settings, Task } from "../shared/core/model";
 import { Service, type Command } from "../shared/core/service";
 import { retry } from "../shared/core/manual";
@@ -165,6 +165,104 @@ describe("a project without a remote", () => {
     await engine.mergeNow(id);
     expect(task(id).status).toBe("done");
     expect(service.comments(id).at(-1)!.text).toBe("main here is behind");
+  });
+
+  it("knows its own merge again when the push was cut off but arrived", async () => {
+    world.remote = PLAIN;
+    const id = await approve();
+    world.mergeError = new Unreachable("did not finish");
+    await expect(engine.mergeNow(id)).rejects.toThrow(/did not finish/);
+    expect(task(id).status).toBe("in_review");
+    expect(task(id).execution).not.toHaveProperty("mergedSha");
+    world.branchState = { sha: "c1", merged: true, mergedAs: "m1", conflict: false };
+    await tick(31_000);
+    expect(task(id).status).toBe("done");
+    expect(task(id).execution).toMatchObject({ mergedSha: "m1", pushedTo: "git.test" });
+    // So the next one goes by itself.
+    world.mergeError = null;
+    world.branchState = { sha: "c1", merged: false, conflict: false };
+    settings({ mergeMode: "auto" });
+    const second = await approve();
+    await tick();
+    expect(task(second).status).toBe("done");
+  });
+
+  it("knows its own merge again after a crash", async () => {
+    world.remote = PLAIN;
+    const id = await approve();
+    let recorded!: () => void;
+    const made = new Promise<void>((resolve) => (recorded = resolve));
+    const { merge, state } = world.ports.git;
+    world.ports.git.merge = async (_, input) => {
+      await input.making?.("m1");
+      recorded();
+      return new Promise(() => {});
+    };
+    void engine.mergeNow(id);
+    await made;
+    world.ports.git.merge = merge;
+    const asked: unknown[] = [];
+    world.ports.git.state = async (repo, input) => (asked.push(input.made), state(repo, input));
+    world.branchState = { sha: "c1", merged: true, mergedAs: "m1", conflict: false };
+    engine = new Engine({ service, ...world.ports, now: () => clock, newSessionId: () => "s", newWorkspaceId: () => "w" });
+    await tick(31_000);
+    await tick();
+    expect(asked[0]).toEqual({ sha: "c1", commits: ["m1"] });
+    expect(task(id).status).toBe("done");
+    expect(task(id).execution).toMatchObject({ mergedSha: "m1", pushedTo: "git.test" });
+    expect(world.mergedHere).toEqual([]);
+  });
+
+  it("claims no push for a branch someone else merged after its own failed", async () => {
+    world.remote = PLAIN;
+    const id = await approve();
+    world.mergeError = new NeedsPerson("protected");
+    await expect(engine.mergeNow(id)).rejects.toThrow(/protected/);
+    world.branchState.merged = true;
+    await tick(31_000);
+    expect(task(id).status).toBe("done");
+    expect(task(id).execution!.pushedTo).toBeUndefined();
+  });
+
+  it("claims no push of the task's own commit, which a person may have made", async () => {
+    world.remote = PLAIN;
+    const id = await approve();
+    world.ports.git.merge = async (_, input) => {
+      await input.making?.(input.sha);
+      throw new NeedsPerson("protected");
+    };
+    await expect(engine.mergeNow(id)).rejects.toThrow(/protected/);
+    world.branchState = { sha: "c1", merged: true, mergedAs: "c1", conflict: false };
+    await tick(31_000);
+    expect(task(id)).toMatchObject({ status: "done", execution: { mergedSha: "c1" } });
+    expect(task(id).execution!.pushedTo).toBeUndefined();
+  });
+
+  it("cannot be sent back for as long as the merge runs", async () => {
+    const id = await approve();
+    let finish!: () => void;
+    let begun!: () => void;
+    const running = new Promise<void>((resolve) => (begun = resolve));
+    world.duringMerge = () => (begun(), new Promise((resolve) => (finish = resolve)));
+    const merged = engine.mergeNow(id);
+    await running;
+    await tick(6 * 60_000);
+    await tick(31_000);
+    expect(() => engine.refuseOnceSent(id)).toThrow(/has been sent/);
+    finish();
+    await merged;
+    expect(task(id).status).toBe("done");
+  });
+
+  it("forgets what it made of a commit once another is merged", async () => {
+    const id = await approve();
+    world.mergeError = new Error("no");
+    await expect(engine.mergeNow(id)).rejects.toThrow();
+    await expect(engine.mergeNow(id)).rejects.toThrow();
+    expect(task(id).execution!.currentReview!.mergeTries).toHaveLength(2);
+    world.branchState.sha = "c2";
+    await expect(engine.mergeNow(id)).rejects.toThrow();
+    expect(task(id).execution!.currentReview).toMatchObject({ mergeSha: "c2", mergeTries: [{ commit: "m1" }] });
   });
 
   it("finishes a task merged by hand", async () => {

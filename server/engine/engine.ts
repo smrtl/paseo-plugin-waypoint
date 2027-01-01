@@ -37,7 +37,7 @@ import { waitingOn } from "../../shared/core/dependencies";
 import { compareReady, readyTasks } from "../../shared/core/ordering";
 import type { PendingEffect, Preset, PresetHold, ProjectRecord } from "../../shared/core/ports";
 import { developerPrompt, nudgePrompt, resumePrompt, reviewerPrompt } from "../../shared/core/prompts";
-import { needsPullRequest, pullRequestEvent, pullRequestReopened, pullRequestReviewed, reviewAgain, reviewRequested, reviewsToTake, startMerge, unhandledReviews } from "../../shared/core/pull-requests";
+import { needsPullRequest, pullRequestEvent, pullRequestReopened, pullRequestReviewed, recordMergeTry, reviewAgain, reviewRequested, reviewsToTake, startMerge, unhandledReviews } from "../../shared/core/pull-requests";
 import type { Command, Service } from "../../shared/core/service";
 import type { AgentStatus, EngineStatus, MergeState, TaskHold } from "../../shared/views";
 import { isAnswered, toReply } from "../../shared/core/questions";
@@ -339,11 +339,14 @@ export class Engine {
   private async read(project: ProjectRecord, task: Task, repo: string): Promise<PullRequest> {
     if (!this.direct(project, task)) return this.deps.forge.pullRequest(repo, task.execution!.prUrl!);
     const branch = task.execution!.branch!;
+    const review = task.execution!.currentReview;
+    const tries = review?.mergeTries;
     const state = await this.deps.git.state(repo, {
       base: await this.baseOf(project, repo),
       branch,
       remote: this.remoteOf(project),
-      head: task.execution!.currentReview?.head,
+      head: review?.head,
+      made: tries && review.mergeSha ? { sha: review.mergeSha, commits: tries.map((t) => t.commit) } : undefined,
     });
     return {
       url: `${BRANCH_REF}${task.id}`,
@@ -359,6 +362,7 @@ export class Engine {
       needsReview: false,
       changesRequested: [],
       reviewRequests: [],
+      mergedAs: state.mergedAs,
     };
   }
 
@@ -1293,7 +1297,7 @@ export class Engine {
         const verdict = task.execution!.currentReview?.verdict ?? "none";
         const last = this.prs.get(url);
         const sentAt = this.sent.get(url);
-        if (sentAt !== undefined && now() - sentAt >= MERGE_SENT_MS) {
+        if (sentAt !== undefined && !this.merging.has(url) && now() - sentAt >= MERGE_SENT_MS) {
           this.sent.delete(url);
           service.notify(project.id, [task.id]);
         }
@@ -1441,7 +1445,13 @@ export class Engine {
     // nowhere, though, so that is said again.
     if (pr.state === "closed" && told && verdict !== "approved") return;
     const event = pr.state;
-    this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, event));
+    // A merge of Waypoint's own that was cut off, and got through all the same.
+    const execution = this.deps.service.getTask(taskId).execution;
+    const made = pr.mergedAs ? execution?.currentReview?.mergeTries?.find((t) => t.commit === pr.mergedAs) : undefined;
+    // A fast-forward leaves the task's own commit, which a person may have pushed as well.
+    const own = made?.commit !== execution?.currentReview?.mergeSha;
+    const extra = made && { mergedSha: made.commit, pushedTo: own ? made.host : undefined, leftPr: !!execution!.prUrl };
+    this.run(projectId, (s, c) => pullRequestEvent(s, c, taskId, event, [], extra));
   }
 
   /** The reviewer may still be writing; the merge waits for its turn to end (spec 8.2). */
@@ -1762,18 +1772,21 @@ export class Engine {
   /** Merges a branch without a pull request. It is done once this returns: there is nothing to wait for. */
   private async mergeHere(project: ProjectRecord, task: Task, repo: string, url: string, sha: string): Promise<void> {
     try {
+      const remote = this.remoteOf(project);
+      const host = (remote && this.repos.get(project.id)?.host) || undefined;
       const input = {
         base: await this.baseOf(project, repo),
         branch: task.execution!.branch!,
-        remote: this.remoteOf(project),
+        remote,
         sha,
         method: project.settings.mergeMethod,
         title: `${task.key} ${task.title}`,
+        made: task.execution!.currentReview?.mergeTries?.map((t) => t.commit),
+        making: (commit: string) => this.run(project.id, (s, c) => recordMergeTry(s, c, task.id, commit, host)),
       };
       const { commit: mergedSha, behind: note } = await this.deps.git.merge(repo, input);
       const leftPr = !!task.execution!.prUrl;
-      const pushedTo = (input.remote && this.repos.get(project.id)?.host) || undefined;
-      this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "merged", [], { mergedSha, pushedTo, leftPr, note }));
+      this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "merged", [], { mergedSha, pushedTo: host, leftPr, note }));
       this.prs.delete(url);
     } finally {
       this.sent.delete(url);

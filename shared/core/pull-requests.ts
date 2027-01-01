@@ -160,8 +160,18 @@ export function startMerge(state: State, ctx: Context, id: string, sha: string):
     review.merging = true;
     // What gets merged, which is what the branch can be deleted at. Kept apart from the approved
     // commit: a merge that fails must not leave later commits looking reviewed.
+    if (review.mergeSha !== sha) delete review.mergeTries;
     review.mergeSha = sha;
     draft.log(id, "merge_started");
+  });
+}
+
+/** Recorded before the base can get the commit, so that it is recognised there whatever happens next. */
+export function recordMergeTry(state: State, ctx: Context, id: string, commit: string, host?: string): Result {
+  return apply(state, ctx, (draft) => {
+    const review = draft.edit(id).execution?.currentReview;
+    if (!review?.merging) return fail("not_allowed", "The merge was called off");
+    review.mergeTries = [...(review.mergeTries ?? []), host ? { commit, host } : { commit }];
   });
 }
 
