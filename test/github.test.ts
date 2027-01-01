@@ -66,3 +66,29 @@ describe.each(["502", "whole", "partial"])("a query GitHub gives up on (%s)", (h
     expect(queries).toBeLessThanOrEqual(17);
   });
 });
+
+it("reads every page of threads, of a repository that was renamed since", async () => {
+  const author = { login: "ann", __typename: "User" };
+  const page = (path: string, hasNextPage: boolean) => ({
+    writers: { nodes: [{ author }] },
+    reviews: { nodes: [{ id: "r1", state: "CHANGES_REQUESTED", body: "Two things.", author }] },
+    reviewThreads: {
+      nodes: [{ isResolved: false, path, line: 1, originalLine: 1, comments: { nodes: [{ body: "Fix", authorAssociation: "CONTRIBUTOR", author }] } }],
+      pageInfo: { hasNextPage, endCursor: "next" },
+    },
+  });
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "pr") console.log(JSON.stringify({ url: "https://github.com/o/new/pull/1" }));
+else {
+  const second = args.includes("after=next");
+  const resource = args.includes("url=https://github.com/o/new/pull/1") ? (second ? ${JSON.stringify(page("b.ts", false))} : ${JSON.stringify(page("a.ts", true))}) : null;
+  console.log(JSON.stringify({ data: { resource } }));
+}
+`,
+  );
+  const texts = await githubForge().reviewTexts(dir, urls[0], ["r1", "gone"], []);
+  expect([...texts]).toEqual([["r1", "Two things.\n\n- a.ts:1\n  ann: Fix\n- b.ts:1\n  ann: Fix"]]);
+});

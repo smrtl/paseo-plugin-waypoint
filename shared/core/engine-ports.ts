@@ -97,8 +97,11 @@ export interface Forge {
    * or to why it could not be read, so that a failure for some does not lose the rest.
    */
   pullRequests(repo: string, urls: string[]): Promise<Map<string, PullRequest | Error>>;
-  /** What reviews of a pull request say, with their comments on lines that are not resolved, by review id. */
-  reviewTexts(repo: string, url: string, ids: string[]): Promise<Map<string, string>>;
+  /**
+   * What reviews of a pull request say, with their authors' open comments on lines, by review id.
+   * `handled` are those that were read before.
+   */
+  reviewTexts(repo: string, url: string, ids: string[], handled: string[]): Promise<Map<string, string>>;
   close(repo: string, url: string): Promise<void>;
 }
 

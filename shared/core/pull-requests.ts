@@ -99,6 +99,9 @@ export const unhandledReviews = <T extends OutsideReview>(task: Task, reviews: T
 export function reviewsToTake<T extends OutsideReview>(task: Task, reviews: T[]): T[] {
   const reason = task.attention?.reason;
   const found = unhandledReviews(task, reviews);
+  const { attachment } = task.execution ?? {};
+  // Someone's own agent is not watched, so it is let finish its turn and hand over first.
+  if (task.status === "in_review" && attachment?.adopted) return [];
   if (task.status === "in_review" && (!reason || isMergeFlag(task))) return found;
   return reason === "max_rounds" && found.some((r) => !r.bot) ? found : [];
 }
@@ -123,7 +126,7 @@ export function pullRequestReviewed(state: State, ctx: Context, id: string, revi
     }
     clearAttention(draft, id);
     // A reviewer still at work has nothing left to judge.
-    if (!task.execution!.currentReview?.verdict) cancelRun(draft, task);
+    if (task.execution!.attachment?.role === "reviewer" && !task.execution!.currentReview?.verdict) cancelRun(draft, task);
     const execution = draft.edit(id).execution!;
     execution.handledReviews = [...(execution.handledReviews ?? []), ...taken.map((r) => r.id)];
     const authors = taken.map((r) => r.author).join(", ");

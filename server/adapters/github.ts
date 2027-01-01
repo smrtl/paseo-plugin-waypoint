@@ -94,60 +94,94 @@ export function readiness(
 
 type Author = { login: string; __typename: string } | null;
 
+type By = { authorAssociation: string; author: Author };
+
 interface Reviews {
   reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
-  latestOpinionatedReviews?: { nodes: { id: string; state: string; authorAssociation: string; author: Author }[] } | null;
+  latestOpinionatedReviews?: { nodes: ({ id: string; state: string } & By)[] } | null;
+  /** The same, of people who can write to the repository. */
+  writers?: { nodes: { author: Author }[] } | null;
 }
+
+const isBot = (author: Author) => author?.__typename === "Bot";
 
 /**
  * Whose words reach an agent. Anyone can review a public pull request, so only people the
- * repository knows count, and bots, which someone with access has to install.
+ * repository knows count, and bots, which someone with access has to install. The association
+ * alone misses members who keep their membership of the organization private.
  */
-const isBot = (author: Author) => author?.__typename === "Bot";
-const trusted = (by: { authorAssociation: string; author: Author }) =>
-  !!by.author && (isBot(by.author) || ["OWNER", "MEMBER", "COLLABORATOR"].includes(by.authorAssociation));
+function trust(writers: Reviews["writers"]): (by: By) => boolean {
+  const logins = new Set((writers?.nodes ?? []).map((w) => w.author?.login));
+  return ({ author, authorAssociation }) =>
+    !!author && (isBot(author) || logins.has(author.login) || ["OWNER", "MEMBER", "COLLABORATOR"].includes(authorAssociation));
+}
 
 export function reviewState(pr: Reviews): Pick<PullRequest, "needsReview" | "changesRequested"> {
   const changesRequested: RequestedChanges[] = (pr.latestOpinionatedReviews?.nodes ?? [])
-    .filter((r) => r.state === "CHANGES_REQUESTED" && trusted(r))
+    .filter((r) => r.state === "CHANGES_REQUESTED")
+    .filter(trust(pr.writers))
     .map((r) => ({ id: r.id, author: r.author!.login, bot: isBot(r.author) }));
   return {
     changesRequested,
-    // Also where the repository does not require it, a person who wants changes is waited for. A bot
-    // may never look again.
-    needsReview: ["CHANGES_REQUESTED", "REVIEW_REQUIRED"].includes(pr.reviewDecision ?? "") || changesRequested.some((r) => !r.bot),
+    // A person who wants changes is waited for, also where the repository does not require it. The
+    // decision CHANGES_REQUESTED does not say so much: it may be that of a bot, which may never look
+    // again, or of a stranger. Where that blocks the merge, a person is asked after a while.
+    needsReview: pr.reviewDecision === "REVIEW_REQUIRED" || changesRequested.some((r) => !r.bot),
   };
 }
 
-const REVIEW_FIELDS = `reviewDecision
+const WRITERS = "writers: latestOpinionatedReviews(last: 50, writersOnly: true) { nodes { author { login __typename } } }";
+const REVIEW_FIELDS = `reviewDecision ${WRITERS}
   latestOpinionatedReviews(last: 50) { nodes { id state authorAssociation author { login __typename } } }`;
 
-const COMMENT_FIELDS = "body authorAssociation author { login __typename } pullRequestReview { id }";
 const TEXTS_QUERY = `query($url: URI!, $after: String) { resource(url: $url) { ... on PullRequest {
-  latestOpinionatedReviews(last: 50) { nodes { id body } }
+  ${WRITERS}
+  reviews(last: 100, states: [CHANGES_REQUESTED, APPROVED]) { nodes { id state body author { login __typename } } }
   reviewThreads(first: 50, after: $after) {
-    nodes { isResolved path line originalLine comments(first: 50) { nodes { ${COMMENT_FIELDS} } } }
+    nodes { isResolved path line originalLine comments(first: 50) { nodes { body authorAssociation author { login __typename } } } }
     pageInfo { hasNextPage endCursor }
   }
 } } }`;
 
-export interface Thread {
-  isResolved: boolean;
-  path: string;
-  line: number | null;
-  originalLine: number | null;
-  comments: { nodes: { body: string; authorAssociation: string; author: Author; pullRequestReview: { id: string } | null }[] };
+export interface ReviewTexts {
+  writers: Reviews["writers"];
+  /** Oldest first. */
+  reviews: { nodes: { id: string; state: string; body: string; author: Author }[] };
+  reviewThreads: {
+    nodes: {
+      isResolved: boolean;
+      path: string;
+      line: number | null;
+      originalLine: number | null;
+      comments: { nodes: ({ body: string } & By)[] };
+    }[];
+  };
 }
 
-/** One review as a developer is to read it: what it says, then each open thread it took part in. */
-export function reviewText(id: string, body: string, threads: Thread[]): string {
-  const open = threads.filter((t) => !t.isResolved && t.comments.nodes.some((c) => c.pullRequestReview?.id === id));
-  const lines = open.map((t) => {
-    const line = t.line ?? t.originalLine;
-    const said = t.comments.nodes.filter(trusted).map((c) => `${c.author!.login}: ${c.body.trim()}`);
-    return `- ${t.path}${line ? `:${line}` : ""}\n  ${said.join("\n").replace(/\n/g, "\n  ")}`;
-  });
-  return [body.trim(), ...(lines.length ? [lines.join("\n")] : [])].filter(Boolean).join("\n\n") || "(It says nothing more.)";
+/**
+ * A review as a developer is to read it. It stands for all its author still wants: requests for
+ * changes that it replaced before they were handed over, and every open thread they wrote in, as
+ * comments on lines are often made before the review that asks for changes. Null if it is gone.
+ */
+export function reviewText(id: string, { writers, reviews, reviewThreads }: ReviewTexts, handled: string[] = []): string | null {
+  const at = reviews.nodes.findIndex((r) => r.id === id && r.state === "CHANGES_REQUESTED");
+  const login = reviews.nodes[at]?.author?.login;
+  if (!login) return null;
+  const bodies: string[] = [];
+  for (const review of reviews.nodes.slice(0, at + 1).reverse()) {
+    if (review.author?.login !== login) continue;
+    if (review.state !== "CHANGES_REQUESTED" || handled.includes(review.id)) break;
+    if (review.body.trim()) bodies.unshift(review.body.trim());
+  }
+  const trusted = trust(writers);
+  const threads = reviewThreads.nodes
+    .filter((t) => !t.isResolved && t.comments.nodes.some((c) => c.author?.login === login))
+    .map((t) => {
+      const line = t.line ?? t.originalLine;
+      const said = t.comments.nodes.filter(trusted).map((c) => `${c.author!.login}: ${c.body.trim()}`);
+      return `- ${t.path}${line ? `:${line}` : ""}\n  ${said.join("\n").replace(/\n/g, "\n  ")}`;
+    });
+  return [...bodies, ...(threads.length ? [threads.join("\n")] : [])].join("\n\n") || "(It says nothing more.)";
 }
 
 function toPullRequest(found: PrView & Reviews, checks: Check[] | null): PullRequest {
@@ -351,23 +385,24 @@ export function githubForge(): Forge {
       }
       return results;
     },
-    async reviewTexts(repo, url, ids) {
-      type Page = {
-        latestOpinionatedReviews: { nodes: { id: string; body: string }[] };
-        reviewThreads: { nodes: Thread[]; pageInfo: { hasNextPage: boolean; endCursor: string } };
-      };
-      // As for the checks: a URL from before the repository was renamed is not found by GraphQL.
+    async reviewTexts(repo, url, ids, handled) {
+      type Page = ReviewTexts & { reviewThreads: { pageInfo: { hasNextPage: boolean; endCursor: string } } };
+      // A URL from before the repository was renamed is not found by GraphQL.
       const { url: current } = JSON.parse(await run("gh", ["pr", "view", requireUrl(url), "--json", "url"], repo)) as { url: string };
-      const threads: Thread[] = [];
-      let page = await ask<Page>(repo, current, TEXTS_QUERY);
-      const bodies = new Map(page.latestOpinionatedReviews.nodes.map((r) => [r.id, r.body]));
-      threads.push(...page.reviewThreads.nodes);
-      while (page.reviewThreads.pageInfo.hasNextPage) {
-        page = await ask<Page>(repo, current, TEXTS_QUERY, "-f", `after=${page.reviewThreads.pageInfo.endCursor}`);
-        threads.push(...page.reviewThreads.nodes);
+      const all = await ask<Page>(repo, current, TEXTS_QUERY);
+      let { pageInfo } = all.reviewThreads;
+      while (pageInfo.hasNextPage) {
+        const { reviewThreads } = await ask<Page>(repo, current, TEXTS_QUERY, "-f", `after=${pageInfo.endCursor}`);
+        all.reviewThreads.nodes.push(...reviewThreads.nodes);
+        ({ pageInfo } = reviewThreads);
       }
-      // One that was replaced or dismissed meanwhile is left out.
-      return new Map(ids.flatMap((id) => (bodies.has(id) ? [[id, reviewText(id, bodies.get(id)!, threads)] as const] : [])));
+      const texts = new Map<string, string>();
+      for (const id of ids) {
+        // One that was dismissed meanwhile is left out.
+        const text = reviewText(id, all, handled);
+        if (text !== null) texts.set(id, text);
+      }
+      return texts;
     },
     async headOf(directory) {
       return git(directory, "rev-parse", "HEAD");

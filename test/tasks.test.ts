@@ -138,6 +138,7 @@ describe("phase (4.10)", () => {
     ["approval missing", "in_review", null, "approved", { mergeBlocked: true, needsReview: true }, "auto", "waiting for approval"],
     ["merging", "in_review", null, "approved", {}, "auto", "merging"],
     ["manual approval", "in_review", "awaiting_merge", "approved", {}, "manual", "approved"],
+    ["manual, approval missing", "in_review", "awaiting_merge", "approved", { needsReview: true }, "manual", "waiting for approval"],
     ["review flagged", "in_review", "merge_failed", "approved", {}, "auto", "needs input"],
   ];
 

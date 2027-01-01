@@ -41,7 +41,8 @@ export function phase(
 
 function phaseName(task: Task, live: Live, mergeMode: Settings["mergeMode"]): PhaseName {
   if (task.attention) {
-    return task.attention.reason === "awaiting_merge" ? "approved" : "needs input";
+    if (task.attention.reason !== "awaiting_merge") return "needs input";
+    return live.needsReview ? "waiting for approval" : "approved";
   }
   if (task.status === "in_progress") {
     return live.activeRole === "developer" ? "working" : "queued";

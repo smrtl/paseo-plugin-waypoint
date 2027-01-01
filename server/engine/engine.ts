@@ -60,7 +60,7 @@ const CHECK_RETRY_MS = 5 * 60_000;
 const BLOCKED_MS = 30 * 60_000;
 const UNREAD = "`gh` may not read the checks of this pull request, and GitHub does not allow the merge yet or says a check has not passed. Look at the pull request, and give the login on this machine access to checks.";
 const BLOCKED =
-  "GitHub does not allow the merge, though no check has failed. A required check may never have reported or gone stale, a conversation may be unresolved, or the pull request may be a draft. Look at the pull request.";
+  "GitHub does not allow the merge, though no check has failed. A required check may never have reported or gone stale, a conversation may be unresolved, a bot may still ask for changes, or the pull request may be a draft. Look at the pull request.";
 /** What stands for the pull request of a branch that is merged without one. */
 const BRANCH_REF = "branch:";
 
@@ -1368,7 +1368,7 @@ export class Engine {
       const ids = reviewsToTake(task, pr.changesRequested).map((r) => r.id);
       if (!ids.length) continue;
       try {
-        const read = await this.deps.forge.reviewTexts(await this.repositoryOf(project), url, ids);
+        const read = await this.deps.forge.reviewTexts(await this.repositoryOf(project), url, ids, task.execution?.handledReviews ?? []);
         for (const [id, text] of read) texts.set(id, text);
       } catch (error) {
         found.set(url, error as Error);
