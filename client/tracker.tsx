@@ -10,6 +10,7 @@ import { Backlog } from "./backlog";
 import { Board, TaskList } from "./board";
 import { useAct, useTasks, type Act } from "./data";
 import type { Navigation } from "./attention";
+import { useDisplay } from "./display";
 import { Detail } from "./detail";
 import { recentlyDone } from "./done";
 import { activeOf, applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
@@ -22,9 +23,6 @@ import { Button, Dropdown, Field, IconButton, MenuItem, Popover, PRIORITY_ICON, 
 import { onEscape } from "./web";
 
 type Tab = "board" | "backlog" | "inbox";
-type View_ = "auto" | "columns" | "list";
-/** How the rows of the Backlog and the Inbox show their task: unfolded in place, or in the task panel. */
-type Rows = "auto" | "list" | "drawer";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "board", label: "Board", icon: "SquareKanban" },
@@ -45,12 +43,8 @@ const BAR = { base: 820, project: 110, search: 220 };
  */
 const DRAWER = { min: 340, start: 540, rest: 320 };
 
-/** Display choices, remembered while the app is open. */
-const display: { view: View_; backlog: Rows; inbox: Rows; cancelled: boolean; /** Null until it is dragged. */ drawer: number | null; project: string } = {
-  view: "auto",
-  backlog: "auto",
-  inbox: "auto",
-  cancelled: false,
+/** Remembered while the app is open. */
+const session: { /** Null until it is dragged. */ drawer: number | null; project: string } = {
   drawer: null,
   project: "all",
 };
@@ -75,15 +69,14 @@ export function Tracker(props: {
   // Counts the choices from the menu, so that a page chosen again starts at its beginning.
   const [visit, setVisit] = useState(0);
   const [filters, setFilters] = useFilters(props.scope);
-  const [view, setView] = useState(display.view);
-  const [rows, setRows] = useState({ backlog: display.backlog, inbox: display.inbox });
-  const [cancelled, setCancelled] = useState(display.cancelled);
+  const [display, choose] = useDisplay();
+  const { board: view, cancelled } = display;
   const [searching, setSearching] = useState(!!filters.search);
-  const [filterProject, setFilterProject] = useState(display.project);
+  const [filterProject, setFilterProject] = useState(session.project);
   const [open, setOpen] = useState<{ id: string; edit: boolean } | null>(null);
   const [creating, setCreating] = useState<"backlog" | "todo" | null>(null);
   const [width, setWidth] = useState(0);
-  const [drawer, setDrawer] = useState(display.drawer);
+  const [drawer, setDrawer] = useState(session.drawer);
 
   const narrow = props.compact || (width > 0 && width < NARROW);
   const scoped = projects.some((p) => p.id === filterProject)
@@ -105,18 +98,8 @@ export function Tracker(props: {
   const urgent = mostUrgentColors(theme, tasks);
   const statuses = useEngineStatuses(scoped);
   const onOpen = (id: string) => setOpen({ id, edit: false });
-  const chooseView = (next: View_) => {
-    display.view = next;
-    setView(next);
-  };
-  const chooseRows = (list: "backlog" | "inbox", next: Rows) => {
-    display[list] = next;
-    setRows((all) => ({ ...all, [list]: next }));
-    // So that the choice shows: with the panel open, rows never unfold.
-    if (next === "list") setOpen(null);
-  };
   // While the panel is open, a press on a row shows that task in it.
-  const unfolds = (list: "backlog" | "inbox") => !open && (rows[list] === "list" || (rows[list] === "auto" && narrow));
+  const unfolds = (list: "backlog" | "inbox") => !open && (display[list] === "list" || (display[list] === "auto" && narrow));
   const search = (value: string) => setFilters({ ...filters, search: value });
   const selected = scoped.length === 1 ? scoped[0] : null;
   const shownPage = page === "project" && !selected ? null : page;
@@ -218,7 +201,7 @@ export function Tracker(props: {
           ...projects.map((p) => ({ value: p.id, label: p.prefix, hint: p.name })),
         ]}
         onChange={(id) => {
-          display.project = id;
+          session.project = id;
           setFilterProject(id);
           // There is no one project whose settings could be shown.
           if (id === "all" && page === "project") setPage(null);
@@ -266,21 +249,23 @@ export function Tracker(props: {
                       ["list", "List", "List"],
                     ]}
                     onChoose={(next) => {
-                      chooseView(next);
+                      choose({ board: next });
                       close();
                     }}
                   />
                 ) : (
                   <Choices
                     theme={theme}
-                    value={rows[tab]}
+                    value={display[tab]}
                     options={[
                       ["auto", "Automatic layout", "MonitorSmartphone"],
                       ["drawer", "Open in drawer", "PanelRight"],
                       ["list", "Unfold in list", "List"],
                     ]}
                     onChoose={(next) => {
-                      chooseRows(tab, next);
+                      choose({ [tab]: next });
+                      // So that the choice shows: with the panel open, rows never unfold.
+                      if (next === "list") setOpen(null);
                       close();
                     }}
                   />
@@ -292,8 +277,7 @@ export function Tracker(props: {
                     icon="CircleX"
                     checked={cancelled}
                     onPress={() => {
-                      display.cancelled = !cancelled;
-                      setCancelled(!cancelled);
+                      choose({ cancelled: !cancelled });
                       close();
                     }}
                   />
@@ -464,8 +448,8 @@ export function Tracker(props: {
                   width={drawerWidth}
                   onDragging={setResizing}
                   onResize={(next) => {
-                    display.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
-                    setDrawer(display.drawer);
+                    session.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
+                    setDrawer(session.drawer);
                   }}
                 />
                 {detail}
