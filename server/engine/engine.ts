@@ -37,7 +37,7 @@ import { waitingOn } from "../../shared/core/dependencies";
 import { compareReady, readyTasks } from "../../shared/core/ordering";
 import type { PendingEffect, Preset, PresetHold, ProjectRecord } from "../../shared/core/ports";
 import { developerPrompt, nudgePrompt, resumePrompt, reviewerPrompt } from "../../shared/core/prompts";
-import { needsPullRequest, pullRequestEvent, pullRequestReopened, pullRequestReviewed, reviewAgain, reviewsToTake, startMerge, unhandledReviews } from "../../shared/core/pull-requests";
+import { needsPullRequest, pullRequestEvent, pullRequestReopened, pullRequestReviewed, reviewAgain, reviewRequested, reviewsToTake, startMerge, unhandledReviews } from "../../shared/core/pull-requests";
 import type { Command, Service } from "../../shared/core/service";
 import type { AgentStatus, EngineStatus, MergeState, TaskHold } from "../../shared/views";
 import { isAnswered, toReply } from "../../shared/core/questions";
@@ -53,7 +53,7 @@ const CLEANUP_RETRIES = [60_000, 300_000, 900_000];
 /** How often to see whether a person has dealt with what was given up. */
 const LEFT_MS = 5 * 60_000;
 const ENGINE: Actor = { kind: "engine" };
-type ErrorSource = "action" | "observe" | "effect" | "cleanup" | "pr" | "repository" | "check";
+type ErrorSource = "action" | "observe" | "effect" | "cleanup" | "pr" | "repository" | "check" | "review";
 /** How long after a check could not be run it is tried again. */
 const CHECK_RETRY_MS = 5 * 60_000;
 /** How long a merge may be blocked for no known reason before a person is asked. */
@@ -155,6 +155,8 @@ export class Engine {
   private readonly polls = new Map<string, Promise<void>>();
   /** Approved tasks whose merge is blocked for no known reason, and since when, by task. */
   private readonly blocked = new Map<string, number>();
+  /** Who was asked to look again, at which commit, by task. When it failed, when to try again. */
+  private readonly askedAgain = new Map<string, { key: string; after?: number }>();
   /** Pull requests being merged right now, whose polls are not to be acted on. */
   private readonly merging = new Set<string>();
   /** Set on shutdown, after which storage may be closed at any time. */
@@ -228,6 +230,7 @@ export class Engine {
     await this.runChecks();
     this.watchBlocked();
     await this.mergeApproved();
+    this.waitForPeople();
 
     for (const project of service.listProjects()) {
       // What is still wrong is reported again below.
@@ -350,6 +353,7 @@ export class Engine {
       checksUnread: false,
       needsReview: false,
       changesRequested: [],
+      reviewRequests: [],
     };
   }
 
@@ -706,6 +710,8 @@ export class Engine {
       case "await_merge": {
         // Not ready until the check has passed. One that fails or cannot run is seen to apart.
         if (this.awaitingCheck(project, task)) return;
+        // Nor while someone has yet to approve it on the forge.
+        if (!this.lookedAt(project, task, "approved") || this.pullRequestToApprove(project, task)) return;
         const ask = this.direct(project, task) ? "Approved. Merge it." : "Approved. Merge the PR.";
         return this.run(project.id, (s, c) => escalate(s, c, id, "awaiting_merge", ask));
       }
@@ -1432,10 +1438,67 @@ export class Engine {
   /** Whether an approved task waits for nothing but a person's approval on its pull request. */
   awaitingApproval(project: ProjectRecord, task: Task): boolean {
     if (!this.approved(task) || (task.attention && task.attention.reason !== "awaiting_merge")) return false;
-    const url = this.refOf(project, task);
-    const found = url ? this.prs.get(url)?.pr : null;
+    const found = this.pullRequestToApprove(project, task);
     const pr = found && this.withCheck(project, task, found);
-    return !!pr && pr.state === "open" && pr.needsReview && !pr.conflict && pr.checks === "passed";
+    return !!pr && !pr.conflict && pr.checks === "passed";
+  }
+
+  /** Whether the task's pull request was looked at, or tried to be, at this verdict or else at all. */
+  private lookedAt(project: ProjectRecord, task: Task, verdict?: string): boolean {
+    const url = this.refOf(project, task);
+    if (!url || url.startsWith(BRANCH_REF)) return true;
+    const last = this.prs.get(url);
+    return !!last && (!verdict || last.verdict === verdict);
+  }
+
+  /** The task's pull request, if a person has yet to approve it on the forge. */
+  private pullRequestToApprove(project: ProjectRecord, task: Task): PullRequest | null {
+    const url = this.refOf(project, task);
+    const pr = url ? this.prs.get(url)?.pr : null;
+    return pr?.state === "open" && pr.needsReview ? pr : null;
+  }
+
+  /**
+   * While an approval is missing on the forge, nobody here is asked to merge, and those who asked
+   * for changes are asked to look again, once what they asked for is done and approved here.
+   */
+  private waitForPeople(): void {
+    const { service, now } = this.deps;
+    for (const project of service.listProjects()) {
+      for (const task of service.listTasks(project.id)) {
+        const pr = this.approved(task) ? this.pullRequestToApprove(project, task) : null;
+        if (!pr) {
+          this.askedAgain.delete(task.id);
+          this.clearErrors(project.id, "review", task.id);
+          continue;
+        }
+        if (task.attention?.reason === "awaiting_merge") this.run(project.id, (s, c) => dropMergeFlag(s, c, task.id));
+        // Writing to people is automation, so pausing stops it.
+        if (project.automation !== "running" || !this.awaitingApproval(project, task) || this.sent.has(pr.url)) continue;
+        // What was seen before the approval may be of an earlier commit or its checks.
+        if (!this.lookedAt(project, task, "approved")) continue;
+        if (pr.sha !== task.execution!.currentReview!.head) continue;
+        const handled = task.execution!.handledReviews ?? [];
+        const people = pr.changesRequested.filter((r) => !r.bot && handled.includes(r.id) && !pr.reviewRequests.includes(r.author));
+        if (!people.length) continue;
+        const key = JSON.stringify([pr.sha, people.map((r) => r.id)]);
+        const asked = this.askedAgain.get(task.id);
+        if (asked?.key === key && (asked.after === undefined || now() < asked.after)) continue;
+        const logins = people.map((r) => r.author);
+        this.beside(`review:${task.id}`, async () => {
+          // Noted first: the next look at the pull request may still be from before.
+          this.askedAgain.set(task.id, { key });
+          try {
+            await this.deps.forge.requestReview(await this.repositoryOf(project), pr.url, logins);
+          } catch (error) {
+            this.askedAgain.set(task.id, { key, after: now() + CHECK_RETRY_MS });
+            return this.setError(project.id, "review", task.id, `Cannot ask ${logins.join(", ")} for another review: ${message(error)}`);
+          }
+          this.clearErrors(project.id, "review", task.id);
+          if (!this.closing && this.projectNow(project.id)) this.run(project.id, (s, c) => reviewRequested(s, c, task.id, logins));
+        });
+      }
+    }
   }
 
   /** Asks a person about a merge that is blocked for no reason Waypoint can see, as it may never end. */
@@ -1723,8 +1786,10 @@ export class Engine {
     if (verdict === "changes_requested" && url && this.sent.has(url)) {
       throw new Error("The merge has been sent, so the approval can no longer be withdrawn");
     }
+    // A person is asked to merge only once nothing else is waited for.
+    const checkFirst = !!project.settings.checkCommand.trim() || !this.lookedAt(project, task) || !!this.pullRequestToApprove(project, task);
     this.deps.service.execute(projectId, { kind: "agent", session }, (s, c) =>
-      submitReview(s, c, { id: task.id, verdict, findings, direct, checkFirst: !!project.settings.checkCommand.trim() }),
+      submitReview(s, c, { id: task.id, verdict, findings, direct, checkFirst }),
     );
     return `The review of ${task.key} is recorded. End your turn now.`;
   }

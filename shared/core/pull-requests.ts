@@ -137,6 +137,11 @@ export function pullRequestReviewed(state: State, ctx: Context, id: string, revi
   });
 }
 
+/** Notes that people were asked on the forge to look again. */
+export function reviewRequested(state: State, ctx: Context, id: string, logins: string[]): Result {
+  return apply(state, ctx, (draft) => draft.log(id, "pr_review_requested", logins.join(", ")));
+}
+
 /** A closed pull request is open again, so closing it once more is news. */
 export function pullRequestReopened(state: State, ctx: Context, id: string): Result {
   return apply(state, ctx, (draft) => {

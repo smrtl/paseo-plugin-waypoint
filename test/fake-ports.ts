@@ -17,6 +17,8 @@ export class FakeWorld {
   head = "c1";
   merged: { url: string; method: string; sha: string }[] = [];
   deleted: string[] = [];
+  /** Who was asked to review again, by call. */
+  requested: string[][] = [];
   answered: { session: string; requestId: string; allow: boolean; answers?: Record<string, string> }[] = [];
   forgeProblem: string | null = null;
   /** The repository's remote. Null for none. */
@@ -181,6 +183,11 @@ export class FakeWorld {
       this.step("reviewTexts", () => {});
       return new Map(ids.map((id) => [id, `Text of ${id}`]));
     },
+    requestReview: async (_, url, logins) =>
+      this.step("requestReview", () => {
+        this.requested.push(logins);
+        this.prs.get(url)!.reviewRequests = logins;
+      }),
     close: async (_, url) => void (this.prs.get(url)!.state = "closed"),
   };
 
@@ -242,4 +249,5 @@ export const openPullRequest = (url: string, head: string): PullRequest => ({
   checksUnread: false,
   needsReview: false,
   changesRequested: [],
+  reviewRequests: [],
 });

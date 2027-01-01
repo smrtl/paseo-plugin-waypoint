@@ -63,6 +63,8 @@ export interface PullRequest {
   needsReview: boolean;
   /** Reviews that ask for changes and still stand, of people with access to the repository and bots. */
   changesRequested: RequestedChanges[];
+  /** People the forge shows as asked for a review now. */
+  reviewRequests: string[];
 }
 
 export interface RequestedChanges {
@@ -102,6 +104,8 @@ export interface Forge {
    * `handled` are those that were read before.
    */
   reviewTexts(repo: string, url: string, ids: string[], handled: string[]): Promise<Map<string, string>>;
+  /** Asks people who reviewed the pull request to look at it again. */
+  requestReview(repo: string, url: string, logins: string[]): Promise<void>;
   close(repo: string, url: string): Promise<void>;
 }
 

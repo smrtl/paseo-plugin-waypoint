@@ -57,7 +57,7 @@ For each project: how many agents work at once, how many review rounds run befor
 
 Tasks, comments and activity are stored in a SQLite database in the plugin's data directory on the daemon machine.
 
-Task text, comments and review findings, including reviews on GitHub by people with access to the repository and by bots, are sent in prompts to the agent provider you choose, and so is the code the agents read. Waypoint reaches GitHub through your own `gh` and `git` login: it reads pull requests and their reviews, and can merge them, close them when you ask, and delete branches it merged. The agents push the code. For repositories without GitHub, Waypoint pushes only the base branch, to the remote you configured, and runs the check command you set.
+Task text, comments and review findings, including reviews on GitHub by people with access to the repository and by bots, are sent in prompts to the agent provider you choose, and so is the code the agents read. Waypoint reaches GitHub through your own `gh` and `git` login: it reads pull requests and their reviews, asks people who requested changes to review again, and can merge pull requests, close them when you ask, and delete branches it merged. The agents push the code. For repositories without GitHub, Waypoint pushes only the base branch, to the remote you configured, and runs the check command you set.
 
 Agents run with your user's permissions, in the mode their preset sets. Plugins are not sandboxed. The `waypoint` command and its MCP server talk to the plugin over a loopback port protected by a token.
 

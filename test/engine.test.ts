@@ -1265,10 +1265,15 @@ describe("merging", () => {
         await fix(id, developer);
         engine = build();
         for (let i = 0; i < 3; i++) await tick(MINUTE);
-        expect(task(id)).toMatchObject({ status: "in_review", execution: { currentReview: { verdict: "approved" } } });
+        // Nobody is asked to merge before the person has looked again, which they are asked for once.
+        expect(task(id)).toMatchObject({ status: "in_review", attention: null, execution: { currentReview: { verdict: "approved" } } });
         expect(world.merged).toEqual([]);
+        expect(world.requested).toEqual([["ann"]]);
+        expect(service.activity(projectId, id).at(-1)).toMatchObject({ kind: "pr_review_requested", detail: "ann" });
         ask(pr);
         await tick(MINUTE);
+        await tick();
+        if (mode === "manual") expect(task(id).attention).toMatchObject({ reason: "awaiting_merge" });
         expect(world.merged).toHaveLength(mode === "auto" ? 1 : 0);
       });
     }
@@ -1296,6 +1301,42 @@ describe("merging", () => {
       ask(pr, { ...ann, id: "r9" });
       await tick(MINUTE);
       expect(task(id)).toMatchObject({ status: "in_progress", attention: null, execution: { reviewRounds: 0 } });
+    });
+
+    it("takes back the question to merge when an approval turns out to be missing", async () => {
+      const { id, pr } = await approve("manual");
+      await finishTurn(id);
+      expect(task(id).attention).toMatchObject({ reason: "awaiting_merge" });
+      pr.needsReview = true;
+      for (let i = 0; i < 3; i++) await tick(MINUTE);
+      expect(task(id)).toMatchObject({ status: "in_review", attention: null });
+      // Nobody in particular wanted changes.
+      expect(world.requested).toEqual([]);
+    });
+
+    it("asks for another review neither while paused nor before the checks pass, and again after a failure", async () => {
+      const { id, developer, pr } = await approve();
+      ask(pr, ann, robot);
+      await finishTurn(id);
+      await tick(MINUTE);
+      pr.checks = "pending";
+      await fix(id, developer);
+      await tick(MINUTE);
+      engine.pause(projectId);
+      pr.checks = "passed";
+      await tick(MINUTE);
+      expect(world.requested).toEqual([]);
+      world.failures.set("requestReview", "before");
+      engine.start(projectId);
+      await tick(MINUTE);
+      expect(engine.status(projectId).errors[0].message).toContain("Cannot ask ann for another review");
+      world.failures.clear();
+      await tick(MINUTE);
+      expect(world.requested).toEqual([]);
+      await tick(5 * MINUTE);
+      await tick(5 * MINUTE);
+      expect(world.requested).toEqual([["ann"]]);
+      expect(engine.status(projectId).errors).toEqual([]);
     });
 
     it("does not wait for a bot to look again", async () => {
@@ -1970,19 +2011,19 @@ describe("what GitHub says about reviews", () => {
     reviewState({ reviewDecision, latestOpinionatedReviews: { nodes } });
 
   it("waits for a person who wants changes, or for a required approval", () => {
-    expect(state(null, review())).toEqual({ needsReview: true, changesRequested: [{ id: "r1", author: "ann", bot: false }] });
-    expect(state("REVIEW_REQUIRED")).toEqual({ needsReview: true, changesRequested: [] });
-    expect(state("APPROVED", review({ state: "APPROVED" }))).toEqual({ needsReview: false, changesRequested: [] });
-    expect(state(null, review({ state: "DISMISSED" }))).toEqual({ needsReview: false, changesRequested: [] });
+    expect(state(null, review())).toMatchObject({ needsReview: true, changesRequested: [{ id: "r1", author: "ann", bot: false }] });
+    expect(state("REVIEW_REQUIRED")).toMatchObject({ needsReview: true, changesRequested: [] });
+    expect(state("APPROVED", review({ state: "APPROVED" }))).toMatchObject({ needsReview: false, changesRequested: [] });
+    expect(state(null, review({ state: "DISMISSED" }))).toMatchObject({ needsReview: false, changesRequested: [] });
   });
 
   it("takes changes from bots without waiting for them, and nothing from people without access", () => {
     const robot = review({ authorAssociation: "NONE", author: { login: "robot", __typename: "Bot" } });
     // GitHub's decision is the same for a bot as for a person.
     for (const decision of [null, "CHANGES_REQUESTED"] as const) {
-      expect(state(decision, robot)).toEqual({ needsReview: false, changesRequested: [{ id: "r1", author: "robot", bot: true }] });
+      expect(state(decision, robot)).toMatchObject({ needsReview: false, changesRequested: [{ id: "r1", author: "robot", bot: true }] });
       for (const patch of [{ authorAssociation: "CONTRIBUTOR" }, { authorAssociation: "NONE" }, { author: null }]) {
-        expect(state(decision, review(patch))).toEqual({ needsReview: false, changesRequested: [] });
+        expect(state(decision, review(patch))).toMatchObject({ needsReview: false, changesRequested: [] });
       }
     }
   });

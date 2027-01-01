@@ -101,6 +101,7 @@ interface Reviews {
   latestOpinionatedReviews?: { nodes: ({ id: string; state: string } & By)[] } | null;
   /** The same, of people who can write to the repository. */
   writers?: { nodes: { author: Author }[] } | null;
+  reviewRequests?: { nodes: { requestedReviewer: { login?: string } | null }[] } | null;
 }
 
 const isBot = (author: Author) => author?.__typename === "Bot";
@@ -116,13 +117,14 @@ function trust(writers: Reviews["writers"]): (by: By) => boolean {
     !!author && (isBot(author) || logins.has(author.login) || ["OWNER", "MEMBER", "COLLABORATOR"].includes(authorAssociation));
 }
 
-export function reviewState(pr: Reviews): Pick<PullRequest, "needsReview" | "changesRequested"> {
+export function reviewState(pr: Reviews): Pick<PullRequest, "needsReview" | "changesRequested" | "reviewRequests"> {
   const changesRequested: RequestedChanges[] = (pr.latestOpinionatedReviews?.nodes ?? [])
     .filter((r) => r.state === "CHANGES_REQUESTED")
     .filter(trust(pr.writers))
     .map((r) => ({ id: r.id, author: r.author!.login, bot: isBot(r.author) }));
   return {
     changesRequested,
+    reviewRequests: (pr.reviewRequests?.nodes ?? []).flatMap((r) => r.requestedReviewer?.login ?? []),
     // A person who wants changes is waited for, also where the repository does not require it. The
     // decision CHANGES_REQUESTED does not say so much: it may be that of a bot, which may never look
     // again, or of a stranger. Where that blocks the merge, a person is asked after a while.
@@ -132,6 +134,7 @@ export function reviewState(pr: Reviews): Pick<PullRequest, "needsReview" | "cha
 
 const WRITERS = "writers: latestOpinionatedReviews(last: 50, writersOnly: true) { nodes { author { login __typename } } }";
 const REVIEW_FIELDS = `reviewDecision ${WRITERS}
+  reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
   latestOpinionatedReviews(last: 50) { nodes { id state authorAssociation author { login __typename } } }`;
 
 const TEXTS_QUERY = `query($url: URI!, $after: String) { resource(url: $url) { ... on PullRequest {
@@ -403,6 +406,13 @@ export function githubForge(): Forge {
         if (text !== null) texts.set(id, text);
       }
       return texts;
+    },
+    async requestReview(repo, url, logins) {
+      const { host, pathname } = new URL(requireUrl(url));
+      const [, owner, name, number] = /^\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(pathname) ?? [];
+      if (!number) throw new Error("This is not the URL of a pull request on GitHub");
+      const path = `repos/${owner}/${name}/pulls/${number}/requested_reviewers`;
+      await run("gh", ["api", "--method", "POST", "--hostname", host, path, ...logins.flatMap((l) => ["-f", `reviewers[]=${l}`])], repo);
     },
     async headOf(directory) {
       return git(directory, "rev-parse", "HEAD");
