@@ -525,6 +525,7 @@ function Tasks(props: {
     ? {
         projects: scoped,
         closed: display.closedLanes,
+        loading,
         narrowed: !!search.hits || activeOf(filtersFor(filters, "board")).length > 0,
         onToggle: (id: string) =>
           choose({ closedLanes: display.closedLanes.includes(id) ? display.closedLanes.filter((c) => c !== id) : [...display.closedLanes, id] }),
@@ -703,8 +704,13 @@ function NewTask(props: {
   const [title, setTitle] = useState("");
   const [priority, setPriority] = useState<Priority>("medium");
   const [status, setStatus] = useState(props.status);
-  const [chosen, setProject] = useState(projects.length === 1 ? projects[0].id : "");
-  const project = props.project ?? chosen;
+  const [chosen, setProject] = useState("");
+  // Only one that is shown: the drop-down can be changed while the form is open.
+  const among = (id: string | undefined) => projects.find((p) => p.id === id);
+  const fixed = among(props.project);
+  const project = (fixed ?? among(chosen) ?? (projects.length === 1 ? projects[0] : undefined))?.id ?? "";
+  // Asked again with the form open, as by a lane's +, for another status or project.
+  useEffect(() => setStatus(props.status), [props.status, props.project]);
 
   async function create(thenEdit: boolean) {
     const made = (await act("task.create", { project, title, priority, status })) as { id: string } | undefined;
@@ -716,8 +722,8 @@ function NewTask(props: {
     <View style={{ gap: 8, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
       <Field theme={theme} label="What needs doing?" onChange={setTitle} onSubmit={() => ready && create(false)} />
       <View style={[row, { gap: 16 }]}>
-        {props.project ? (
-          <Text style={styles(theme).muted}>{projects.find((p) => p.id === props.project)?.name}</Text>
+        {fixed ? (
+          <Text style={styles(theme).muted}>{fixed.name}</Text>
         ) : projects.length > 1 ? (
           <Dropdown theme={theme} label="Choose a project" value={project} options={projects.map((p) => ({ value: p.id, label: p.name }))} onChange={setProject} />
         ) : null}

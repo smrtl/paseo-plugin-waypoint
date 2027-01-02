@@ -42,6 +42,8 @@ export interface Lanes {
   closed: string[];
   /** Whether filters or a search leave tasks out. */
   narrowed: boolean;
+  /** Some tasks are still to come. */
+  loading: boolean;
   onToggle(project: string): void;
   onNewTodo(project: string): void;
 }
@@ -103,8 +105,9 @@ function Zone(props: { theme: PluginTheme; status: Status; zone: DropZone; over:
   const band = props.band;
   // Scrolled all but out of view, there is nothing to say it in.
   const worded = !band || band.height >= 40;
-  // Closer together where there is little height.
+  // Closer together where there is little height, and in a short lane without the icon.
   const tight = !!band && band.height < 160;
+  const short = !!band && band.height < 140;
   return (
     <View style={[fill, { pointerEvents: "none" }]}>
       {/* Pushes the cards back, so that the words can be read over them. */}
@@ -130,7 +133,7 @@ function Zone(props: { theme: PluginTheme; status: Status; zone: DropZone; over:
           ]}
         >
           <View style={{ flex: low ? 2 : 1 }} />
-          <Icon name={icon} size={24} color={color} />
+          {short ? null : <Icon name={icon} size={24} color={color} />}
           <Text style={[text, { fontWeight: "600", textAlign: "center" }]}>{title}</Text>
           {zone.lines.map((line) => (
             <Text key={line} style={[muted, { color: theme.colors.foreground, textAlign: "center" }]}>
@@ -176,16 +179,18 @@ export function Board(props: Props & { lanes?: Lanes }) {
     // Once the room to scroll into has been laid out.
     const frame = requestAnimationFrame(() => {
       const { x, y } = scrolled.current;
+      // Where another scroller goes down, this one has nowhere to.
+      const down = pinned ? y : 0;
       if (!covered) {
         const most = across - room;
-        if (x > Math.max(0, most)) scroller.current?.scrollTo({ x: Math.max(0, most), y });
+        if (x > Math.max(0, most)) scroller.current?.scrollTo({ x: Math.max(0, most), y: down });
         return;
       }
       if (at.current < 0) return;
       const left = at.current * (width + GAP);
       // Far enough to clear the panel, without pushing the column's own left side out of view.
       const to = Math.min(left, Math.max(x, left + width + GAP - visible));
-      if (to !== x) scroller.current?.scrollTo({ x: to, y });
+      if (to !== x) scroller.current?.scrollTo({ x: to, y: down });
     });
     return () => cancelAnimationFrame(frame);
     // Only for a task that was just opened: it must not scroll again as tasks change.
@@ -195,6 +200,10 @@ export function Board(props: Props & { lanes?: Lanes }) {
     const frame = requestAnimationFrame(() => setScrollBar(scrollBarWidth(scroller.current)));
     return () => cancelAnimationFrame(frame);
   });
+  // Without lanes nothing goes down, and lanes shown again start at the top.
+  useEffect(() => {
+    if (!lanes) scrolled.current.y = 0;
+  }, [!!lanes]);
   const asked = confirm ? confirmation(confirm.task, confirm.to) : null;
 
   // Measured as the drag starts, before anything can move the columns.
@@ -224,28 +233,48 @@ export function Board(props: Props & { lanes?: Lanes }) {
   }
   const dragged = ghost ? (tasks.find((t) => t.id === ghost.task.id) ?? ghost.task) : null;
 
+  /** The lane of the held card. */
+  const holding = useRef("");
+  /** Takes the place of what was measured before, and says so if it differs. */
+  function measureCells(changed?: () => void) {
+    const next: [Status, Box][] = [];
+    const found = shown.flatMap((to) => {
+      const view = cells.current.get(`${holding.current} ${to}`);
+      return view ? [[to, view] as const] : [];
+    });
+    for (const [to, view] of found) {
+      view.measureInWindow((left, top, width, height) => {
+        // Without lanes the columns take the height there is, and only the side counts.
+        next.push([to, lanes ? { left, right: left + width, top, bottom: top + height } : { ...EVERYWHERE, left, right: left + width }]);
+        if (next.length < found.length) return;
+        // By how far the board was scrolled when these were true.
+        const at = { ...scrolled.current };
+        const moved = JSON.stringify(next) !== JSON.stringify(bounds.current);
+        bounds.current = next;
+        from.current = at;
+        if (moved) changed?.();
+      });
+    }
+  }
+  // Tasks can change while a card is held, which moves the lanes under it.
+  useEffect(() => {
+    if (held.current && lanes && ghost) measureCells(() => redraw((n) => n + 1));
+  }, [tasks.map((t) => `${t.id} ${t.status}`).join()]);
+
   function start(task: Item, card: View | null) {
     held.current = true;
     offset.setValue({ x: 0, y: 0 });
     pointer.current = { x: -Infinity, y: -Infinity };
-    const lane = lanes ? task.project.id : "";
-    from.current = { ...scrolled.current };
+    holding.current = lanes ? task.project.id : "";
     bounds.current = [];
-    for (const to of shown) {
-      cells.current.get(`${lane} ${to}`)?.measureInWindow((left, top, width, height) =>
-        bounds.current.push([
-          to,
-          // Without lanes the columns take the height there is, and only the side counts.
-          lanes ? { left, right: left + width, top, bottom: top + height } : { ...EVERYWHERE, left, right: left + width },
-        ]),
-      );
-    }
+    measureCells();
     let below = -Infinity;
     if (lanes) headers.current?.measureInWindow((_, top, __, height) => (below = top + height));
     card?.measureInWindow((x, y, width, height) =>
       board.current?.measureInWindow((left, top, _, boardHeight) => {
         view.current = {
           ...EVERYWHERE,
+          left,
           right: covered ? left + visible : Infinity,
           ...(lanes ? { top: below, bottom: top + boardHeight } : null),
         };
@@ -460,7 +489,7 @@ export function Board(props: Props & { lanes?: Lanes }) {
         >
           {laneRows.map(lane)}
           {/* A search without a match is said above the board. */}
-          {!laneRows.length && !props.searching ? <Text style={muted}>No task matches the filters</Text> : null}
+          {!laneRows.length && !lanes!.loading && !props.searching ? <Text style={muted}>No task matches the filters</Text> : null}
         </Body>
       </View>
     );
