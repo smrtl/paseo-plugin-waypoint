@@ -6,7 +6,7 @@ import { batchQuery, isUnreachable, readBatch, readiness, reviewState, reviewTex
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { createDispatcher } from "../server/surfaces/handlers";
-import { answer, detach, flag, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
+import { answer, detach, flag, forceDone, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
 import { recordFailure } from "../shared/core/engine";
 import { Unreachable } from "../shared/core/engine-ports";
 import type { Settings, Task } from "../shared/core/model";
@@ -2017,6 +2017,42 @@ describe("checks and reviews of a pull request", () => {
     expect(status(id)).toMatchObject({ checks: "passed", review: "approved" });
 
     run((s, c) => setStatus(s, c, { id, to: "backlog", surface: "ui" }));
+    expect(status(id)).toBeNull();
+  });
+
+  it("shows them in review, also in what the app is given", async () => {
+    const id = add("One");
+    await tick();
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await tick(MINUTE);
+    expect(task(id).status).toBe("in_review");
+    const call = createDispatcher(service, engine);
+    await expect(call("task.get", { key: task(id).key }, { surface: "ui", actor: person, host: {} as never })).resolves.toMatchObject({
+      pr: { checks: "passed", counts: { passed: 1 }, failing: [], review: null },
+    });
+  });
+
+  it.each(["done", "cancelled"] as const)("shows none for a task that is %s", async (to) => {
+    const id = add("One");
+    await tick();
+    await openPr(id);
+    await tick(MINUTE);
+    expect(status(id)).not.toBeNull();
+    // The pull request is still open, and was read.
+    run((s, c) => (to === "done" ? forceDone(s, c, { id, surface: "ui", closePr: false }) : setStatus(s, c, { id, to, surface: "ui" })));
+    expect(task(id).status).toBe(to);
+    expect(status(id)).toBeNull();
+  });
+
+  it("shows none where work is merged without a pull request", async () => {
+    const id = add("One");
+    await tick();
+    await openPr(id);
+    await tick(MINUTE);
+    expect(status(id)).not.toBeNull();
+    settings({ forge: "local" });
+    expect(task(id).status).toBe("in_progress");
     expect(status(id)).toBeNull();
   });
 });
