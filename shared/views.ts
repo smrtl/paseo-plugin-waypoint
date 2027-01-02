@@ -115,6 +115,8 @@ export interface SessionTask {
 export interface ChangeNotice {
   projectId: string;
   taskIds: string[];
+  /** Nothing else changed. Absent from older versions, which did not tell. */
+  tasksOnly?: boolean;
 }
 
 export interface EngineStatus {

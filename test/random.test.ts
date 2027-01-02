@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { answer, detach, flag, forceDone, retry, sendBackToRework, setStatus } from "../shared/core/manual";
+import { holdsTask } from "../shared/core/lifecycle";
 import type { Task } from "../shared/core/model";
 import { Service, type Command } from "../shared/core/service";
 import { createTask } from "../shared/core/tasks";
@@ -39,6 +40,8 @@ const logged: string[] = [];
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "waypoint-random-"));
   logged.length = 0;
+  // The spread of the waits between tries, or a seed would not replay.
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
   vi.spyOn(console, "error").mockImplementation((...args) => void logged.push(args.join(" ")));
 });
 
@@ -69,22 +72,48 @@ async function simulate(seed: number) {
       }
     }
   };
+  // Paseo and GitHub take their time over some calls, before or after doing what was asked.
+  const late: (() => void)[] = [];
+  let slow = true;
+  const wait = () => (slow && rng.chance(0.15) ? new Promise<void>((resolve) => late.push(resolve)) : undefined);
+  const slowly = async <T>(work: () => Promise<T>) => {
+    await wait();
+    return work().finally(wait);
+  };
   const { start, send } = world.ports.runtime;
-  world.ports.runtime.start = async (input) => {
-    alone(input.workspace, input.session);
-    return start(input);
-  };
-  world.ports.runtime.send = async (session, text) => {
-    alone(world.agents.get(session)?.workspace ?? "", session);
-    return send(session, text);
-  };
+  world.ports.runtime.start = (input) =>
+    slowly(async () => {
+      alone(input.workspace, input.session);
+      // It may have been lost by then, and Paseo makes no agent without one.
+      if (world.spaces.get(input.workspace)?.archived) throw new Error("start failed");
+      return start(input);
+    });
+  world.ports.runtime.send = (session, text) =>
+    slowly(async () => {
+      alone(world.agents.get(session)?.workspace ?? "", session);
+      // It may have vanished by then.
+      if (!world.agents.has(session)) throw new Error("send failed");
+      return send(session, text);
+    });
+  const { create, archive } = world.ports.workspaces;
+  world.ports.workspaces.create = (input) => slowly(() => create(input));
+  world.ports.workspaces.archive = (id) =>
+    slowly(async () => {
+      if (tasks().some((t) => t.execution?.attachment?.workspace === id)) violations.push(`archived ${id}, which is in use`);
+      return archive(id);
+    });
   let byHand = false;
   const { merge } = world.ports.forge;
   world.ports.forge.merge = async (repo, url, method, sha) => {
     // Only a person may merge commits that no reviewer approved.
     if (!byHand && !reviewed.has(`${url} ${sha}`)) violations.push(`merged ${sha} of ${url} unreviewed`);
-    if (!byHand && service.getProject(projectId).automation !== "running") violations.push(`merged ${url} while paused`);
-    return merge(repo, url, method, sha);
+    const owner = tasks().find((t) => t.execution?.prUrl === url);
+    if (!byHand && owner && service.getProject(projectOf(owner)).automation !== "running") violations.push(`merged ${url} while paused`);
+    return slowly(async () => {
+      await merge(repo, url, method, sha);
+      const of = tasks().find((t) => t.execution?.prUrl === url);
+      if (of?.execution?.currentReview?.verdict !== "approved") violations.push(`merged ${url}, whose task had moved on`);
+    });
   };
 
   const build = () => {
@@ -98,21 +127,26 @@ async function simulate(seed: number) {
     });
   };
   build();
-  const projectId = service!.createProject(person, { paseoProjectId: "p", name: "P", prefix: "PRJ" }).id;
+  // They share the host's agents, so what goes on in one must not keep the other from working.
+  const projects = ["PRJ", "TWO"].map((prefix) => service!.createProject(person, { paseoProjectId: prefix, name: prefix, prefix }).id);
   service!.updatePreset(person, "Developer", { provider: "claude/m" });
   service!.updatePreset(person, "Reviewer", { provider: "claude/r" });
-  service!.updateProject(person, projectId, {
-    settings: {
-      maxAgents: 1 + rng.below(3),
-      maxRounds: 1 + rng.below(3),
-      mergeMode: rng.pick(["manual", "auto"]),
-      fixFindings: rng.pick(["never", "first_review", "while_rounds_left"]),
-    },
-  });
-  engine!.start(projectId);
+  service!.updateGlobalSettings(person, { maxAgents: 1 + rng.below(4) });
+  for (const id of projects) {
+    service!.updateProject(person, id, {
+      settings: {
+        maxAgents: 1 + rng.below(3),
+        maxRounds: 1 + rng.below(3),
+        mergeMode: rng.pick(["manual", "auto"]),
+        fixFindings: rng.pick(["never", "first_review", "while_rounds_left"]),
+      },
+    });
+    engine!.start(id);
+  }
 
-  const tasks = () => service.listTasks(projectId);
-  const run = (command: Command<object>) => service.execute(projectId, person, command);
+  const tasks = () => projects.flatMap((id) => service.listTasks(id));
+  const projectOf = (task: Task) => projects.find((id) => service.listTasks(id).some((t) => t.id === task.id))!;
+  const run = (id: string, command: Command<object>) => service.execute(service.resolve(id).projectId, person, command);
   const prOf = (task: Task) => (task.execution?.prUrl ? world.prs.get(task.execution.prUrl) : undefined);
   const taskOf = (session: string) => tasks().find((t) => t.execution?.attachment?.session === session);
   const note = (text: string) => trace.push(text);
@@ -174,12 +208,30 @@ async function simulate(seed: number) {
     for (const go of world.held.splice(0)) go();
     await settle();
   };
+  /** Lets the slow calls finish, and those that come of them. */
+  const answerCalls = async () => {
+    while (late.length) {
+      for (const go of late.splice(0)) go();
+      await settle();
+    }
+  };
+  /** For what waits for a slow call itself. */
+  const seeThrough = async (work: Promise<unknown>) => {
+    let over = false;
+    const ended = work.finally(() => (over = true));
+    ended.catch(() => undefined);
+    while (!over) {
+      await settle();
+      await answerCalls();
+    }
+    return ended;
+  };
 
   const tick = async (after: number) => {
     clock += after;
     await engine.tick();
     await settle();
-    if (!world.held.length) await engine.polled();
+    if (!world.held.length && !late.length) await engine.polled();
   };
 
   const events: [weight: number, run: () => unknown][] = [
@@ -187,8 +239,8 @@ async function simulate(seed: number) {
     [
       8,
       async () => {
-        if (tasks().length >= 8) return;
-        await attempt("add a task", () => run((s, c) => createTask(s, c, { title: "t", status: "todo" })));
+        if (tasks().length >= 10) return;
+        await attempt("add a task", () => service.execute(rng.pick(projects), person, (s, c) => createTask(s, c, { title: "t", status: "todo" })));
       },
     ],
     [
@@ -251,25 +303,27 @@ async function simulate(seed: number) {
           "allow",
         ]);
         await attempt(`person: ${action} ${task.key} (${task.status})`, async () => {
-          if (action === "answer") run((s, c) => answer(s, c, id, "go on"));
-          if (action === "retry") run((s, c) => retry(s, c, id));
-          if (action === "rework") run((s, c) => sendBackToRework(s, c, id, "again"));
+          // As every surface does.
+          if (!["retry", "flag", "detach", "merge now", "run", "allow"].includes(action)) engine.refuseOnceSent(id);
+          if (action === "answer") run(id, (s, c) => answer(s, c, id, "go on"));
+          if (action === "retry") run(id, (s, c) => retry(s, c, id));
+          if (action === "rework") run(id, (s, c) => sendBackToRework(s, c, id, "again"));
           if (action === "todo" || action === "backlog" || action === "in_progress" || action === "in_review") {
-            run((s, c) => setStatus(s, c, { id, to: action, surface: "ui" }));
+            run(id, (s, c) => setStatus(s, c, { id, to: action, surface: "ui" }));
           }
           // Rarely, or there would be little left to watch.
           if (action === "cancel" && rng.chance(0.3)) {
-            run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui" }));
+            run(id, (s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui" }));
           }
-          if (action === "flag") run((s, c) => flag(s, c, id, "look"));
-          if (action === "detach") run((s, c) => detach(s, c, id));
+          if (action === "flag") run(id, (s, c) => flag(s, c, id, "look"));
+          if (action === "detach") run(id, (s, c) => detach(s, c, id));
           if (action === "force done" && rng.chance(0.2)) {
-            run((s, c) => forceDone(s, c, { id, surface: "ui", closePr: rng.chance(0.5) }));
+            run(id, (s, c) => forceDone(s, c, { id, surface: "ui", closePr: rng.chance(0.5) }));
           }
-          if (action === "run") await engine.runNow(id);
+          if (action === "run") await seeThrough(engine.runNow(id));
           if (action === "merge now") {
             byHand = true;
-            await engine.mergeNow(id).finally(() => (byHand = false));
+            await seeThrough(engine.mergeNow(id)).finally(() => (byHand = false));
           }
           const asked = world.agents.get(task.execution?.attachment?.session ?? "")?.permission;
           if (action === "allow" && asked) await engine.answerPermission(id, asked.id, true);
@@ -319,12 +373,41 @@ async function simulate(seed: number) {
       },
     ],
     [
+      10,
+      async () => {
+        if (!late.length) return;
+        note("slow calls finish");
+        await answerCalls();
+      },
+    ],
+    [
+      4,
+      async () => {
+        note("everything settles");
+        await answerPolls();
+        await answerCalls();
+        slow = false;
+        await tick(1000);
+        await tick(1000);
+        slow = true;
+        for (const id of projects) {
+          const { automation } = service.getProject(id);
+          for (const task of service.listTasks(id)) {
+            const attachment = task.execution?.attachment;
+            const idle = automation === "paused" && !attachment?.byHand && attachment?.provisioned === false && !attachment.parked;
+            if (idle && !task.attention && holdsTask(task)) violations.push(`${task.key} holds a slot while paused, and has no agent`);
+          }
+        }
+      },
+    ],
+    [
       4,
       async () => {
         note("restart");
         // What was on its way reaches an engine that has shut down.
-        await engine.idle();
+        await seeThrough(engine.idle());
         await answerPolls();
+        await answerCalls();
         build();
       },
     ],
@@ -332,8 +415,9 @@ async function simulate(seed: number) {
       3,
       () => {
         const action = rng.pick(["start", "start", "pause", "stop"] as const);
-        note(`automation: ${action}`);
-        engine[action](projectId);
+        const id = rng.pick(projects);
+        note(`automation of ${service.getProject(id).prefix}: ${action}`);
+        engine[action](id);
       },
     ],
     [
@@ -359,7 +443,7 @@ async function simulate(seed: number) {
         violations.push(`${task.key} waits for a merge without an approval`);
       }
       if (task.status === "done" && task.execution?.prUrl && prOf(task)!.state !== "merged") {
-        const forced = service.activity(projectId, task.id).some((a) => a.kind === "manual_override");
+        const forced = service.activity(projectOf(task), task.id).some((a) => a.kind === "manual_override");
         if (!forced) violations.push(`${task.key} is done without a merge`);
       }
     }
@@ -380,29 +464,41 @@ async function simulate(seed: number) {
   note("--- recovery");
   world.failures.clear();
   world.holds = null;
+  slow = false;
   await answerPolls();
-  engine!.start(projectId);
-  const open = () => tasks().filter((t) => t.status !== "done" && t.status !== "cancelled");
-  for (let round = 0; round < 150 && open().length && !violations.length; round++) {
+  await answerCalls();
+  const unfinished = (id: string) => service.listTasks(id).filter((t) => t.status !== "done" && t.status !== "cancelled");
+  const open = () => projects.flatMap(unfinished);
+  // Sometimes the other project stays as it is, maybe paused, until this one is through.
+  const [first, second] = projects;
+  engine!.start(first);
+  let waits = rng.chance(0.5);
+  if (!waits) engine!.start(second);
+  for (let round = 0; round < 200 && open().length && !violations.length; round++) {
+    if (waits && round >= 100 && unfinished(first).length) break;
+    if (waits && !unfinished(first).length) {
+      waits = false;
+      engine!.start(second);
+    }
     for (const pr of world.prs.values()) Object.assign(pr, { conflict: false, checks: "passed", blocked: false, behind: false, needsReview: false, changesRequested: [] });
     for (const task of open()) {
       const id = task.id;
-      if (task.status === "backlog") run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+      if (task.status === "backlog") run(id, (s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
       const reason = task.attention?.reason;
       if (!reason) continue;
       await attempt(`recover ${task.key} from ${reason}`, async () => {
         const pr = prOf(task);
         if (reason === "awaiting_merge") {
           byHand = true;
-          await engine.mergeNow(id).finally(() => (byHand = false));
+          await seeThrough(engine.mergeNow(id)).finally(() => (byHand = false));
         } else if (reason === "permission") {
           const agent = world.agents.get(task.execution!.attachment!.session);
           if (agent) agent.permission = null;
         } else if (reason === "question" || reason === "max_rounds") {
-          run((s, c) => answer(s, c, id, "go on"));
+          run(id, (s, c) => answer(s, c, id, "go on"));
         } else {
           if (pr?.state === "closed") pr.state = "open";
-          run((s, c) => retry(s, c, id));
+          run(id, (s, c) => retry(s, c, id));
         }
       });
     }
@@ -423,7 +519,7 @@ async function simulate(seed: number) {
     (t) =>
       `${t.key} ${t.status} ${t.attention?.reason} ${t.execution?.attachment?.role} ${JSON.stringify(t.execution?.currentReview)} pr=${JSON.stringify(prOf(t))} seen=${world.agents.get(t.execution?.attachment?.session ?? "")?.state}`,
   );
-  expect(stuck, `${report()}\n${JSON.stringify(engine!.status(projectId).errors)}`).toEqual([]);
+  expect(stuck, `${report()}\n${JSON.stringify(projects.map((id) => engine!.status(id).errors))}`).toEqual([]);
   // Errors from injected failures are expected; a refused command inside the engine is not.
   const unexpected = logged.filter((line) => !/ failed$|no longer|not ended its turn/.test(line));
   expect(unexpected, report()).toEqual([]);

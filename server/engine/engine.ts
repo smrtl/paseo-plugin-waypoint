@@ -29,6 +29,7 @@ import {
   type PermissionRequest,
 } from "../../shared/core/engine";
 import { NeedsPerson, Unreachable, type AgentRuntime, type Forge, type FormerWorkspace, type Git, type PrStatus, type PullRequest, type Workspaces } from "../../shared/core/engine-ports";
+import { DomainError } from "../../shared/core/change";
 import { requestInput, requestReview, submitReview } from "../../shared/core/agents";
 import { holdsTask, isClosed, wantedRole } from "../../shared/core/lifecycle";
 import { setStatus } from "../../shared/core/manual";
@@ -48,6 +49,8 @@ const PR_RETRY_MS = 10 * 60_000;
 /** How long a merge that was sent is waited for, looking at every pass, before it can be sent again. */
 const MERGE_SENT_MS = 5 * 60_000;
 const CHECK_FORGE_MS = 60_000;
+/** How long a pass goes by what was last seen of a repository. Each look starts about ten processes. */
+const REPO_MS = 60_000;
 /** The waits before cleaning up is tried again, after which it is given up. */
 const CLEANUP_RETRIES = [60_000, 300_000, 900_000];
 /** How often to see whether a person has dealt with what was given up. */
@@ -61,6 +64,7 @@ const BLOCKED_MS = 30 * 60_000;
 const UNREAD = "`gh` may not read the checks of this pull request, and GitHub does not allow the merge yet or says a check has not passed. Look at the pull request, and give the login on this machine access to checks.";
 const BLOCKED =
   "GitHub does not allow the merge, though no check has failed. A required check may never have reported or gone stale, a conversation may be unresolved, a bot may still ask for changes, or the pull request may be a draft. Look at the pull request.";
+const MERGE_SENT = "The merge has been sent already";
 const CHECK_UNABLE = "Approved, but the check command cannot run";
 /** What stands for the pull request of a branch that is merged without one. */
 const BRANCH_REF = "branch:";
@@ -128,6 +132,13 @@ const WORK = new Set<Action["type"]>(["start", "resume", "review", "rework", "nu
 /** What `decide` asks for only while an agent is free. */
 const FILL = new Set<Action["type"]>(["resume", "review", "rework", "provision", "lost"]);
 
+/** No workspace was made for its agent yet, or none is known. */
+const unmade = (task: Task) => (task.execution?.attachment ? task.execution.attachment.provisioned === false : true);
+
+/** Waits for a workspace to be made, and for a slot. */
+const needsSpace = (task: Task) =>
+  unmade(task) && (task.execution?.attachment ? !!task.execution.attachment.parked : task.status === "todo" || !!wantedRole(task));
+
 /** The preset an agent was started with, as it is now. */
 const presetOf = (used: PresetSnapshot, presets: Preset[]) =>
   presets.find((p) => (used.id ? p.id === used.id : p.name === used.name));
@@ -170,9 +181,21 @@ export class Engine {
   private readonly tries = new Map<string, { count: number; after: number }>();
   /** Work on the forge under way, by `effectKey`. Passes do not wait for it, as for polls. */
   private readonly cleaning = new Map<string, Promise<void>>();
+  /** Making an agent or sending to one, under way, by task. Paseo may take any time over it, so no pass waits. */
+  private readonly busy = new Map<string, Promise<void>>();
+  /** Tasks that were busy since the last observation began, of whose agents it may have seen what was before. */
+  private unseen = new Set<string>();
+  /** The last one in line to change each project's repository. */
+  private readonly lines = new Map<string, Promise<unknown>>();
+  /** Tasks whose workspace is being made, or looked for, by the project they are in. */
+  private readonly making = new Map<string, string>();
+  /** The automatic merges under way in each project. Passes do not wait for them either. */
+  private readonly mergers = new Map<string, Promise<void>>();
   /** Effects given up, by `effectKey`, and when to look again whether they still matter. */
   private readonly left = new Map<string, { given: PendingEffect; after: number }>();
   private readonly repos = new Map<string, Seen>();
+  /** When each project's repository was last looked at without trouble, and under which settings. */
+  private readonly repoLooks = new Map<string, { key: string; at: number }>();
   /** By task. */
   private readonly checks = new Map<string, Checked>();
   private readonly checking = new Map<string, Promise<void>>();
@@ -183,6 +206,8 @@ export class Engine {
   private readonly starting = new Set<string>();
   /** How often each project was stopped, to notice it after a wait. */
   private readonly stops = new Map<string, number>();
+  /** Running projects that no agent was free for when last looked at. */
+  private readonly full = new Set<string>();
   private lastTick: number | null = null;
   private current: Promise<void> | null = null;
   private again = false;
@@ -209,20 +234,48 @@ export class Engine {
   }
 
   /**
-   * For shutdown: resolves when no pass is running. Polls and effects on the forge are not waited
-   * for, as one may hang; none is started any more, and those running leave their results alone.
+   * For shutdown: resolves when no pass and no merge is running. The rest that runs beside a pass is
+   * not waited for, as it may hang; none is started any more, and what runs leaves its results alone.
+   * What was being made is recorded, and asked for again under the same name after the next start.
    */
   async idle(): Promise<void> {
     this.closing = true;
     this.again = false;
     await this.current?.catch(() => undefined);
+    await Promise.all(this.mergers.values());
   }
 
-  /** Resolves when no poll and no effect on the forge is running. */
+  /** Resolves when nothing that passes do not wait for is running. */
   async polled(): Promise<void> {
-    while (this.polls.size || this.cleaning.size || this.checking.size) {
-      await Promise.all([...this.polls.values(), ...this.cleaning.values(), ...this.checking.values()]);
+    const beside = [this.polls, this.cleaning, this.checking, this.busy, this.mergers];
+    while (beside.some((running) => running.size)) {
+      await Promise.all(beside.flatMap((running) => [...running.values()]));
     }
+  }
+
+  /** Does work with a task's agent without the pass waiting for it, after what is under way for it already. */
+  private launch(projectId: string, taskId: string, work: () => Promise<void>): void {
+    if (this.closing) return;
+    const before = this.busy.get(taskId);
+    const running = (async () => {
+      await before;
+      if (!this.closing) await work();
+    })()
+      .catch((error) => {
+        if (!this.closing) this.setError(projectId, "action", taskId, message(error));
+      })
+      .finally(() => {
+        if (this.busy.get(taskId) === running) this.busy.delete(taskId);
+      });
+    this.busy.set(taskId, running);
+    this.unseen.add(taskId);
+  }
+
+  /** Lets one at a time change a project's repository, as git locks it. */
+  private inLine<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+    const running = (this.lines.get(projectId) ?? Promise.resolve()).then(work);
+    this.lines.set(projectId, running.catch(() => undefined));
+    return running;
   }
 
   private async pass(): Promise<void> {
@@ -234,7 +287,7 @@ export class Engine {
     await this.observe();
     await this.runChecks();
     this.watchBlocked();
-    await this.mergeApproved();
+    this.mergeApproved();
     this.waitForPeople();
 
     for (const project of service.listProjects()) {
@@ -291,6 +344,11 @@ export class Engine {
     return execution?.branch ? `${BRANCH_REF}${task.id}` : null;
   }
 
+  /** The settings that what is seen of a repository depends on. */
+  private repoKey(project: ProjectRecord): string {
+    return JSON.stringify([project.paseoProjectId, project.settings.baseBranch, project.settings.forge]);
+  }
+
   private async lookAtRepository(project: ProjectRecord): Promise<void> {
     try {
       const { git } = this.deps;
@@ -315,17 +373,22 @@ export class Engine {
       }
       const tracked = remote && base ? await git.tracked(repo, base, remote.name) : null;
       this.repos.set(project.id, { detected, remote: remote?.name ?? null, host: remote?.host ?? null, base, tracked });
+      // A remote that is missing is looked for again at once, as adding it is what a person is asked to do.
+      if (remote || route === "local") this.repoLooks.set(project.id, { key: this.repoKey(project), at: this.deps.now() });
+      else this.repoLooks.delete(project.id);
       this.clearErrors(project.id, "repository", project.id);
     } catch (error) {
+      this.repoLooks.delete(project.id);
       // What was seen before still holds. Without that, this is reported by what needs the repository.
       if (this.repos.has(project.id)) this.setError(project.id, "repository", project.id, message(error));
     }
   }
 
   private async lookAtRepositories(): Promise<void> {
-    const { service } = this.deps;
+    const { service, now } = this.deps;
     for (const project of service.listProjects()) {
-      await this.lookAtRepository(project);
+      const last = this.repoLooks.get(project.id);
+      if (!last || last.key !== this.repoKey(project) || now() - last.at >= REPO_MS) await this.lookAtRepository(project);
       // A review without a pull request cannot go on in a project that now wants them.
       if (project.automation !== "running" || !this.repos.has(project.id) || this.route(project) !== "github") continue;
       for (const task of service.listTasks(project.id)) {
@@ -492,14 +555,22 @@ export class Engine {
     if (!project) return false;
     const tasks = service.listTasks(projectId);
     const presets = service.listPresets();
+    const { free } = this.slots(project);
+    // What can be run by hand depends on it, and agents of other projects count as well.
+    const full = project.automation === "running" && !free;
+    if (full !== this.full.has(projectId)) {
+      if (full) this.full.add(projectId);
+      else this.full.delete(projectId);
+      service.notify(projectId, []);
+    }
     const actions = decide({
       project,
       tasks: new Map(tasks.map((t) => [t.id, t])),
       held: new Set(tasks.filter((t) => this.presetHold(project, t, presets)).map((t) => t.id)),
       observed: this.observed,
       now: this.deps.now(),
-      free: this.slots(project).free,
-      skip,
+      free,
+      skip: new Set([...skip, ...this.unseen, ...(this.isMaking(projectId) ? tasks.filter(needsSpace).map((t) => t.id) : [])]),
       outside: new Set(tasks.filter((t) => this.awaitingApproval(project, t)).map((t) => t.id)),
     });
     let freed = false;
@@ -507,6 +578,7 @@ export class Engine {
       skip.add(action.taskId);
       // A person is starting it, and a second agent must not be started beside theirs.
       if (this.starting.has(action.taskId) && WORK.has(action.type)) continue;
+      if (this.busy.has(action.taskId)) continue;
       // The state may have changed while an earlier action was awaiting.
       const fresh = this.projectNow(projectId);
       if (!fresh) return false;
@@ -517,6 +589,8 @@ export class Engine {
       // since is left for the next pass to decide again.
       const decided = tasks.find((t) => t.id === action.taskId);
       if (decided && this.movedOn(projectId, decided)) continue;
+      // Workspaces are made one at a time. One that waited in line for that would hold a slot and run nothing.
+      if (decided && WORK.has(action.type) && unmade(decided) && this.isMaking(projectId)) continue;
       try {
         await this.perform(fresh, action);
       } catch (error) {
@@ -617,8 +691,20 @@ export class Engine {
     );
   }
 
+  /** Whether an agent that is being made is still to be started. Not once its model has reached a usage limit, unless a person insists. */
+  private mayStart(projectId: string, before: Task, role: Role): boolean {
+    if (this.closing || !this.stillWants(projectId, before, role)) return false;
+    const { service } = this.deps;
+    return this.starting.has(before.id) || !this.presetHold(service.getProject(projectId), service.getTask(before.id));
+  }
+
+  private isMaking(projectId: string): boolean {
+    return [...this.making.values()].includes(projectId);
+  }
+
   private async observe(): Promise<void> {
     const { service, runtime, now } = this.deps;
+    this.unseen = new Set(this.busy.keys());
     const next = new Map<string, Observation>();
     const changed: [string, string][] = [];
     for (const project of service.listProjects()) {
@@ -726,6 +812,8 @@ export class Engine {
       case "await_merge": {
         // Not ready until the check has passed. One that fails or cannot run is seen to apart.
         if (this.awaitingCheck(project, task)) return;
+        // Nor while it is being merged.
+        if (this.merging.has(this.refOf(project, task) ?? "")) return;
         // Nor while someone has yet to approve it on the forge.
         if (this.pullRequestToApprove(project, task) || this.approvalUnknown(project, task)) return;
         const ask = this.direct(project, task) ? "Approved. Merge it." : "Approved. Merge the PR.";
@@ -765,6 +853,8 @@ export class Engine {
   }
 
   private fail(projectId: string, id: string, kind: "agent" | "lost" | "merge", text: string): void {
+    // The repository may have changed under it, so the next try goes by a fresh look.
+    this.repoLooks.delete(projectId);
     this.run(projectId, (s, c) => recordFailure(s, c, id, kind, text, Math.random() * 0.2));
   }
 
@@ -778,7 +868,7 @@ export class Engine {
     });
     // Someone may have taken over the task, or stopped it, while the usage was read.
     const now = service.getTask(task.id);
-    if (now.attention || !this.holds(task.id, attachment) || !now.execution!.attachment!.awaiting) return;
+    if (now.attention || !this.holds(projectId, task.id, attachment) || !now.execution!.attachment!.awaiting) return;
     if (!limit) return this.fail(projectId, task.id, "agent", text);
     const used = attachment.preset;
     const preset = used && presetOf(used, service.listPresets());
@@ -852,7 +942,8 @@ export class Engine {
     return found;
   }
 
-  private async prompt(project: ProjectRecord, id: string, kind: "resume" | "nudge", text: string) {
+  /** Gives a task's agent something to do. Returns before it is sent. */
+  private prompt(project: ProjectRecord, id: string, kind: "resume" | "nudge", text: string): void {
     // The task may have lost its agent while this action was on its way.
     const session = this.deps.service.getTask(id).execution?.attachment?.session;
     if (!session) return;
@@ -861,13 +952,17 @@ export class Engine {
     this.idleSince.delete(session);
     const stops = this.stops.get(project.id);
     const sending = this.deps.service.getTask(id);
-    try {
-      await this.deps.runtime.send(session, text);
-    } catch (error) {
-      if (this.movedOn(project.id, sending)) return;
-      return this.fail(project.id, id, "agent", message(error));
-    }
-    if (this.stops.get(project.id) !== stops) await this.deps.runtime.cancel(session);
+    this.launch(project.id, id, async () => {
+      try {
+        await this.deps.runtime.send(session, text);
+      } catch (error) {
+        if (this.closing || this.movedOn(project.id, sending)) return;
+        return this.fail(project.id, id, "agent", message(error));
+      }
+      // It may have been seen idle while this was on its way.
+      this.idleSince.delete(session);
+      if (this.stops.get(project.id) !== stops) await this.deps.runtime.cancel(session);
+    });
   }
 
   /** The session is gone. Try once with a new one, in the same workspace if that survived. */
@@ -881,12 +976,11 @@ export class Engine {
     }
     const now = this.deps.service.getTask(task.id);
     if (now.attention) return;
-    await this.hire(project, now, old.role);
-    if (old.byHand) this.run(project.id, (s, c) => markByHand(s, c, task.id, true));
+    return this.hire(project, now, old.role, old.byHand);
   }
 
   /** A new agent for a role, in the task's workspace if it still has one. */
-  private async hire(project: ProjectRecord, task: Task, role: Role): Promise<void> {
+  private async hire(project: ProjectRecord, task: Task, role: Role, byHand = false): Promise<void> {
     const old = task.execution?.attachment;
     const assignment = await this.assignment(project, task, role);
     if (old && (await this.deps.workspaces.get(old.workspace))) assignment.workspace = old.workspace;
@@ -895,6 +989,7 @@ export class Engine {
     const hold = this.deps.service.listPresets().find((p) => p.id === assignment.preset.id)?.hold;
     if (hold && Date.parse(hold.until) > this.deps.now() && !this.starting.has(task.id)) return;
     this.run(project.id, (s, c) => assignAgent(s, c, task.id, assignment));
+    if (byHand) this.run(project.id, (s, c) => markByHand(s, c, task.id, true));
     // What was seen was the agent before this one; a lost one must not leave this one uncounted.
     this.observed.delete(task.id);
     return this.provision(project, task.id);
@@ -998,52 +1093,38 @@ export class Engine {
     return service.getTask(task.id).execution!.currentReview?.head ?? null;
   }
 
-  /** Makes the recorded workspace and session exist. Safe to repeat after any interruption. */
-  private async provision(project: ProjectRecord, id: string): Promise<void> {
-    const { service, runtime, workspaces, forge } = this.deps;
-    const task = service.getTask(id);
-    const attachment = task.execution?.attachment;
-    if (!attachment || attachment.provisioned !== false) return;
+  /** Makes the recorded workspace and session exist. Returns before they do. */
+  private provision(project: ProjectRecord, id: string): void {
+    if (this.deps.service.getTask(id).execution?.attachment?.provisioned !== false) return;
     this.run(project.id, (s, c) => unpark(s, c, id));
+    const stops = this.stops.get(project.id);
+    this.making.set(id, project.id);
+    this.launch(project.id, id, () => this.create(project.id, id, stops).finally(() => this.making.delete(id)));
+  }
+
+  /** Safe to repeat after any interruption. `stops` is how often the project was stopped when this was decided. */
+  private async create(projectId: string, id: string, stops: number | undefined): Promise<void> {
+    const { service, runtime } = this.deps;
+    const project = this.projectNow(projectId);
+    const task = service.listTasks(projectId).find((t) => t.id === id);
+    const attachment = task?.execution?.attachment;
+    if (!project || !task || !attachment || attachment.provisioned !== false) return;
     const preset = attachment.preset!;
     const branch = task.execution!.branch!;
-    const stops = this.stops.get(project.id);
     try {
+      // The last workspace of a task that was taken up again may be on its way out, and still have the branch.
+      const leaving = service.pendingEffects().filter((p) => p.effect.type === "archive_workspace" && p.effect.taskId === id);
+      await Promise.all(leaving.map((p) => this.cleaning.get(effectKey(p))));
       const repo = await this.repositoryOf(project);
       const base = await this.baseOf(project, repo);
-      const developing = attachment.role === "developer";
-      const kept = await workspaces.get(attachment.workspace);
-      // It may have been a reviewer's, which can be on a branch of another name.
-      const take = async (directory?: string) =>
-        this.deps.git.takeBranch(repo, branch, {
-          former: await this.formerWorkspaces(task),
-          directory,
-          remote: this.repos.get(project.id)?.remote ?? null,
-        });
-      if (kept?.directory && developing) await take(kept.directory);
-      if (!kept) {
-        const github = this.route(project) === "github";
-        const remote = github ? null : this.remoteOf(project);
-        const existing = github
-          ? await forge.branchExists(repo, branch)
-          : await this.deps.git.branchExists(repo, branch, remote);
-        if (!existing) await this.requirePublished(project, repo, base);
-        // Paseo would otherwise make a branch of another name. A reviewer can do with that, and the
-        // developer it hands back to may still have the branch.
-        else if (developing) await take();
-        await workspaces.create({
-          id: attachment.workspace,
-          projectId: project.paseoProjectId,
-          branch,
-          base: github ? await forge.startPoint(repo, base) : await this.deps.git.startPoint(repo, base, remote),
-          existing,
-          title: `${task.key} ${task.title}`,
-        });
-      }
+      // A reviewer changes nothing about the workspace it is given.
+      const given = attachment.role === "reviewer" && (await this.deps.workspaces.get(attachment.workspace));
+      if (!given && !(await this.inLine(projectId, () => this.makeWorkspace(project, task, repo, base)))) return;
+      this.making.delete(id);
       const commit = attachment.role === "reviewer" ? await this.commitUnderReview(project, task, repo) : undefined;
       // Left for a later pass to decide again.
-      if (commit === null) return;
-      const tasks = service.listTasks(project.id);
+      if (commit === null || this.closing) return;
+      const tasks = service.listTasks(projectId);
       const brief = {
         task,
         subtasks: tasks.filter((t) => t.parentId === id && t.status !== "cancelled"),
@@ -1057,7 +1138,7 @@ export class Engine {
       };
       const prompt = commit ? reviewerPrompt({ ...brief, commit }) : developerPrompt(brief);
       // Left to be created later, if the task still needs it then.
-      if (!this.stillWants(project.id, task, attachment.role)) return;
+      if (!this.mayStart(projectId, task, attachment.role)) return;
       await runtime.start({
         session: attachment.session,
         workspace: attachment.workspace,
@@ -1067,24 +1148,67 @@ export class Engine {
         prompt,
       });
     } catch (error) {
-      if (!this.holds(id, attachment)) return;
+      // Nor is it a failure of a task that was moved on meanwhile.
+      if (this.closing || !this.holds(projectId, id, attachment) || wantedRole(service.getTask(id)) !== attachment.role) return;
       if (error instanceof NeedsPerson) {
-        this.run(project.id, (s, c) => escalate(s, c, id, "other", message(error)));
-      } else this.fail(project.id, id, "agent", message(error));
+        this.run(projectId, (s, c) => escalate(s, c, id, "other", message(error)));
+      } else this.fail(projectId, id, "agent", message(error));
       return;
     }
-    if (!this.holds(id, attachment)) {
+    if (this.closing) return;
+    if (!this.holds(projectId, id, attachment)) {
       // Someone released the task meanwhile; do not leave an agent running for nobody.
       await runtime.cancel(attachment.session);
       return;
     }
-    this.run(project.id, (s, c) => markProvisioned(s, c, id));
+    this.run(projectId, (s, c) => markProvisioned(s, c, id));
     // Cancel one the task moved past, but not one that has already reported.
     const now = service.getTask(id);
     const moved = wantedRole(now) !== attachment.role && !now.execution!.attachment!.reportedAt;
-    const stopped = this.stops.get(project.id) !== stops;
-    if (stopped) this.run(project.id, (s, c) => stopRun(s, c, id));
+    const stopped = this.stops.get(projectId) !== stops;
+    if (stopped) this.run(projectId, (s, c) => stopRun(s, c, id));
     else if (now.attention || moved) await runtime.cancel(attachment.session);
+  }
+
+  /** Makes the recorded workspace exist, on the task's branch. False if the task no longer wants it. */
+  private async makeWorkspace(project: ProjectRecord, task: Task, repo: string, base: string): Promise<boolean> {
+    const { workspaces, forge, git } = this.deps;
+    const attachment = task.execution!.attachment!;
+    const branch = task.execution!.branch!;
+    // It may have waited in line for a while.
+    const wanted = () => this.mayStart(project.id, task, attachment.role);
+    if (!wanted()) return false;
+    const developing = attachment.role === "developer";
+    const kept = await workspaces.get(attachment.workspace);
+    // It may have been a reviewer's, which can be on a branch of another name.
+    const take = async (directory?: string) =>
+      git.takeBranch(repo, branch, {
+        former: await this.formerWorkspaces(task),
+        directory,
+        remote: this.repos.get(project.id)?.remote ?? null,
+      });
+    if (kept?.directory && developing) await take(kept.directory);
+    if (kept) return true;
+    // The branch is taken from the remote, which may have been added or removed just now.
+    await this.lookAtRepository(project);
+    const github = this.route(project) === "github";
+    const remote = github ? null : this.remoteOf(project);
+    const existing = github ? await forge.branchExists(repo, branch) : await git.branchExists(repo, branch, remote);
+    if (!existing) await this.requirePublished(project, repo, base);
+    // Paseo would otherwise make a branch of another name. A reviewer can do with that, and the
+    // developer it hands back to may still have the branch.
+    else if (developing) await take();
+    const from = github ? await forge.startPoint(repo, base) : await git.startPoint(repo, base, remote);
+    if (!wanted()) return false;
+    await workspaces.create({
+      id: attachment.workspace,
+      projectId: project.paseoProjectId,
+      branch,
+      base: from,
+      existing,
+      title: `${task.key} ${task.title}`,
+    });
+    return true;
   }
 
   /** Where Waypoint's agents worked on a task before, as far as those workspaces are still there. */
@@ -1122,8 +1246,9 @@ export class Engine {
     );
   }
 
-  private holds(id: string, attachment: Attachment): boolean {
-    return this.deps.service.getTask(id).execution?.attachment?.session === attachment.session;
+  private holds(projectId: string, id: string, attachment: Attachment): boolean {
+    const task = this.deps.service.listTasks(projectId).find((t) => t.id === id);
+    return task?.execution?.attachment?.session === attachment.session;
   }
 
   private async runEffects(): Promise<void> {
@@ -1134,16 +1259,18 @@ export class Engine {
       const key = effectKey(pending);
       const tries = this.tries.get(key);
       if (tries && now() < tries.after) continue;
-      const { type } = pending.effect;
-      if (type === "close_pr" || type === "delete_branch") this.beside(key, () => this.settle(pending));
-      else await this.settle(pending);
+      const { type, taskId } = pending.effect;
+      // What is under way for the task comes first, or it would undo this.
+      if ((type === "cancel_run" || type === "archive_workspace") && this.busy.has(taskId)) continue;
+      if (type === "cancel_run") await this.settle(pending);
+      else this.beside(key, () => this.settle(pending));
     }
     for (const [key, { given, after }] of this.left) {
       if (now() >= after) this.beside(key, () => this.lookAgain(given));
     }
   }
 
-  /** Does work on the forge without the pass waiting for it, unless it is under way already. */
+  /** Cleans up, or does work on the forge, without the pass waiting for it, unless it is under way already. */
   private beside(key: string, work: () => Promise<void>): void {
     if (this.closing || this.cleaning.has(key)) return;
     const running = work()
@@ -1299,10 +1426,7 @@ export class Engine {
         const verdict = task.execution!.currentReview?.verdict ?? "none";
         const last = this.prs.get(url);
         const sentAt = this.sent.get(url);
-        if (sentAt !== undefined && !this.merging.has(url) && now() - sentAt >= MERGE_SENT_MS) {
-          this.sent.delete(url);
-          service.notify(project.id, [task.id]);
-        }
+        if (sentAt !== undefined && !this.merging.has(url) && now() - sentAt >= MERGE_SENT_MS) this.unsend(project.id, task.id, url);
         const failing = last?.retryIn !== undefined;
         const dueNow = !last || last.verdict !== verdict || (!failing && this.sent.has(url)) || now() - last.at >= (last.retryIn ?? PR_POLL_MS);
         due ||= dueNow;
@@ -1458,7 +1582,7 @@ export class Engine {
 
   /** The reviewer may still be writing; the merge waits for its turn to end (spec 8.2). */
   private reviewing(task: Task): boolean {
-    return this.observed.get(task.id)?.state === "working";
+    return this.observed.get(task.id)?.state === "working" || this.unseen.has(task.id);
   }
 
   private approved(task: Task): boolean {
@@ -1611,62 +1735,85 @@ export class Engine {
     for (const id of this.blocked.keys()) if (!watched.has(id)) this.blocked.delete(id);
   }
 
-  /** Merges what was approved, in auto mode. Merging is automation, so pausing stops it. */
-  private async mergeApproved(): Promise<void> {
+  /**
+   * Merges what was approved, in auto mode. Merging is automation, so pausing stops it. One after the
+   * other in each project, and without the pass waiting, as a push can take minutes.
+   */
+  private mergeApproved(): void {
+    for (const project of this.deps.service.listProjects()) {
+      if (this.closing || !this.merges(project) || this.mergers.has(project.id)) continue;
+      const running = this.mergeProject(project.id)
+        .catch((error) => console.error(`Waypoint engine: merging in ${project.name} failed`, error))
+        .finally(() => this.mergers.delete(project.id));
+      this.mergers.set(project.id, running);
+    }
+  }
+
+  private async mergeProject(projectId: string): Promise<void> {
     const { service, now } = this.deps;
-    for (const project of service.listProjects()) {
-      if (!this.merges(project)) continue;
-      for (const task of service.listTasks(project.id)) {
-        const execution = task.execution;
-        if (!this.approved(task) || this.reviewing(task)) continue;
-        if (task.attention && task.attention.reason !== "awaiting_merge") continue;
-        const retryAt = execution!.engine.nextRetryAt;
-        if (retryAt && Date.parse(retryAt) > now()) continue;
-        const url = this.refOf(project, task);
-        if (!url) continue;
-        // Merging here what has a pull request leaves that behind, which only a person decides.
-        if (execution!.prUrl && url.startsWith(BRANCH_REF)) {
-          const why = "The remote is gone, so the pull request cannot be merged. Press Merge now to merge the branch here, or restore the remote and press Retry.";
-          if (!task.attention) this.run(project.id, (s, c) => escalate(s, c, task.id, "merge_failed", why));
-          continue;
-        }
-        const host = url.startsWith(BRANCH_REF) ? this.unsettled(project) : null;
-        if (host) {
-          const why = `Waypoint has not pushed to ${host} by itself. Press Merge now to merge and push, or choose How work is merged in the project settings and press Retry.`;
-          if (!task.attention) this.run(project.id, (s, c) => escalate(s, c, task.id, "merge_failed", why));
-          continue;
-        }
-        const last = this.prs.get(url);
-        // Polls run behind, so the last look may be from before the approval.
-        if (!last || !this.lookedAt(project, task)) continue;
-        const pr = last.pr && this.withCheck(project, task, last.pr);
-        if (!pr || pr.state !== "open" || this.sent.has(url)) continue;
-        const head = execution!.currentReview!.head;
-        // Without a known commit nothing is merged: the approval is given again, for one.
-        if (!head || pr.sha !== head) {
-          // After a failure the polls try again, not every pass.
-          if (last.retryIn === undefined) await this.reviewIfPushed(project, task);
-          continue;
-        }
-        if (pr.conflict || pr.checks !== "passed") continue;
-        // A review not handed over yet is about to send the task back.
-        if (pr.needsReview || unhandledReviews(task, pr.changesRequested).length) continue;
-        // Only a person can bring the branch up to date, so waiting would be for ever.
-        if (pr.behind) {
-          if (!task.attention) await this.askToUpdate(project, task);
-          continue;
-        }
-        if (pr.blocked) continue;
-        try {
-          await this.merge(project, task, false);
-        } catch (error) {
-          // A poll or a person may have sent it back meanwhile, and then this is not the rework's failure.
-          const now = service.listTasks(project.id).find((t) => t.id === task.id);
-          if (now && this.approved(now) && now.execution!.prUrl === execution!.prUrl) {
-            if (error instanceof NeedsPerson) {
-              this.run(project.id, (s, c) => escalate(s, c, task.id, "merge_failed", message(error)));
-            } else this.fail(project.id, task.id, "merge", message(error));
-          }
+    for (const { id } of service.listTasks(projectId).filter((t) => this.approved(t))) {
+      // As they are by now: the merge before this one may have taken a while.
+      const project = this.projectNow(projectId);
+      const task = service.listTasks(projectId).find((t) => t.id === id);
+      if (this.closing || !project || !this.merges(project)) return;
+      if (!task || !this.approved(task) || this.reviewing(task)) continue;
+      const execution = task.execution!;
+      if (task.attention && task.attention.reason !== "awaiting_merge") continue;
+      const retryAt = execution.engine.nextRetryAt;
+      if (retryAt && Date.parse(retryAt) > now()) continue;
+      const url = this.refOf(project, task);
+      if (!url) continue;
+      const host = url.startsWith(BRANCH_REF) ? this.unsettled(project) : null;
+      /** Looks again at the repository, which may have changed since the last look. */
+      const still = async () => {
+        await this.lookAtRepository(project);
+        const fresh = this.closing ? null : service.listTasks(projectId).find((t) => t.id === id);
+        if (!fresh || !this.approved(fresh) || this.refOf(project, fresh) !== url) return false;
+        // The request for a merge is dropped meanwhile, as the engine merges by itself again.
+        if (fresh.attention && fresh.attention.reason !== "awaiting_merge") return false;
+        return host === (url.startsWith(BRANCH_REF) ? this.unsettled(project) : null);
+      };
+      // Merging here what has a pull request leaves that behind, which only a person decides.
+      if (execution.prUrl && url.startsWith(BRANCH_REF)) {
+        const why = "The remote is gone, so the pull request cannot be merged. Press Merge now to merge the branch here, or restore the remote and press Retry.";
+        if (!task.attention && (await still())) this.run(projectId, (s, c) => escalate(s, c, id, "merge_failed", why));
+        continue;
+      }
+      if (host) {
+        const why = `Waypoint has not pushed to ${host} by itself. Press Merge now to merge and push, or choose How work is merged in the project settings and press Retry.`;
+        if (!task.attention && (await still())) this.run(projectId, (s, c) => escalate(s, c, id, "merge_failed", why));
+        continue;
+      }
+      const last = this.prs.get(url);
+      // Polls run behind, so the last look may be from before the approval.
+      if (!last || !this.lookedAt(project, task)) continue;
+      const pr = last.pr && this.withCheck(project, task, last.pr);
+      if (!pr || pr.state !== "open" || this.sent.has(url)) continue;
+      const head = execution.currentReview!.head;
+      // Without a known commit nothing is merged: the approval is given again, for one.
+      if (!head || pr.sha !== head) {
+        // After a failure the polls try again, not every pass.
+        if (last.retryIn === undefined) await this.reviewIfPushed(project, task);
+        continue;
+      }
+      if (pr.conflict || pr.checks !== "passed") continue;
+      // A review not handed over yet is about to send the task back.
+      if (pr.needsReview || unhandledReviews(task, pr.changesRequested).length) continue;
+      // Only a person can bring the branch up to date, so waiting would be for ever.
+      if (pr.behind) {
+        if (!task.attention) await this.askToUpdate(project, task);
+        continue;
+      }
+      if (pr.blocked) continue;
+      try {
+        if (await still()) await this.merge(project, task, false);
+      } catch (error) {
+        // A poll or a person may have sent it back meanwhile, and then this is not the rework's failure.
+        const now = service.listTasks(projectId).find((t) => t.id === id);
+        if (now && this.approved(now) && now.execution!.prUrl === execution.prUrl) {
+          if (error instanceof NeedsPerson) {
+            this.run(projectId, (s, c) => escalate(s, c, id, "merge_failed", message(error)));
+          } else this.fail(projectId, id, "merge", message(error));
         }
       }
     }
@@ -1751,6 +1898,11 @@ export class Engine {
     if (this.merges(project) && head && pr.sha !== head) return;
     // Someone may have asked for changes since the last poll. A person may merge all the same.
     if (!byHand && (pr.needsReview || unhandledReviews(fresh, pr.changesRequested).length)) return;
+    // Another one began while this one looked.
+    if (this.sent.has(url) || this.merging.has(url)) {
+      if (byHand) throw new Error(MERGE_SENT);
+      return;
+    }
     // A poll answered while this is under way says nothing about what comes of it.
     this.merging.add(url);
     try {
@@ -1761,7 +1913,7 @@ export class Engine {
       try {
         await forge.merge(repo, url, project.settings.mergeMethod, pr.sha);
       } catch (error) {
-        this.sent.delete(url);
+        this.unsend(project.id, task.id, url);
         throw error;
       }
       service.notify(project.id, [task.id]);
@@ -1791,16 +1943,29 @@ export class Engine {
       this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "merged", [], { mergedSha, pushedTo: host, leftPr, note }));
       this.prs.delete(url);
     } finally {
-      this.sent.delete(url);
+      this.unsend(project.id, task.id, url);
     }
   }
 
-  /** Refuses what would send a task back while its merge is under way, as it would be merged all the same. */
+  /** The merge is over, or was refused. Told, as the app keeps a task where it is while it is under way. */
+  private unsend(projectId: string, taskId: string, url: string): void {
+    if (this.sent.delete(url)) this.deps.service.notify(projectId, [taskId]);
+  }
+
+  /**
+   * Why a task cannot be moved now, if its merge is under way: its work would be merged all the same.
+   * One sent back since, as for a conflict, is not merged any more.
+   */
+  heldByMerge(project: ProjectRecord, task: Task): string | null {
+    const url = this.approved(task) ? this.refOf(project, task) : null;
+    return url && this.sent.has(url) ? "The merge has been sent, so the task can no longer be moved" : null;
+  }
+
   refuseOnceSent(ref: string): void {
     const { service } = this.deps;
     const { projectId, id } = service.resolve(ref);
-    const url = this.refOf(service.getProject(projectId), service.getTask(id));
-    if (url && this.sent.has(url)) throw new Error("The merge has been sent, so the task can no longer be sent back");
+    const why = this.heldByMerge(service.getProject(projectId), service.getTask(id));
+    if (why) throw new DomainError("not_allowed", why);
   }
 
   /** A person merges an approved pull request from the app. */
@@ -1812,7 +1977,7 @@ export class Engine {
     await this.lookAtRepository(service.getProject(projectId));
     const url = this.refOf(service.getProject(projectId), task);
     if (!url) throw new Error("There is nothing to merge");
-    if (this.sent.has(url)) throw new Error("The merge has been sent already");
+    if (this.sent.has(url)) throw new Error(MERGE_SENT);
     // Asked directly: what the last pass saw may be about the agent before this one.
     const session = task.execution!.attachment?.session;
     if (session && (await this.deps.runtime.observe(session)).state === "working") {
@@ -1902,6 +2067,8 @@ export class Engine {
       throw new Error(`That pull request is for ${found.head}, but ${task.key} works on ${branch}`);
     }
     service.execute(projectId, actor, (s, c) => setPullRequest(s, c, id, found.url));
+    // A pull request on record tells that its server is a forge.
+    this.repoLooks.delete(projectId);
   }
 
   /** An agent that cannot be given the reporting tools can never finish. */
@@ -1997,6 +2164,16 @@ export class Engine {
     try {
       // So that what is known about its agent is current.
       await this.tick();
+      const started = this.busy.get(id);
+      if (started) {
+        // The engine was at it, and only goes on with it in a paused project because of this.
+        await started;
+        await this.tick();
+        if (this.starting.has(id) && isActive(this.deps.service.getTask(id), this.observed.get(id))) {
+          if (this.projectNow(projectId)?.automation !== "running") this.run(projectId, (s, c) => markByHand(s, c, id, true));
+          return;
+        }
+      }
       if (!this.starting.has(id)) return;
       await this.startByHand(projectId, id);
     } finally {
@@ -2052,11 +2229,13 @@ export class Engine {
     }).filter((a) => FILL.has(a.type));
     if (!action) throw new Error(`The agent of ${task.key} cannot be started yet. Try again in a moment`);
     await this.perform(project, action);
+    await this.busy.get(id);
     // Unless it was stopped meanwhile.
     if (this.starting.has(id)) this.run(projectId, (s, c) => markByHand(s, c, id, true));
   }
 
   start(projectId: string): void {
+    this.repoLooks.delete(projectId);
     // From here on every run is the engine's.
     for (const task of this.deps.service.listTasks(projectId)) {
       if (task.execution?.attachment?.byHand) this.run(projectId, (s, c) => markByHand(s, c, task.id, false));
@@ -2156,7 +2335,7 @@ export class Engine {
     const attachment = task.execution?.attachment;
     if (task.parentId || !wantedRole(task) || task.attention) return false;
     if (!attachment || !holdsTask(task)) return true;
-    return !attachment.adopted && !attachment.awaiting && (attachment.provisioned !== false || !!attachment.parked);
+    return !attachment.adopted && (!!attachment.parked || (!attachment.awaiting && attachment.provisioned !== false));
   }
 
   /** `about` is what the error is of, where a task can have several. */

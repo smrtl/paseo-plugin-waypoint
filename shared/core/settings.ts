@@ -1,3 +1,4 @@
+import { patternProblem } from "./branch";
 import { fail } from "./change";
 import { DEFAULT_GLOBAL_SETTINGS, DEFAULT_SETTINGS, type GlobalSettings, type Settings } from "./model";
 
@@ -22,7 +23,10 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
     else if (typeof DEFAULT_SETTINGS[key] === "number") {
       valid = Number.isInteger(value) && (value as number) >= (MAY_BE_ZERO.includes(key) ? 0 : 1);
     } else if (key === "branchPattern") {
-      valid = typeof value === "string" && value.includes("{key}");
+      // One saved before these rules stays as it is.
+      const problem = value === current.branchPattern ? null : patternProblem(value);
+      if (problem) fail("invalid", problem);
+      valid = true;
     } else valid = typeof value === typeof DEFAULT_SETTINGS[key];
     if (!valid) fail("invalid", `${name} cannot be ${JSON.stringify(value)}`);
   }

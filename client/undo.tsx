@@ -40,9 +40,9 @@ export function useUndo(act: Act, tasks: Item[], projects: ProjectRecord[]) {
     setKept(null);
     const back: Offer["tasks"] = [];
     let moved = 0;
-    for (const task of chosen) {
+    for (const [i, task] of chosen.entries()) {
       const can = undoable(task, to, task.project.automation === "running");
-      if (!(await act("task.set_status", { key: task.id, status: to, closePr }))) continue;
+      if (!(await act("task.set_status", { key: task.id, status: to, closePr }, { more: i < chosen.length - 1 }))) continue;
       moved++;
       if (can) back.push({ id: task.id, key: task.key, from: task.status, seen: false });
     }
@@ -57,11 +57,11 @@ export function useUndo(act: Act, tasks: Item[], projects: ProjectRecord[]) {
     const { count, to } = offer;
     let restored = 0;
     let why = "";
-    for (const task of offer.tasks) {
+    for (const [i, task] of offer.tasks.entries()) {
       const input = { key: task.id, status: task.from, from: to, untouched: true };
       // Of several, how many stayed is said once, with one of the reasons.
-      const note = count > 1 ? (reason: string) => (why = reason) : undefined;
-      if (await act("task.set_status", input, note)) restored++;
+      const failed = count > 1 ? (reason: string) => void (why = reason) : undefined;
+      if (await act("task.set_status", input, { failed, more: i < offer.tasks.length - 1 })) restored++;
     }
     const stayed = count - restored;
     if (count > 1 && stayed) toast.show(`${stayed} of ${count} tasks could not be moved back${why ? `: ${why}` : ""}`, { variant: "error" });

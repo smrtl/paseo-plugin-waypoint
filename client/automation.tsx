@@ -20,6 +20,12 @@ const PANEL = 300;
 /** The figures and agents of a single project. */
 const SINGLE = 280;
 
+/** What is shown of an engine. */
+export type Shown = Omit<EngineStatus, "lastTick">;
+
+/** The time of the last pass is left out, as it would draw everything again at every look. Stays the same function, or it would run each time. */
+const shown = ({ lastTick: _, ...status }: EngineStatus): Shown => status;
+
 export function useEngineStatuses(projects: ProjectRecord[]) {
   const getStatus = useRpc(RPC["engine.status"]);
   return useQueries({
@@ -28,6 +34,7 @@ export function useEngineStatuses(projects: ProjectRecord[]) {
       queryFn: () => getStatus({ project: p.id }) as Promise<EngineStatus>,
       // Errors and working agents change without anything being saved.
       refetchInterval: 5000,
+      select: shown,
     })),
   }).map((q) => q.data);
 }
@@ -35,7 +42,7 @@ export function useEngineStatuses(projects: ProjectRecord[]) {
 export function Automation(props: {
   theme: PluginTheme;
   projects: ProjectRecord[];
-  statuses: (EngineStatus | undefined)[];
+  statuses: (Shown | undefined)[];
   compact: boolean;
   act: Act;
 }) {
@@ -231,7 +238,7 @@ function Line({ theme, name, children }: { theme: PluginTheme; name: string; chi
 }
 
 /** A project's figures, then the agents it uses. */
-function Stats({ theme, status, act }: { theme: PluginTheme; status: EngineStatus; act: Act }) {
+function Stats({ theme, status, act }: { theme: PluginTheme; status: Shown; act: Act }) {
   const { muted, error } = styles(theme);
   const value = [muted, { color: theme.colors.foreground, flexShrink: 1 }];
   const figures: [string, string][] = [
@@ -316,7 +323,7 @@ function Badge(props: { theme: PluginTheme; icon: string; label: string; color: 
 interface ProjectProps {
   theme: PluginTheme;
   project: ProjectRecord;
-  status: EngineStatus | undefined;
+  status: Shown | undefined;
   act: Act;
 }
 

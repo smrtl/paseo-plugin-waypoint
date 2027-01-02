@@ -2,6 +2,7 @@
 import { apply, fail, type Context, type Draft, type Project, type Result, type State } from "./change";
 import { attach, cancelRun, clearAttention, holdsTask, isMergeFlag, moveTo, raiseAttention, wantedRole } from "./lifecycle";
 import type { Attachment, PresetSnapshot, Role, Task } from "./model";
+import { branchName } from "./branch";
 import { compareReady, readyTasks } from "./ordering";
 import { statusName } from "./model";
 import type { Question } from "./questions";
@@ -172,8 +173,9 @@ export function decide(input: {
     const supervised = running || (!!attachment.byHand && !attachment.reportedAt);
     if (attachment.provisioned === false) {
       if (attachment.parked) fill("provision", task, supervised);
-      else if (held?.has(task.id)) act("park", task);
-      else if (supervised && due(task, now)) act("provision", task);
+      // Nor does one that nobody goes on with keep a slot, as others may be waiting for it.
+      else if (held?.has(task.id) || !supervised) act("park", task);
+      else if (due(task, now)) act("provision", task);
       continue;
     }
     if (!seen) continue;
@@ -239,15 +241,6 @@ export function handRun(input: {
   const reviewable = task.execution?.prUrl || (input.direct && task.execution?.branch);
   const missing = input.direct ? "There is no branch to review" : "There is no pull request to review";
   return { role: "reviewer", blocked: reviewable ? null : missing };
-}
-
-export function branchName(pattern: string, task: Task): string {
-  const slug = task.title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .slice(0, 40)
-    .replace(/^-+|-+$/g, "");
-  return pattern.replace("{key}", task.key.toLowerCase()).replace("{slug}", slug).replace(/-+$/, "");
 }
 
 export interface Assignment {

@@ -23,5 +23,5 @@ export const changes = defineSubscription({
   name: "changes",
   permissions: "workspace.read",
   input: z.object({}),
-  event: z.object({ projectId: z.string(), taskIds: z.array(z.string()) }),
+  event: z.object({ projectId: z.string(), taskIds: z.array(z.string()), tasksOnly: z.boolean().optional() }),
 });

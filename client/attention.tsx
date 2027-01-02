@@ -249,8 +249,8 @@ export function AttentionBody(props: { theme: PluginTheme; task: Waiting; act: A
       <MoreActions theme={theme}>
         {/* Without the box that has it otherwise. */}
         {questions && carryOn ? <Button theme={theme} label={`${carryOn} without answering`} onPress={() => resolve("retry")} /> : null}
-        <Button theme={theme} label="Send back to To Do" onPress={() => resolve("todo")} />
-        <Button theme={theme} danger label="Cancel task" onPress={() => (asked ? setCancelling(true) : void cancel())} />
+        <Button theme={theme} label="Send back to To Do" disabled={underway} onPress={() => resolve("todo")} />
+        <Button theme={theme} danger label="Cancel task" disabled={underway} onPress={() => (asked ? setCancelling(true) : void cancel())} />
         {cancelling && asked ? (
           <Confirm
             theme={theme}

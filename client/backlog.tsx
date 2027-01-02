@@ -3,6 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { AccessibilityInfo, Animated, PanResponder, Platform, Text, View, type GestureResponderEvent } from "react-native";
+import { isClosed } from "../shared/core/lifecycle";
 import { useTask, type Act, type Item } from "./data";
 import { compare, type Filters } from "./filters";
 import { Arrow, Entries, Facts, Picking, rowStyle, RowText, Unfolded } from "./entry";
@@ -16,7 +17,7 @@ import { watchPointer } from "./web";
 export function Backlog(props: {
   theme: PluginTheme;
   tasks: Item[];
-  /** Those filtered out too, whose ranks are taken. */
+  /** Those filtered out too, whose places count when one is dragged. */
   all: Item[];
   filters: Filters;
   act: Act;
@@ -52,9 +53,11 @@ export function Backlog(props: {
   async function reorder(list: Item[], from: number, to: number) {
     const rest = list.filter((_, i) => i !== from);
     const group = (tasks: Item[]) => tasks.filter((t) => !byPriority || t.priority === list[from].priority);
-    const project = props.all.filter((t) => t.project.id === list[from].project.id);
-    for (const { id, rank } of rankBetween(list[from], group(rest.slice(0, to)), group(rest.slice(to)), project)) {
-      if (!(await act("task.update", { key: id, rank }))) return;
+    // Without the finished ones, as a save would make them count as just finished.
+    const project = props.all.filter((t) => t.project.id === list[from].project.id && !isClosed(t.status));
+    const ranks = rankBetween(list[from], group(rest.slice(0, to)), group(rest.slice(to)), project);
+    for (const [i, { id, rank }] of ranks.entries()) {
+      if (!(await act("task.update", { key: id, rank }, { more: i < ranks.length - 1 }))) return;
     }
   }
 

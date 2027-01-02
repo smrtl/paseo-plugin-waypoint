@@ -456,7 +456,7 @@ describe("adding and removing a remote", () => {
     await tick();
     await engine.requestReview(attached(id).session, "Done");
     world.remote = GITHUB;
-    await tick();
+    await tick(60_000);
     expect(task(id).status).toBe("in_progress");
     expect(task(id).execution!.reviewRounds).toBe(0);
     await finishTurn(id);
@@ -481,10 +481,31 @@ describe("adding and removing a remote", () => {
     expect(task(id).execution).toMatchObject({ prUrl: null, previousPrs: [url] });
   });
 
+  it("notices at once that the remote is back when a person presses Retry", async () => {
+    settings({ mergeMode: "auto" });
+    const { pullRequests } = world.ports.forge;
+    let checks: "pending" | "passed" = "pending";
+    world.ports.forge.pullRequests = async (repo, urls) =>
+      new Map([...(await pullRequests(repo, urls))].map(([u, pr]) => [u, pr instanceof Error ? pr : { ...pr, checks }]));
+    const id = await withPr();
+    world.remote = null;
+    await tick(60_000);
+    expect(task(id).attention).toMatchObject({ reason: "merge_failed" });
+    world.remote = GITHUB;
+    checks = "passed";
+    service.execute(projectId, person, (s, c) => retry(s, c, id));
+    await tick(1000);
+    expect(task(id).attention).toBeNull();
+    await tick(31_000);
+    await tick();
+    expect(task(id).status).toBe("done");
+    expect(world.mergedHere).toEqual([]);
+  });
+
   it("stays on pull requests where the host is known to take them", async () => {
     const id = await withPr();
     world.remote = { ...GITHUB, github: false };
-    await tick();
+    await tick(60_000);
     expect(engine.status(projectId).forge).toEqual({ route: "github", detected: "github" });
     expect(task(id).execution!.prUrl).toBe(url);
   });
