@@ -9,7 +9,7 @@ import type { ProjectRecord } from "../shared/core/ports";
 import { wordsOf } from "../shared/core/search";
 import { Automation, useEngineStatuses } from "./automation";
 import { Backlog } from "./backlog";
-import { Board, TaskList } from "./board";
+import { Board, BOARD_WIDTH, TaskList } from "./board";
 import { useAct, useSearch, useTasks, type Act, type Item } from "./data";
 import type { Navigation } from "./attention";
 import { useDisplay } from "./display";
@@ -33,11 +33,11 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "inbox", label: "Inbox", icon: "Inbox" },
 ];
 
-/** Below this the four columns are too narrow to read, so the list is shown. */
+/** Below this the view is laid out for a small screen. */
 const NARROW = 720;
 /**
- * Below these the top bar takes two lines, well before the columns give way: tabs and controls need
- * more room than four columns, and the project drop-down more still. The search box stands in the bar
+ * Below these the top bar takes two lines: tabs and controls need more room than a small screen
+ * has, and the project drop-down more still. The search box stands in the bar
  * where there is room for it too; elsewhere a button brings it up on a line of its own.
  */
 const BAR = { base: 820, project: 110, search: 200 };
@@ -92,7 +92,9 @@ export function Tracker(props: {
   /** Those that match, with where they did. All of them until a search is answered. */
   const matching = (list: Item[]) =>
     search.hits ? list.flatMap((t) => (search.hits!.has(t.id) ? [{ ...t, found: search.hits!.get(t.id) }] : [])) : list;
-  const asList = view === "list" || (view === "auto" && narrow);
+  const margin = narrow ? 12 : 20;
+  // The list takes over as soon as the columns would not fit, as a card cannot be dragged to one out of sight.
+  const asList = view === "list" || (view === "auto" && (narrow || (width > 0 && width - 2 * margin < BOARD_WIDTH)));
   // What the current tab has to filter, for the figures in the filter menu.
   // The list also shows the backlog and sub-tasks, which the columns do not.
   const filterable = tasks.filter((t) => {
@@ -141,7 +143,6 @@ export function Tracker(props: {
     setPage(next);
     setVisit((n) => n + 1);
   };
-  const margin = narrow ? 12 : 20;
   const drawerWidth = Math.min(drawer ?? Math.max(DRAWER.start, Math.round(width / 2)), Math.max(DRAWER.min, width - DRAWER.rest));
   const [resizing, setResizing] = useState(false);
   const root = useRef<View>(null);

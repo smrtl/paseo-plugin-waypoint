@@ -31,8 +31,10 @@ interface Props {
 
 const COLUMNS: Status[] = ["todo", "in_progress", "in_review", "done"];
 /** Room for the bottom row of a card with sub-task progress, an agent and the marks of a pull request. */
-const NARROWEST = 260;
+const NARROWEST = 264;
 const GAP = 12;
+/** What the four columns take at their narrowest. */
+export const BOARD_WIDTH = COLUMNS.length * NARROWEST + (COLUMNS.length - 1) * GAP;
 
 /** Where a card is on the window. */
 interface Rect {

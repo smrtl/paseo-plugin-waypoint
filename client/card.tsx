@@ -210,11 +210,12 @@ export function Card(props: {
         ) : null}
         {task.agent ? <Icon name="Bot" size={14} color={theme.colors.foregroundMuted} /> : null}
         {task.prUrl ? (
-          <View style={{ flexDirection: "row", gap: 2, alignItems: "center", flexShrink: 0 }}>
+          <View style={{ flexDirection: "row", gap: 4, alignItems: "center", flexShrink: 0 }}>
             <Icon name="GitPullRequest" size={14} color={theme.colors.foregroundMuted} />
             {marks.map((mark) => (
               <View key={mark.icon} style={{ flexDirection: "row", alignItems: "center" }}>
-                <Icon name={mark.icon} size={13} color={markColor(theme, mark.tone)} />
+                {/* At 12 they are as tall as the pull request icon, and centre on whole pixels as it does. */}
+                <Icon name={mark.icon} size={12} color={markColor(theme, mark.tone)} />
                 {mark.count ? (
                   <Text style={[muted, { color: markColor(theme, mark.tone), fontWeight: "600" }]}>{mark.count}</Text>
                 ) : null}
