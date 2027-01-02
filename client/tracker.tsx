@@ -237,20 +237,28 @@ export function Tracker(props: {
       />
     ) : null;
 
+  // The Inbox has an order of its own and takes no filters. A settings page keeps what its tab has.
+  const takesFilters = tab !== "inbox";
   const actions = (
     // At the right end of its line, also when it has wrapped onto one of its own.
     <View style={{ flexDirection: "row", alignItems: "center", gap: narrow ? 4 : 8, paddingVertical: 4, marginLeft: "auto" }}>
+      {/* First, so that leaving them out of the Inbox, which they are not about, moves nothing else. */}
+      {takesFilters ? (
+        <>
+          <FilterMenu theme={theme} tasks={tasks} counted={filterable} filters={filters} compact={narrow} onChange={setFilters} />
+          <Dropdown
+            theme={theme}
+            label="Sort"
+            textStyle={{ color: theme.colors.foregroundMuted }}
+            caption={narrow ? "" : "Sort"}
+            value={filters.sort}
+            options={SORTS.map((o) => (narrow ? { ...o, icon: o.value === filters.sort ? "ArrowUpDown" : undefined } : o))}
+            onChange={(sort) => setFilters({ ...filters, sort })}
+          />
+        </>
+      ) : null}
+      {inBar ? searchBox : null}
       {projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={narrow} act={act} /> : null}
-      <FilterMenu theme={theme} tasks={tasks} counted={filterable} filters={filters} compact={narrow} onChange={setFilters} />
-      <Dropdown
-        theme={theme}
-        label="Sort"
-        textStyle={{ color: theme.colors.foregroundMuted }}
-        caption={narrow ? "" : "Sort"}
-        value={filters.sort}
-        options={SORTS.map((o) => (narrow ? { ...o, icon: o.value === filters.sort ? "ArrowUpDown" : undefined } : o))}
-        onChange={(sort) => setFilters({ ...filters, sort })}
-      />
       {inBar ? null : (
         <Pressable
           accessibilityRole="button"
@@ -361,7 +369,6 @@ export function Tracker(props: {
           {projectChoice}
           {tabs}
           <View style={{ flexGrow: 1 }} />
-          {inBar ? searchBox : null}
           {actions}
         </View>
       )}
@@ -385,7 +392,7 @@ export function Tracker(props: {
           }}
         />
       ) : null}
-      <FilterChips theme={theme} filters={filters} onChange={setFilters} />
+      {takesFilters ? <FilterChips theme={theme} filters={filters} onChange={setFilters} /> : null}
       {failed ? <Text style={error}>{failed.message}</Text> : null}
       {search.error ? <Text style={error}>{search.error.message}</Text> : null}
       {found === 0 ? (
@@ -419,7 +426,7 @@ export function Tracker(props: {
   const floating = !narrow && !!open;
   const onBoard = !shownPage && tab === "board" && !asList;
   // Left out when empty, so that it takes no room.
-  const hasAbove = !!(creating || failed || search.error || found === 0 || loading || activeOf(filters).length);
+  const hasAbove = !!(creating || failed || search.error || found === 0 || loading || (takesFilters && activeOf(filters).length));
   const content = (
     <View
       style={{ flex: 1, minHeight: 0, paddingRight: floating && !onBoard ? drawerWidth : 0 }}
