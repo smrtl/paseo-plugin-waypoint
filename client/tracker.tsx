@@ -1,25 +1,28 @@
 // The task manager for one or several projects, used by the screen and the workspace tab.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
+import { useActionHandler, useActionScope } from "@getpaseo/plugin/client";
+import { Icon, Shortcut } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { PanResponder, Pressable, Text, View } from "react-native";
 import { PRIORITIES, type Priority } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
+import { wordsOf } from "../shared/core/search";
 import { Automation, useEngineStatuses } from "./automation";
 import { Backlog } from "./backlog";
 import { Board, TaskList } from "./board";
-import { useAct, useTasks, type Act } from "./data";
+import { useAct, useSearch, useTasks, type Act, type Item } from "./data";
 import type { Navigation } from "./attention";
 import { useDisplay } from "./display";
 import { Detail } from "./detail";
 import { recentlyDone } from "./done";
-import { activeOf, applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
+import { activeOf, applyFilters, BACKLOG_SORTS, FilterChips, FilterMenu, filtersFor, SORTS, useFilters } from "./filters";
 import { GlobalSettings, ManageProjects } from "./global-settings";
 import { Inbox } from "./inbox";
 import { FormScroll, useKeyboardOverlap } from "./keyboard";
 import { mostUrgentColors, priorityColor } from "./colors";
+import { SEARCH_ACTION, SEARCH_SCOPE, SearchBox, SearchWords, useQuery } from "./search";
 import { ProjectSettings } from "./settings";
-import { Button, Dropdown, Field, IconButton, MenuItem, Popover, PRIORITY_ICON, styles } from "./ui";
+import { Button, Dropdown, Field, MenuItem, Popover, PRIORITY_ICON, styles, TextButton } from "./ui";
 import { onEscape } from "./web";
 
 type Tab = "board" | "backlog" | "inbox";
@@ -34,9 +37,10 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 const NARROW = 720;
 /**
  * Below these the top bar takes two lines, well before the columns give way: tabs and controls need
- * more room than four columns, and the project drop-down and an open search box more still.
+ * more room than four columns, and the project drop-down more still. The search box stands in the bar
+ * where there is room for it too; elsewhere a button brings it up on a line of its own.
  */
-const BAR = { base: 820, project: 110, search: 220 };
+const BAR = { base: 820, project: 110, search: 200 };
 /**
  * The task panel takes half of the view, and no less than `start` where there is room, until it is
  * dragged to another width. `rest` is what it leaves of the view at least.
@@ -59,7 +63,7 @@ export function Tracker(props: {
   request?: { id: string; at?: string };
 }) {
   const { theme, projects } = props;
-  const { muted, error, text } = styles(theme);
+  const { muted, error, text, row } = styles(theme);
   const act = useAct();
   const [tab, setTab] = useState<Tab>("board");
   const [page, setPage] = useState<Page | null>(null);
@@ -68,7 +72,10 @@ export function Tracker(props: {
   const [filters, setFilters] = useFilters(props.scope);
   const [display, choose] = useDisplay();
   const { board: view, cancelled, project: filterProject } = display;
-  const [searching, setSearching] = useState(!!filters.search);
+  const [query, setQuery] = useQuery(props.scope, tab);
+  /** The box was brought up with the button or the shortcut, where it does not stand in the bar. */
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchAsked, setSearchAsked] = useState(false);
   const [open, setOpen] = useState<{ id: string; edit: boolean } | null>(null);
   const [creating, setCreating] = useState<"backlog" | "todo" | null>(null);
   const [width, setWidth] = useState(0);
@@ -79,7 +86,12 @@ export function Tracker(props: {
     ? projects.filter((p) => p.id === filterProject)
     : projects;
   const { tasks, loading, error: failed } = useTasks(scoped);
-  const visible = applyFilters(tasks, filters);
+  const search = useSearch(scoped, query, tab);
+  const words = wordsOf(query);
+  const searching = words.length > 0;
+  /** Those that match, with where they did. All of them until a search is answered. */
+  const matching = (list: Item[]) =>
+    search.hits ? list.flatMap((t) => (search.hits!.has(t.id) ? [{ ...t, found: search.hits!.get(t.id) }] : [])) : list;
   const asList = view === "list" || (view === "auto" && narrow);
   // What the current tab has to filter, for the figures in the filter menu.
   // The list also shows the backlog and sub-tasks, which the columns do not.
@@ -89,6 +101,30 @@ export function Tracker(props: {
     if (t.status === "done") return recentlyDone(t);
     return t.status !== "proposed" && (t.status !== "cancelled" || cancelled);
   });
+  /** What a tab is given: those its filters and the search leave, and the same with parents for the columns. */
+  const shownIn = (of: Tab) => {
+    const filtered = applyFilters(tasks, filtersFor(filters, of));
+    const matched = matching(filtered);
+    // The columns have no cards for sub-tasks, so a parent stands for one that matches.
+    const parents = new Map(
+      (searching ? matched : []).flatMap((t) => (t.parent ? [[t.parent, { field: t.key, text: t.found?.text ?? t.title }] as const] : [])),
+    );
+    const own = new Map(matched.map((t) => [t.id, t]));
+    const carded = parents.size
+      ? filtered.flatMap((t) => own.get(t.id) ?? (parents.has(t.key) ? [{ ...t, found: parents.get(t.key) }] : []))
+      : matched;
+    return { matched, carded };
+  };
+  const shown = shownIn(tab);
+  const visible = tab === "board" && !asList ? shown.carded : shown.matched;
+  /** What a tab has to show of the tasks that match, done ones however old. */
+  const countIn = (of: Tab) => {
+    if (of === "inbox") return matching(tasks).filter((t) => t.attention || t.status === "proposed").length;
+    const { matched, carded } = shownIn(of);
+    if (of === "backlog") return matched.filter((t) => t.status === "backlog").length;
+    return (asList ? matched : carded).filter((t) => t.status !== "proposed" && (t.status !== "cancelled" || cancelled) && (asList || (!t.parent && t.status !== "backlog"))).length;
+  };
+  const found = search.hits ? countIn(tab) : null;
   const proposals = tasks.filter((t) => t.status === "proposed").length;
   const waiting = tasks.filter((t) => t.attention).length;
   const urgent = mostUrgentColors(theme, tasks);
@@ -98,7 +134,6 @@ export function Tracker(props: {
   const shownTask = open && (tasks.find((t) => t.id === open.id || t.key === open.id)?.id ?? open.id);
   // While the panel is open, a press on a row shows that task in it.
   const unfolds = (list: "backlog" | "inbox") => !open && (display[list] === "list" || (display[list] === "auto" && narrow));
-  const search = (value: string) => setFilters({ ...filters, search: value });
   const selected = scoped.length === 1 ? scoped[0] : null;
   const shownPage = page === "project" && !selected ? null : page;
   const openPage = (next: Page) => {
@@ -122,37 +157,54 @@ export function Tracker(props: {
   const opened = !!open;
   useEffect(() => (opened ? onEscape(() => root.current, () => setOpen(null)) : undefined), [opened]);
 
-  const stacked =
-    narrow || (width > 0 && width < BAR.base + (projects.length > 1 ? BAR.project : 0) + (searching ? BAR.search : 0));
+  // The shortcut works while this view is in front.
+  const scope = useActionScope(SEARCH_SCOPE);
+  const openSearch = () => {
+    setPage(null);
+    // A task that fills the view would hide the box.
+    if (narrow) setOpen(null);
+    setSearchOpen(true);
+    setSearchAsked(true);
+  };
+  useActionHandler(
+    SEARCH_ACTION,
+    () => {
+      // Leaving a settings page, or a task that fills the view, would lose what is typed there.
+      if (shownPage || (narrow && open)) return { handled: false };
+      openSearch();
+    },
+    { scope },
+  );
 
-  const searchBox = searching ? (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexGrow: 1, maxWidth: stacked ? undefined : 260, paddingLeft: 8, paddingRight: 1, borderRadius: 6, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
-      <TextInput
-        accessibilityLabel="Search"
-        onKeyPress={(e) => {
-          if (e.nativeEvent.key !== "Escape") return;
-          setSearching(false);
-          search("");
-        }}
-        autoFocus
-        placeholder="Search"
-        placeholderTextColor={theme.colors.foregroundMuted}
-        defaultValue={filters.search}
-        onChangeText={search}
-        // The box has the border; a focus ring round the input alone would leave the X outside it.
-        style={[text, { flex: 1, minWidth: 0, paddingVertical: 4 }, { outlineStyle: "none" } as object]}
-      />
-      <IconButton
+  const needed = BAR.base + (projects.length > 1 ? BAR.project : 0);
+  const stacked = narrow || (width > 0 && width < needed);
+  const inBar = !narrow && (width === 0 || width >= needed + BAR.search);
+
+  const searchBox = shownPage ? (
+      // Its room in the bar is kept, so that the controls before it stay where they are.
+      inBar ? <View style={{ width: BAR.search + 20 }} /> : null
+    ) : inBar || searchOpen || searching ? (
+      <SearchBox
+        // Each tab has its own text, and the box starts from it.
+        key={tab}
         theme={theme}
-        icon="X"
-        label="Close search"
-        onPress={() => {
-          setSearching(false);
-          search("");
+        value={query}
+        placeholder={`Search ${tab}`}
+        count={found}
+        asked={searchAsked}
+        onAnswered={() => setSearchAsked(false)}
+        width={inBar ? BAR.search + 20 : undefined}
+        onChange={(value) => {
+          setQuery(value);
+          // Emptying the box must not take it away from under the typing.
+          setSearchOpen(true);
+        }}
+        onClose={() => {
+          setQuery("");
+          setSearchOpen(false);
         }}
       />
-    </View>
-  ) : null;
+    ) : null;
 
   const tabs = (
     <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: narrow ? 14 : 20 }}>
@@ -192,6 +244,8 @@ export function Tracker(props: {
       <Dropdown
         theme={theme}
         label="Project"
+        // A name stays on one line, also beside the checkmark.
+        fit
         value={scoped === projects ? "all" : filterProject}
         options={[
           { value: "all", label: "All projects" },
@@ -206,30 +260,60 @@ export function Tracker(props: {
       />
     ) : null;
 
+  // The Inbox has an order of its own and takes no filters. A settings page keeps what its tab has.
+  const takesFilters = tab !== "inbox";
+  // The hidden ones stay as the last tab had them, so that they take the same room.
+  const lastList = useRef<Tab>("board");
+  if (takesFilters) lastList.current = tab;
+  const list = lastList.current;
+  const sorts = list === "backlog" ? BACKLOG_SORTS : SORTS;
+  const sort = list === "backlog" && filters.sort === "default" ? "priority" : filters.sort;
+  const automation = projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={narrow} act={act} /> : null;
+  const searchButton = inBar ? null : (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Search"
+      accessibilityState={{ expanded: !!searchBox }}
+      onPress={() => {
+        if (!searchBox) return openSearch();
+        setQuery("");
+        setSearchOpen(false);
+      }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 6 }}
+    >
+      <Icon name="Search" size={16} color={searchBox ? theme.colors.accent : theme.colors.foregroundMuted} />
+      {narrow ? null : <Shortcut action={SEARCH_ACTION} />}
+    </Pressable>
+  );
   const actions = (
     // At the right end of its line, also when it has wrapped onto one of its own.
     <View style={{ flexDirection: "row", alignItems: "center", gap: narrow ? 4 : 8, paddingVertical: 4, marginLeft: "auto" }}>
-      {projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={narrow} act={act} /> : null}
-      <FilterMenu theme={theme} tasks={tasks} counted={filterable} filters={filters} compact={narrow} onChange={setFilters} />
-      <Dropdown
-        theme={theme}
-        label="Sort"
-        textStyle={{ color: theme.colors.foregroundMuted }}
-        caption={narrow ? "" : "Sort"}
-        value={filters.sort}
-        options={SORTS.map((o) => (narrow ? { ...o, icon: o.value === filters.sort ? "ArrowUpDown" : undefined } : o))}
-        onChange={(sort) => setFilters({ ...filters, sort })}
-      />
-      <IconButton
-        theme={theme}
-        icon="Search"
-        label="Search"
-        active={searching}
-        onPress={() => {
-          if (searching) search("");
-          setSearching(!searching);
-        }}
-      />
+      {/* On one line, search and automation stand in the middle of the bar instead. */}
+      {stacked ? automation : null}
+      {/* The Inbox keeps their room, so that nothing moves when going to it and back. */}
+      <View
+        accessibilityElementsHidden={!takesFilters}
+        importantForAccessibility={takesFilters ? "auto" : "no-hide-descendants"}
+        // `visibility` exists on web only, where it also takes them out of the tab order.
+        style={[{ flexDirection: "row", alignItems: "center", gap: narrow ? 4 : 8 }, takesFilters ? null : ({ opacity: 0, pointerEvents: "none", visibility: "hidden" } as object)]}
+      >
+        <FilterMenu theme={theme} tasks={tasks} counted={filterable} filters={filters} tab={list} compact={narrow} onChange={setFilters} />
+        <Dropdown
+          theme={theme}
+          label="Sort"
+          textStyle={{ color: theme.colors.foregroundMuted }}
+          caption={narrow ? "" : "Sort"}
+          value={sort}
+          options={sorts.map((o) => (narrow ? { ...o, icon: o.value === sort ? "ArrowUpDown" : undefined } : o))}
+          onChange={(next) => {
+            if (list !== "backlog") return setFilters({ ...filters, sort: next });
+            // The backlog's Priority is either of two on the board, which gets back the one it had.
+            const had = filters.sort === "default" || filters.sort === "priority" ? filters.sort : filters.priorityAs;
+            setFilters({ ...filters, priorityAs: had, sort: next === "priority" ? (had ?? "default") : next });
+          }}
+        />
+      </View>
+      {stacked ? searchButton : null}
       <Popover theme={theme} label="More" triggerStyle={{ padding: 6 }} trigger={<Icon name="Ellipsis" size={16} color={theme.colors.foregroundMuted} />}>
         {(close) => (
           <>
@@ -317,21 +401,26 @@ export function Tracker(props: {
             {projectChoice ?? <View />}
             {actions}
           </View>
-          {searchBox}
           {tabs}
         </>
       ) : (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 20 }}>
+        <View style={{ zIndex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 14 }}>
           {projectChoice}
           {tabs}
-          <View style={{ flexGrow: 1 }} />
-          {searchBox}
+          {/* Takes the room between the tabs and the controls, and centers what is in it. */}
+          <View style={{ zIndex: 1, flexGrow: 1, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 8 }}>
+            {inBar ? searchBox : searchButton}
+            {automation}
+          </View>
           {actions}
         </View>
       )}
+      {!inBar && searchBox ? <View style={{ paddingVertical: 8 }}>{searchBox}</View> : null}
     </View>
   );
 
+  // Where else to look, when this tab has no match.
+  const elsewhere = found === 0 ? TABS.filter((t) => t.id !== tab).map((t) => ({ ...t, count: countIn(t.id) })).filter((t) => t.count) : [];
   const above = (
     <>
       {creating ? (
@@ -346,8 +435,31 @@ export function Tracker(props: {
           }}
         />
       ) : null}
-      <FilterChips theme={theme} filters={filters} onChange={setFilters} />
+      {takesFilters ? <FilterChips theme={theme} filters={filters} tab={tab} onChange={setFilters} /> : null}
       {failed ? <Text style={error}>{failed.message}</Text> : null}
+      {search.error ? <Text style={error}>{search.error.message}</Text> : null}
+      {found === 0 ? (
+        <View style={[row, { columnGap: 16, rowGap: 4 }]}>
+          <Text style={muted}>
+            No match in {TABS.find((t) => t.id === tab)!.label}
+          </Text>
+          {elsewhere.map((t) => (
+            <TextButton
+              key={t.id}
+              theme={theme}
+              muted
+              icon={t.icon}
+              label={`${t.count} in ${t.label}`}
+              onPress={() => {
+                // The search goes along.
+                setQuery(query, t.id);
+                setOpen(null);
+                setTab(t.id);
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
       {loading ? <Text style={muted}>Loading…</Text> : null}
     </>
   );
@@ -357,7 +469,7 @@ export function Tracker(props: {
   const floating = !narrow && !!open;
   const onBoard = !shownPage && tab === "board" && !asList;
   // Left out when empty, so that it takes no room.
-  const hasAbove = !!(creating || failed || loading || activeOf(filters).length);
+  const hasAbove = !!(creating || failed || search.error || found === 0 || loading || (takesFilters && activeOf(filtersFor(filters, tab)).length));
   const content = (
     <View
       style={{ flex: 1, minHeight: 0, paddingRight: floating && !onBoard ? drawerWidth : 0 }}
@@ -391,17 +503,17 @@ export function Tracker(props: {
               {above}
             </View>
           ) : null}
-          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={shownTask} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} searching={searching} selected={shownTask} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
         </View>
       ) : (
         <FormScroll contentContainerStyle={{ padding: margin, gap: 12 }}>
           {above}
           {tab === "board" ? (
-            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} selected={shownTask} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} searching={searching} selected={shownTask} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
           ) : tab === "backlog" ? (
-            <Backlog theme={theme} tasks={visible} all={tasks} filters={filters} act={act} selected={shownTask} unfolds={unfolds("backlog")} compact={narrow} onOpen={onOpen} />
+            <Backlog theme={theme} tasks={visible} searching={searching} all={tasks} filters={filters} act={act} selected={shownTask} unfolds={unfolds("backlog")} compact={narrow} onOpen={onOpen} />
           ) : (
-            <Inbox theme={theme} tasks={tasks} act={act} navigation={props.navigation} selected={shownTask} unfolds={unfolds("inbox")} compact={narrow} onOpen={onOpen} />
+            <Inbox theme={theme} tasks={matching(tasks)} all={tasks} searching={searching} act={act} navigation={props.navigation} selected={shownTask} unfolds={unfolds("inbox")} compact={narrow} onOpen={onOpen} />
           )}
         </FormScroll>
       )}
@@ -424,38 +536,40 @@ export function Tracker(props: {
   );
 
   return (
-    <View
-      ref={root}
-      collapsable={false}
-      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      // Dragging the drawer's edge must not select the text it passes over.
-      style={[{ flex: 1, backgroundColor: theme.colors.surface0, paddingBottom: keyboard }, resizing ? ({ userSelect: "none" } as object) : null]}
-    >
-      {narrow && detail ? (
-        detail
-      ) : (
-        <>
-          {bar}
-          <View style={{ flex: 1, minHeight: 0 }}>
-            {content}
-            {detail ? (
-              <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: drawerWidth, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
-                <Resizer
-                  theme={theme}
-                  width={drawerWidth}
-                  onDragging={setResizing}
-                  onResize={(next) => {
-                    session.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
-                    setDrawer(session.drawer);
-                  }}
-                />
-                {detail}
-              </View>
-            ) : null}
-          </View>
-        </>
-      )}
-    </View>
+    <SearchWords.Provider value={words}>
+      <View
+        ref={root}
+        collapsable={false}
+        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+        // Dragging the drawer's edge must not select the text it passes over.
+        style={[{ flex: 1, backgroundColor: theme.colors.surface0, paddingBottom: keyboard }, resizing ? ({ userSelect: "none" } as object) : null]}
+      >
+        {narrow && detail ? (
+          detail
+        ) : (
+          <>
+            {bar}
+            <View style={{ flex: 1, minHeight: 0 }}>
+              {content}
+              {detail ? (
+                <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: drawerWidth, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
+                  <Resizer
+                    theme={theme}
+                    width={drawerWidth}
+                    onDragging={setResizing}
+                    onResize={(next) => {
+                      session.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
+                      setDrawer(session.drawer);
+                    }}
+                  />
+                  {detail}
+                </View>
+              ) : null}
+            </View>
+          </>
+        )}
+      </View>
+    </SearchWords.Provider>
   );
 }
 

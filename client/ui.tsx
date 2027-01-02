@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import type { Priority, Status } from "../shared/core/model";
 import type { PhaseName } from "../shared/core/phase";
@@ -323,13 +323,17 @@ export function Popover(props: {
   label: string;
   trigger: React.ReactNode;
   width?: number;
+  /** Wider than `width` where its lines need that. */
+  fit?: boolean;
   triggerStyle?: object;
   children(close: () => void): React.ReactNode;
   onOpen?(): void;
   /** Gives way when a row is short of room. */
   shrink?: boolean;
+  /** Ends the panel where this view ends. Else it starts where the trigger does. */
+  alignEnd?: RefObject<View | null>;
 }) {
-  const { theme, width = 220 } = props;
+  const { theme, width = 220, alignEnd } = props;
   const anchor = useRef<View>(null);
   const window = useWindowDimensions();
   const [at, setAt] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -345,7 +349,10 @@ export function Popover(props: {
           accessibilityLabel={props.label}
           onPress={() => {
             props.onOpen?.();
-            anchor.current?.measureInWindow((x, y, w, h) => setAt({ x, y, w, h }));
+            anchor.current?.measureInWindow((x, y, w, h) => {
+              if (!alignEnd) return setAt({ x, y, w, h });
+              alignEnd.current?.measureInWindow((left, _, across) => setAt({ x: left + across - width, y, w, h }));
+            });
           }}
           style={props.triggerStyle}
         >
@@ -360,7 +367,7 @@ export function Popover(props: {
               position: "absolute",
               ...(up ? { bottom: window.height - at.y + 4 } : { top: below }),
               left: Math.max(8, Math.min(at.x, window.width - width - 8)),
-              width,
+              ...(props.fit ? { minWidth: width, maxWidth: window.width - 16 } : { width }),
               maxHeight: (up ? at.y : window.height - below) - 12,
               backgroundColor: theme.colors.surface1,
               borderColor: theme.colors.border,
@@ -390,6 +397,8 @@ export function MenuItem(props: {
   disabled?: boolean;
   /** A figure at the far end. */
   aside?: React.ReactNode;
+  /** Keeps the checkmark's room also where there is none, so that choosing does not change the width. */
+  keepCheck?: boolean;
   onPress(): void;
 }) {
   const { theme } = props;
@@ -411,12 +420,13 @@ export function MenuItem(props: {
       })}
     >
       {props.icon ? <Icon name={props.icon} size={14} color={props.color ?? theme.colors.foregroundMuted} /> : null}
-      <View style={{ flex: 1 }}>
+      {/* In a list that widens, the text has to count for the width, which with `flex: 1` it does not on native. */}
+      <View style={props.keepCheck ? { flexGrow: 1, flexShrink: 1 } : { flex: 1 }}>
         <Text style={text}>{props.label}</Text>
         {props.hint ? <Text style={muted}>{props.hint}</Text> : null}
       </View>
       {props.aside === undefined ? null : <Text style={muted}>{props.aside}</Text>}
-      {props.checked || props.aside !== undefined ? (
+      {props.keepCheck || props.checked || props.aside !== undefined ? (
         // Kept empty beside a figure, so that figures line up.
         <View style={{ width: 14 }}>{props.checked ? <Icon name="Check" size={14} color={theme.colors.accent} /> : null}</View>
       ) : null}
@@ -479,6 +489,8 @@ export function Dropdown<V extends string>(props: {
   /** Framed like an input, for forms. */
   boxed?: boolean;
   shrink?: boolean;
+  /** The list widens for long lines, rather than wrapping them. */
+  fit?: boolean;
 }) {
   const { theme, boxed } = props;
   const { text, muted } = styles(theme);
@@ -487,6 +499,7 @@ export function Dropdown<V extends string>(props: {
     <Popover
       theme={theme}
       shrink={props.shrink}
+      fit={props.fit}
       label={`${props.label}: ${chosen?.label ?? ""}`}
       width={boxed ? 320 : undefined}
       triggerStyle={
@@ -515,6 +528,7 @@ export function Dropdown<V extends string>(props: {
             hint={option.blocked ?? option.hint}
             disabled={!!option.blocked}
             checked={option.value === props.value}
+            keepCheck={props.fit}
             onPress={() => {
               close();
               if (option.value !== props.value) props.onChange(option.value);

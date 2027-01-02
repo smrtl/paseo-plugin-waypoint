@@ -144,6 +144,10 @@ export const OPERATIONS = {
     label: z.string().optional(),
     all: z.boolean().optional().describe("Include proposals and cancelled tasks"),
   }),
+  "task.search": read(APP, "Find a project's tasks by the words in them, comments and questions included", {
+    project: z.string(),
+    query: z.string(),
+  }),
   "task.of_session": read(APP, "Find the task an agent session works or worked on", { session: z.string() }),
   "task.next": read(ALL, "Show the next ready task", { project }),
   "task.update": write(ALL, "Edit a task. Content is frozen while an agent works on it", {

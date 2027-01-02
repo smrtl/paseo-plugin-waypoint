@@ -7,6 +7,7 @@ import { since, wanted } from "./attention";
 import type { Item } from "./data";
 import { Facts, rowStyle, RowText } from "./entry";
 import { resetTime } from "./limits";
+import { Marked, Match } from "./search";
 import { attentionColors, nextColor, phaseColor, priorityColor, shade, statusColor } from "./colors";
 import { PHASE, STATUS, styles } from "./ui";
 
@@ -79,6 +80,7 @@ export function TaskRow(props: { theme: PluginTheme; task: Item; selected: boole
           )
         }
         title={task.title}
+        found={task.found}
         meta={
           <>
             {task.key}
@@ -156,11 +158,16 @@ export function Card(props: {
       <View style={{ flexDirection: "row", gap: 6, height: titleLine, alignItems: "center" }}>
         <Icon name={STATUS[task.status].icon} size={16} color={statusColor(theme, task.status)} />
         <Text style={[text, { flex: 1, lineHeight: titleLine }]} numberOfLines={1}>
-          {task.title}
+          <Marked theme={theme}>{task.title}</Marked>
         </Text>
       </View>
       <View style={line}>
-        {state ? (
+        {/* While searching, where it matched takes this line, so that the card keeps its height. */}
+        {task.found ? (
+          <Text style={[meta, { flexShrink: 1 }]} numberOfLines={1}>
+            <Match theme={theme} found={task.found} />
+          </Text>
+        ) : state ? (
           <View style={{ flexDirection: "row", gap: 4, alignItems: "center", flexShrink: 0, maxWidth: "100%" }}>
             {state.icon ? <Icon name={state.icon} size={13} color={state.iconColor ?? state.color} /> : null}
             <Text style={[meta, state.color ? { color: state.color, opacity: 1, fontWeight: "600" }  : null]} numberOfLines={1}>
@@ -168,12 +175,12 @@ export function Card(props: {
             </Text>
           </View>
         ) : null}
-        {task.labels.slice(0, 2).map((label) => (
+        {(task.found ? [] : task.labels.slice(0, 2)).map((label) => (
           <Text key={label} numberOfLines={1} style={[meta, { flexShrink: 1, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 4, paddingHorizontal: 4 }]}>
             {label}
           </Text>
         ))}
-        {task.labels.length > 2 ? <Text style={meta}>+{task.labels.length - 2}</Text> : null}
+        {!task.found && task.labels.length > 2 ? <Text style={meta}>+{task.labels.length - 2}</Text> : null}
       </View>
       <View style={line}>
         <Text style={meta} numberOfLines={1}>

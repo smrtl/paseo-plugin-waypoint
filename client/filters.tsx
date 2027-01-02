@@ -1,4 +1,4 @@
-// Search, filters and sort (spec 11.6).
+// Filters and sort (spec 11.6).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
@@ -20,14 +20,20 @@ export const SORTS: { value: Sort; label: string; hint?: string }[] = [
   { value: "updated", label: "Recently updated" },
 ];
 
+/** The backlog is a ranked list, so priority order is its default and there is no other. */
+export const BACKLOG_SORTS: typeof SORTS = [
+  { value: "priority", label: "Priority", hint: "Then your order" },
+  ...SORTS.filter((o) => o.value !== "default" && o.value !== "priority"),
+];
+
 export interface Filters {
-  search: string;
   sort: Sort;
+  /** Which of its two priority orders the board had when the backlog chose another order. */
+  priorityAs?: "default" | "priority";
   chosen: Record<Group, string[]>;
 }
 
 const NONE: Filters = {
-  search: "",
   sort: "default",
   chosen: { priority: [], label: [], only: [] },
 };
@@ -51,13 +57,24 @@ export function useFilters(scope: string) {
   return [filters, set] as const;
 }
 
-export function applyFilters(tasks: Item[], { search, chosen }: Filters): Item[] {
-  const wanted = search.trim().toLowerCase();
+/**
+ * The filters that apply to a tab. "Show only" says nothing about tasks in the backlog, so that tab
+ * leaves it out, and keeps what is chosen for the board.
+ */
+export const filtersFor = (filters: Filters, tab: string): Filters =>
+  tab === "backlog" ? { ...filters, chosen: { ...filters.chosen, only: [] } } : filters;
+
+/** Without the filters that the tab shows. */
+const cleared = (filters: Filters, tab: string): Filters => ({
+  ...filters,
+  chosen: { ...NONE.chosen, only: tab === "backlog" ? filters.chosen.only : [] },
+});
+
+export function applyFilters(tasks: Item[], { chosen }: Filters): Item[] {
   const any = (group: Group, values: string[]) =>
     !chosen[group].length || values.some((v) => chosen[group].includes(v));
   return tasks.filter(
     (t) =>
-      (!wanted || `${t.key} ${t.title}`.toLowerCase().includes(wanted)) &&
       any("priority", [t.priority]) &&
       any("label", t.labels) &&
       chosen.only.every((name) => ONLY[name as keyof typeof ONLY](t)),
@@ -96,11 +113,12 @@ export function FilterMenu(props: {
   counted: Item[];
   filters: Filters;
   compact: boolean;
+  tab: string;
   onChange(filters: Filters): void;
 }) {
-  const { theme, filters, onChange, compact } = props;
+  const { theme, filters, onChange, compact, tab } = props;
   const { muted, text } = styles(theme);
-  const active = activeOf(filters).length;
+  const active = activeOf(filtersFor(filters, tab)).length;
   const labels = [...new Set(props.tasks.flatMap((t) => t.labels))].sort();
   const only: Record<keyof typeof ONLY, { icon: string; color?: string }> = {
     "Needs input": { icon: "TriangleAlert", color: needsInput(theme).mark },
@@ -150,9 +168,9 @@ export function FilterMenu(props: {
     >
       {() => (
         <>
-          {active ? <MenuItem theme={theme} label="Clear filters" icon="X" onPress={() => onChange({ ...filters, chosen: NONE.chosen })} /> : null}
+          {active ? <MenuItem theme={theme} label="Clear filters" icon="X" onPress={() => onChange(cleared(filters, tab))} /> : null}
           {groups.map(({ group, title, values }) =>
-            values.length ? (
+            values.length && !(tab === "backlog" && group === "only") ? (
               <View key={group}>
                 <Text style={[muted, { paddingHorizontal: 8, paddingTop: 8 }]}>{title}</Text>
                 {values.map(({ value, icon, color, count }) => (
@@ -177,10 +195,10 @@ export function FilterMenu(props: {
 }
 
 /** What is filtered out, each removable. Takes no room when nothing is. */
-export function FilterChips(props: { theme: PluginTheme; filters: Filters; onChange(filters: Filters): void }) {
-  const { theme, filters, onChange } = props;
+export function FilterChips(props: { theme: PluginTheme; filters: Filters; tab: string; onChange(filters: Filters): void }) {
+  const { theme, filters, tab, onChange } = props;
   const { muted, row } = styles(theme);
-  const active = activeOf(filters);
+  const active = activeOf(filtersFor(filters, tab));
   if (!active.length) return null;
   return (
     <View style={row}>
@@ -196,7 +214,7 @@ export function FilterChips(props: { theme: PluginTheme; filters: Filters; onCha
           <Icon name="X" size={12} color={theme.colors.foregroundMuted} />
         </Pressable>
       ))}
-      <Pressable accessibilityRole="button" onPress={() => onChange({ ...filters, chosen: NONE.chosen })}>
+      <Pressable accessibilityRole="button" onPress={() => onChange(cleared(filters, tab))}>
         <Text style={muted}>Clear all</Text>
       </Pressable>
     </View>
