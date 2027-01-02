@@ -28,7 +28,7 @@ import {
   type Observation,
   type PermissionRequest,
 } from "../../shared/core/engine";
-import { NeedsPerson, Unreachable, type AgentRuntime, type Forge, type FormerWorkspace, type Git, type PullRequest, type Workspaces } from "../../shared/core/engine-ports";
+import { NeedsPerson, Unreachable, type AgentRuntime, type Forge, type FormerWorkspace, type Git, type PrStatus, type PullRequest, type Workspaces } from "../../shared/core/engine-ports";
 import { requestInput, requestReview, submitReview } from "../../shared/core/agents";
 import { holdsTask, isClosed, wantedRole } from "../../shared/core/lifecycle";
 import { setStatus } from "../../shared/core/manual";
@@ -37,7 +37,7 @@ import { waitingOn } from "../../shared/core/dependencies";
 import { compareReady, readyTasks } from "../../shared/core/ordering";
 import type { PendingEffect, Preset, PresetHold, ProjectRecord } from "../../shared/core/ports";
 import { developerPrompt, nudgePrompt, resumePrompt, reviewerPrompt } from "../../shared/core/prompts";
-import { needsPullRequest, pullRequestEvent, pullRequestReopened, pullRequestReviewed, recordMergeTry, reviewAgain, reviewRequested, reviewsToTake, startMerge, unhandledReviews } from "../../shared/core/pull-requests";
+import { needsPullRequest, prStatus, pullRequestEvent, pullRequestReopened, pullRequestReviewed, recordMergeTry, reviewAgain, reviewRequested, reviewsToTake, startMerge, unhandledReviews } from "../../shared/core/pull-requests";
 import type { Command, Service } from "../../shared/core/service";
 import type { AgentStatus, EngineStatus, MergeState, TaskHold } from "../../shared/views";
 import { isAnswered, toReply } from "../../shared/core/questions";
@@ -359,6 +359,8 @@ export class Engine {
       blocked: false,
       behind: false,
       checksUnread: false,
+      checkCounts: { passed: 0, failed: 0, running: 0, skipped: 0 },
+      review: null,
       needsReview: false,
       changesRequested: [],
       reviewRequests: [],
@@ -1937,6 +1939,14 @@ export class Engine {
     if (seen) seen.permission = null;
     const reply = allow && asked.questions ? toReply(asked.questions, answers ?? {}) : undefined;
     service.execute(projectId, actor, (s, c) => permissionAnswered(s, c, id, reply));
+  }
+
+  /** What the forge says of the pull request of a task that is being worked on. */
+  pullRequestStatus(project: ProjectRecord, task: Task): PrStatus | null {
+    if ((task.status !== "in_progress" && task.status !== "in_review") || this.direct(project, task)) return null;
+    const url = task.execution?.prUrl;
+    const pr = url ? this.prs.get(url)?.pr : null;
+    return pr ? prStatus(pr) : null;
   }
 
   /** What the surfaces show of a task's agent beyond its stored state. */

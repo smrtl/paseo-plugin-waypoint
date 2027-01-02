@@ -44,6 +44,12 @@ export function readyToMerge(theme: PluginTheme): { mark: string; text: string }
   return { mark: light ? "#16a34a" : "#4ade80", text: light ? "#016a2b" : "#4ade80" };
 }
 
+/** A mark for the checks or the review of a pull request. */
+export function markColor(theme: PluginTheme, tone: "good" | "bad" | "muted"): string {
+  if (tone === "good") return theme.colors.statusSuccess;
+  return tone === "bad" ? theme.colors.statusDanger : theme.colors.foregroundMuted;
+}
+
 /** The highlight of a task that waits on a person. */
 export function attentionColors(theme: PluginTheme, attention: Attention): { mark: string; text: string } {
   return attention.reason === "awaiting_merge" ? readyToMerge(theme) : needsInput(theme);

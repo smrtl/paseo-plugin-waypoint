@@ -14,6 +14,7 @@ import { useKept } from "./kept";
 import { FormScroll } from "./keyboard";
 import { resetTime } from "./limits";
 import { PullRequestRow } from "./links";
+import { prLines } from "./marks";
 import { canForceDone, confirmation, forceDoneConfirmation } from "./moves";
 import { ProposalBody } from "./proposals";
 import { phaseColor, priorityColor, statusColor } from "./colors";
@@ -306,6 +307,16 @@ function Body(props: {
             </View>
           ) : null}
           {task.prUrl ? <PullRequestRow theme={theme} url={task.prUrl} /> : null}
+          {/* Under the address, clear of its icon. */}
+          {prLines(task.pr).length ? (
+            <View style={{ paddingLeft: 22, gap: 2 }}>
+              {prLines(task.pr).map((line, i) => (
+                <Text key={i} selectable style={muted}>
+                  {line}
+                </Text>
+              ))}
+            </View>
+          ) : null}
           {!canForceDone(task) ? null : (
             // No wider than its words, so that only they can be pressed.
             <View style={{ alignSelf: "flex-start" }}>

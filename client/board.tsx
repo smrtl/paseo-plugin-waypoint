@@ -30,6 +30,8 @@ interface Props {
 }
 
 const COLUMNS: Status[] = ["todo", "in_progress", "in_review", "done"];
+/** Room for the bottom row of a card with sub-task progress, an agent and the marks of a pull request. */
+const NARROWEST = 260;
 const GAP = 12;
 
 /** Where a card is on the window. */
@@ -120,7 +122,7 @@ export function Board(props: Props) {
   const [confirm, setConfirm] = useState<{ task: Item; to: Status } | null>(null);
   const shown: Status[] = props.cancelled ? [...COLUMNS, "cancelled"] : COLUMNS;
   // Columns share the width equally, whatever their cards say, and scroll at their narrowest.
-  const width = compact ? 260 : Math.max(190, Math.floor((available - GAP * (shown.length - 1)) / shown.length));
+  const width = compact ? NARROWEST : Math.max(NARROWEST, Math.floor((available - GAP * (shown.length - 1)) / shown.length));
   // The panel lies over the board, which keeps its width and scrolls to show what is underneath.
   const covered = props.covered ?? 0;
   const scroller = useRef<ScrollView>(null);

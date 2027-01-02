@@ -252,6 +252,8 @@ export const openPullRequest = (url: string, head: string): PullRequest => ({
   blocked: false,
   behind: false,
   checksUnread: false,
+  checkCounts: { passed: 1, failed: 0, running: 0, skipped: 0 },
+  review: null,
   needsReview: false,
   changesRequested: [],
   reviewRequests: [],

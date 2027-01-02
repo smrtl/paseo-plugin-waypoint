@@ -1,9 +1,18 @@
 // The only writer of PR-driven transitions (spec 8.1).
 import { apply, fail, type Context, type Result, type State } from "./change";
 import { cancelRun, clearAttention, isMergeFlag, isStarted, moveTo, raiseAttention, returnToDeveloper } from "./lifecycle";
+import type { PrStatus, PullRequest } from "./engine-ports";
 import type { Task } from "./model";
 
 export type PrEvent = "merged" | "closed" | "conflict" | "checks_failed";
+
+/** What the app shows of a pull request. Null once it is merged or closed. */
+export function prStatus({ state, checks, checkCounts, failing, review }: PullRequest): PrStatus | null {
+  if (state !== "open") return null;
+  // Without a single check, and where they cannot be read, `checks` does not speak of any.
+  const any = !!checkCounts && Object.values(checkCounts).some((n) => n > 0);
+  return { checks: any ? checks : null, counts: checkCounts, failing, review };
+}
 
 export function pullRequestEvent(
   state: State,
