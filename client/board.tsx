@@ -5,12 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, ScrollView, Text, View } from "react-native";
 import type { Status } from "../shared/core/model";
 import { Card, TaskRow } from "./card";
-import type { Act, Item } from "./data";
+import type { Item } from "./data";
 import { recentlyDone } from "./done";
 import { EntryGroup } from "./entry";
 import { compare, type Filters, type Sort } from "./filters";
 import { confirmation, dropZone, type DropZone } from "./moves";
 import { mostUrgentColors, needsInput, shade, statusColor } from "./colors";
+import type { Move } from "./undo";
 import { Button, Confirm, GroupTitle, STATUS, styles, TextButton } from "./ui";
 
 interface Props {
@@ -22,7 +23,7 @@ interface Props {
   /** Matches among the done tasks show however old they are. */
   searching: boolean;
   selected: string | null;
-  act: Act;
+  move: Move;
   onOpen(id: string): void;
   onNewTodo(): void;
   /** How much of the board's right side lies under the task panel. */
@@ -115,7 +116,7 @@ function Zone(props: { theme: PluginTheme; status: Status; zone: DropZone; over:
 }
 
 export function Board(props: Props) {
-  const { theme, tasks, filters, compact, act } = props;
+  const { theme, tasks, filters, compact } = props;
   const { muted } = styles(theme);
   const toast = useToast();
   const columns = useRef(new Map<Status, View>());
@@ -153,7 +154,6 @@ export function Board(props: Props) {
     return () => cancelAnimationFrame(frame);
     // Only for a task that was just opened: it must not scroll again as tasks change.
   }, [props.selected, !!covered, available]);
-  const move = (task: Item, to: Status, closePr?: boolean) => act("task.set_status", { key: task.id, status: to, closePr });
   const asked = confirm ? confirmation(confirm.task, confirm.to) : null;
 
   // Measured as the drag starts, before anything can move the columns.
@@ -199,7 +199,7 @@ export function Board(props: Props) {
     const why = task.blocked[to];
     if (why) toast.show(why);
     else if (confirmation(task, to)) setConfirm({ task, to });
-    else void move(task, to);
+    else void props.move([task], to);
   }
 
   function open(id: string) {
@@ -285,7 +285,7 @@ export function Board(props: Props) {
           title={`Move ${confirm.task.key} to ${STATUS[confirm.to].label}?`}
           action="Move"
           onConfirm={(closePr) => {
-            void move(confirm.task, confirm.to, closePr);
+            void props.move([confirm.task], confirm.to, closePr);
             setConfirm(null);
           }}
           onKeep={() => setConfirm(null)}

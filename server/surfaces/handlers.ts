@@ -297,6 +297,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
           id,
           to: input.status,
           expectedFrom: input.from,
+          untouched: input.untouched,
           surface: caller.surface,
           closePr: input.closePr,
         }),

@@ -460,6 +460,7 @@ export function TextButton(props: {
   accessibilityLabel?: string;
   /** Whether what it opens is open. */
   expanded?: boolean;
+  onFocusChange?(focused: boolean): void;
 }) {
   const { theme } = props;
   const { text, muted } = styles(theme);
@@ -471,6 +472,8 @@ export function TextButton(props: {
       aria-expanded={props.expanded}
       disabled={props.disabled}
       onPress={props.onPress}
+      onFocus={() => props.onFocusChange?.(true)}
+      onBlur={() => props.onFocusChange?.(false)}
       hitSlop={6}
       style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, opacity: props.disabled ? 0.5 : 1 }}
     >

@@ -141,6 +141,14 @@ describe("surfaces", () => {
     ).resolves.toMatchObject({ attention: null, comments: [{ text: "The first" }] });
   });
 
+  it("passes on that a move is only to be made while no agent or request is on the task", async () => {
+    await call("task.create", { title: "x", status: "todo" }, app);
+    await call("task.set_status", { key: "ONE-1", status: "in_progress" }, app);
+    await call("task.attention.flag", { key: "ONE-1", message: "Which?" }, app);
+    const back = { key: "ONE-1", status: "todo", from: "in_progress", untouched: true } as const;
+    await expect(call("task.set_status", back, app)).rejects.toThrow(/needs input now/);
+  });
+
   it("checks the model of a preset only when it changes", async () => {
     service.updatePreset(person, "Developer", { provider: "claude/retired" });
     const save = (provider: string) => call("preset.update", { name: "Developer", provider, prompt: "New" }, app);

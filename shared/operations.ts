@@ -162,6 +162,7 @@ export const OPERATIONS = {
     key,
     status,
     from: status.optional(),
+    untouched: z.boolean().optional().describe("Refuse if an agent is on the task or it needs input"),
     closePr: z.boolean().optional().describe("App only, when cancelling: close the pull request too"),
   }),
   "task.cancel": write(ALL, "Cancel a task and its open sub-tasks", { key }),

@@ -2,7 +2,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Attention, AttentionReason } from "../shared/core/model";
 import type { TaskSummary } from "../shared/views";
@@ -10,6 +10,7 @@ import type { Act } from "./data";
 import { forget, useKept } from "./kept";
 import { PullRequestRow } from "./links";
 import { confirmation } from "./moves";
+import { Replaced } from "./undo";
 import { attentionColors } from "./colors";
 import { Button, Confirm, Field, IconButton, styles, TextButton } from "./ui";
 import { Questions } from "./questions";
@@ -119,11 +120,18 @@ export function AttentionBody(props: { theme: PluginTheme; task: Waiting; act: A
     if (settled) forget(`${name} `);
     return settled;
   };
-  const resolve = (action: "retry" | "rework" | "todo") =>
-    settle(act("task.attention.resolve", { key, action, comment: reply || undefined }));
+  const replaced = useContext(Replaced);
+  const resolve = (action: "retry" | "rework" | "todo") => {
+    // Retrying leaves the task where it is.
+    if (action !== "retry") replaced();
+    return settle(act("task.attention.resolve", { key, action, comment: reply || undefined }));
+  };
   const [cancelling, setCancelling] = useState(false);
   const asked = confirmation(props.task, "cancelled");
-  const cancel = (closePr?: boolean) => settle(act("task.set_status", { key, status: "cancelled", closePr }));
+  const cancel = (closePr?: boolean) => {
+    replaced();
+    return settle(act("task.set_status", { key, status: "cancelled", closePr }));
+  };
   const answerPermission = (allow: boolean, answers?: Record<string, string>) =>
     settle(act("task.permission", { key, requestId: permission!.id, allow, answers }));
   // A little more air than the default, for text that is read through.

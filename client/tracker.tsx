@@ -23,6 +23,7 @@ import { FormScroll, useKeyboardOverlap } from "./keyboard";
 import { mostUrgentColors, priorityColor } from "./colors";
 import { SEARCH_ACTION, SEARCH_SCOPE, SearchBox, SearchWords, useQuery } from "./search";
 import { ProjectSettings } from "./settings";
+import { Replaced, UndoBar, useUndo } from "./undo";
 import { Button, Dropdown, Field, MenuItem, Popover, PRIORITY_ICON, styles, TextButton } from "./ui";
 import { onEscape } from "./web";
 
@@ -96,6 +97,7 @@ function Tasks(props: {
     ? projects.filter((p) => p.id === filterProject)
     : projects;
   const { tasks, loading, error: failed } = useTasks(scoped);
+  const undo = useUndo(act, tasks, projects);
   const search = useSearch(scoped, query, tab);
   const words = wordsOf(query);
   const searching = words.length > 0;
@@ -514,15 +516,15 @@ function Tasks(props: {
               {above}
             </View>
           ) : null}
-          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} searching={searching} selected={shownTask} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} searching={searching} selected={shownTask} move={undo.move} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
         </View>
       ) : (
         <FormScroll contentContainerStyle={{ padding: margin, gap: 12 }}>
           {above}
           {tab === "board" ? (
-            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} searching={searching} selected={shownTask} act={act} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} searching={searching} selected={shownTask} move={undo.move} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
           ) : tab === "backlog" ? (
-            <Backlog theme={theme} tasks={visible} searching={searching} all={tasks} filters={filters} act={act} selected={shownTask} unfolds={unfolds("backlog")} compact={narrow} onOpen={onOpen} />
+            <Backlog theme={theme} tasks={visible} searching={searching} all={tasks} filters={filters} act={act} move={undo.move} selected={shownTask} unfolds={unfolds("backlog")} compact={narrow} onOpen={onOpen} />
           ) : (
             <Inbox theme={theme} tasks={matching(tasks)} all={tasks} searching={searching} act={act} navigation={props.navigation} selected={shownTask} unfolds={unfolds("inbox")} compact={narrow} onOpen={onOpen} />
           )}
@@ -539,6 +541,7 @@ function Tasks(props: {
       editing={open.edit}
       projects={projects}
       act={act}
+      move={undo.move}
       navigation={props.navigation}
       onOpen={onOpen}
       onClose={() => setOpen(null)}
@@ -548,38 +551,42 @@ function Tasks(props: {
 
   return (
     <SearchWords.Provider value={words}>
-      <View
-        ref={root}
-        collapsable={false}
-        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-        // Dragging the drawer's edge must not select the text it passes over.
-        style={[{ flex: 1, backgroundColor: theme.colors.surface0, paddingBottom: keyboard }, resizing ? ({ userSelect: "none" } as object) : null]}
-      >
-        {narrow && detail ? (
-          detail
-        ) : (
-          <>
-            {bar}
-            <View style={{ flex: 1, minHeight: 0 }}>
-              {content}
-              {detail ? (
-                <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: drawerWidth, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
-                  <Resizer
-                    theme={theme}
-                    width={drawerWidth}
-                    onDragging={setResizing}
-                    onResize={(next) => {
-                      session.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
-                      setDrawer(session.drawer);
-                    }}
-                  />
-                  {detail}
-                </View>
-              ) : null}
-            </View>
-          </>
-        )}
-      </View>
+      <Replaced.Provider value={undo.dismiss}>
+        <View
+          ref={root}
+          collapsable={false}
+          onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+          // Dragging the drawer's edge must not select the text it passes over.
+          style={[{ flex: 1, backgroundColor: theme.colors.surface0, paddingBottom: keyboard }, resizing ? ({ userSelect: "none" } as object) : null]}
+        >
+          {narrow && detail ? (
+            detail
+          ) : (
+            <>
+              {bar}
+              <View style={{ flex: 1, minHeight: 0 }}>
+                {content}
+                {detail ? (
+                  <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: drawerWidth, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
+                    <Resizer
+                      theme={theme}
+                      width={drawerWidth}
+                      onDragging={setResizing}
+                      onResize={(next) => {
+                        session.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
+                        setDrawer(session.drawer);
+                      }}
+                    />
+                    {detail}
+                  </View>
+                ) : null}
+              </View>
+            </>
+          )}
+          {/* Over what is beside the task panel; a panel that fills the view has it at its foot. */}
+          <UndoBar theme={theme} offer={undo.offer} onUndo={undo.undo} onExpire={undo.dismiss} right={floating ? drawerWidth : 0} bottom={keyboard} />
+        </View>
+      </Replaced.Provider>
     </SearchWords.Provider>
   );
 }
