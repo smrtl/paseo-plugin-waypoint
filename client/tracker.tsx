@@ -88,7 +88,8 @@ function Tasks(props: {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchAsked, setSearchAsked] = useState(false);
   const [open, setOpen] = useState<{ id: string; edit: boolean } | null>(null);
-  const [creating, setCreating] = useState<"backlog" | "todo" | null>(null);
+  /** The new task form, with the project already decided where a lane asked for it. */
+  const [creating, setCreating] = useState<{ status: "backlog" | "todo"; project?: string } | null>(null);
   const [width, setWidth] = useState(0);
   const [drawer, setDrawer] = useState(session.drawer);
 
@@ -130,6 +131,8 @@ function Tasks(props: {
     return { matched, carded };
   };
   const shown = shownIn(tab);
+  // One lane would say nothing.
+  const grouped = display.lanes && scoped.length > 1;
   const visible = tab === "board" && !asList ? shown.carded : shown.matched;
   /** What a tab has to show of the tasks that match, done ones however old. */
   const countIn = (of: Tab) => {
@@ -364,6 +367,40 @@ function Tasks(props: {
                     }}
                   />
                 )}
+                {tab === "board" && scoped.length > 1 ? (
+                  <MenuItem
+                    theme={theme}
+                    label="Group by project"
+                    icon="Rows3"
+                    checked={display.lanes}
+                    onPress={() => {
+                      choose({ lanes: !display.lanes });
+                      close();
+                    }}
+                  />
+                ) : null}
+                {tab === "board" && !asList && grouped ? (
+                  <>
+                    <MenuItem
+                      theme={theme}
+                      label="Close all"
+                      icon="ChevronsDownUp"
+                      onPress={() => {
+                        choose({ closedLanes: [...new Set([...display.closedLanes, ...scoped.map((p) => p.id)])] });
+                        close();
+                      }}
+                    />
+                    <MenuItem
+                      theme={theme}
+                      label="Open all"
+                      icon="ChevronsUpDown"
+                      onPress={() => {
+                        choose({ closedLanes: display.closedLanes.filter((id) => !scoped.some((p) => p.id === id)) });
+                        close();
+                      }}
+                    />
+                  </>
+                ) : null}
                 {tab === "board" ? (
                   <MenuItem
                     theme={theme}
@@ -401,7 +438,7 @@ function Tasks(props: {
           </>
         )}
       </Popover>
-      {projects.length ? <Button theme={theme} selected label={narrow ? "New" : "New task"} onPress={() => setCreating("backlog")} /> : null}
+      {projects.length ? <Button theme={theme} selected label={narrow ? "New" : "New task"} onPress={() => setCreating({ status: "backlog" })} /> : null}
     </View>
   );
 
@@ -441,7 +478,8 @@ function Tasks(props: {
           theme={theme}
           act={act}
           projects={scoped}
-          status={creating}
+          status={creating.status}
+          project={creating.project}
           onDone={(id) => {
             setCreating(null);
             if (id) setOpen({ id, edit: true });
@@ -483,6 +521,17 @@ function Tasks(props: {
   const onBoard = !shownPage && tab === "board" && !asList;
   // Left out when empty, so that it takes no room.
   const hasAbove = !!(creating || failed || search.error || found === 0 || loading || (takesFilters && activeOf(filtersFor(filters, tab)).length));
+  const lanes = grouped
+    ? {
+        projects: scoped,
+        closed: display.closedLanes,
+        loading,
+        narrowed: !!search.hits || activeOf(filtersFor(filters, "board")).length > 0,
+        onToggle: (id: string) =>
+          choose({ closedLanes: display.closedLanes.includes(id) ? display.closedLanes.filter((c) => c !== id) : [...display.closedLanes, id] }),
+        onNewTodo: (project: string) => setCreating({ status: "todo", project }),
+      }
+    : undefined;
   const content = (
     <View
       style={{ flex: 1, minHeight: 0, paddingRight: floating && !onBoard ? drawerWidth : 0 }}
@@ -516,13 +565,13 @@ function Tasks(props: {
               {above}
             </View>
           ) : null}
-          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} searching={searching} selected={shownTask} move={undo.move} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+          <Board covered={floating ? drawerWidth - margin : 0} theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} searching={searching} selected={shownTask} move={undo.move} onOpen={onOpen} onNewTodo={() => setCreating({ status: "todo" })} lanes={lanes} />
         </View>
       ) : (
         <FormScroll contentContainerStyle={{ padding: margin, gap: 12 }}>
           {above}
           {tab === "board" ? (
-            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} searching={searching} selected={shownTask} move={undo.move} onOpen={onOpen} onNewTodo={() => setCreating("todo")} />
+            <TaskList theme={theme} tasks={visible} filters={filters} compact={narrow} cancelled={cancelled} searching={searching} selected={shownTask} move={undo.move} onOpen={onOpen} onNewTodo={() => setCreating({ status: "todo" })} />
           ) : tab === "backlog" ? (
             <Backlog theme={theme} tasks={visible} searching={searching} all={tasks} filters={filters} act={act} move={undo.move} selected={shownTask} unfolds={unfolds("backlog")} compact={narrow} onOpen={onOpen} />
           ) : (
@@ -646,6 +695,8 @@ function NewTask(props: {
   act: Act;
   projects: ProjectRecord[];
   status: "backlog" | "todo";
+  /** Where it goes, if that is not to be asked. */
+  project?: string;
   onDone(openId: string | null): void;
 }) {
   const { theme, act, projects } = props;
@@ -653,7 +704,13 @@ function NewTask(props: {
   const [title, setTitle] = useState("");
   const [priority, setPriority] = useState<Priority>("medium");
   const [status, setStatus] = useState(props.status);
-  const [project, setProject] = useState(projects.length === 1 ? projects[0].id : "");
+  const [chosen, setProject] = useState("");
+  // Only one that is shown: the drop-down can be changed while the form is open.
+  const among = (id: string | undefined) => projects.find((p) => p.id === id);
+  const fixed = among(props.project);
+  const project = (fixed ?? among(chosen) ?? (projects.length === 1 ? projects[0] : undefined))?.id ?? "";
+  // Asked again with the form open, as by a lane's +, for another status or project.
+  useEffect(() => setStatus(props.status), [props.status, props.project]);
 
   async function create(thenEdit: boolean) {
     const made = (await act("task.create", { project, title, priority, status })) as { id: string } | undefined;
@@ -665,7 +722,9 @@ function NewTask(props: {
     <View style={{ gap: 8, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
       <Field theme={theme} label="What needs doing?" onChange={setTitle} onSubmit={() => ready && create(false)} />
       <View style={[row, { gap: 16 }]}>
-        {projects.length > 1 ? (
+        {fixed ? (
+          <Text style={styles(theme).muted}>{fixed.name}</Text>
+        ) : projects.length > 1 ? (
           <Dropdown theme={theme} label="Choose a project" value={project} options={projects.map((p) => ({ value: p.id, label: p.name }))} onChange={setProject} />
         ) : null}
         <Dropdown<Priority> theme={theme} label="Priority" value={priority} options={PRIORITIES.map((p) => ({ value: p, label: p, icon: PRIORITY_ICON[p], color: priorityColor(theme, p) }))} onChange={setPriority} />

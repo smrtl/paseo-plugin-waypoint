@@ -48,6 +48,10 @@ export const schema = z.object({
   // A value that is absent, or that another version wrote, gives way to the default.
   board: z.enum(["auto", "columns", "list"]).catch("auto"),
   cancelled: z.boolean().catch(false),
+  /** Whether the board of several projects has a lane for each. */
+  lanes: z.boolean().catch(false),
+  /** IDs of the projects whose lanes are closed. */
+  closedLanes: z.array(z.string()).catch([]),
   backlog: rows,
   inbox: rows,
   /** An ID, or "all". One that is gone by now shows all too. */
@@ -59,6 +63,9 @@ export type Display = z.infer<typeof schema>;
 
 /** The same for two filters that say the same, in whatever order their fields were set. */
 const written = (filters: Filters | undefined) => (filters ? JSON.stringify(view.parse(filters)) : "");
+
+/** Lists say the same when they read the same. */
+const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
 
 /** What is saved, with what was chosen here on top. */
 export function overlay(saved: Display, chosen: Partial<Display>): Display {
@@ -74,7 +81,7 @@ export function overlay(saved: Display, chosen: Partial<Display>): Display {
 export function pending(chosen: Partial<Display>, saved: Display): Partial<Display> {
   const { views, ...rest } = chosen;
   const left: Partial<Display> = Object.fromEntries(
-    Object.entries(rest).filter(([key, value]) => value !== saved[key as keyof typeof rest]),
+    Object.entries(rest).filter(([key, value]) => differs(value, saved[key as keyof typeof rest])),
   );
   const changed = Object.entries(views ?? {}).filter(([scope, filters]) => written(filters) !== written(saved.views[scope]));
   if (changed.length) left.views = Object.fromEntries(changed);

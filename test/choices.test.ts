@@ -7,7 +7,7 @@ const filtered: Filters = { sort: "created", chosen: { priority: ["high"], label
 
 describe("the kept choices", () => {
   it("has a default for everything", () => {
-    expect(defaults).toEqual({ board: "auto", cancelled: false, backlog: "auto", inbox: "auto", project: "all", views: {} });
+    expect(defaults).toEqual({ board: "auto", cancelled: false, lanes: false, closedLanes: [], backlog: "auto", inbox: "auto", project: "all", views: {} });
   });
 
   it("keeps what was saved before filters were", () => {
@@ -56,6 +56,11 @@ describe("what is left to save", () => {
     const chosen = { board: "list" as const, views: { all: { chosen: filtered.chosen, priorityAs: undefined, sort: filtered.sort } } };
     expect(pending(chosen, overlay(defaults, chosen))).toEqual({});
     expect(pending(chosen, schema.parse(JSON.parse(JSON.stringify(overlay(defaults, chosen)))))).toEqual({});
+  });
+
+  it("is nothing once the closed lanes are written", () => {
+    expect(pending({ closedLanes: ["p1"] }, schema.parse({ closedLanes: ["p1"] }))).toEqual({});
+    expect(pending({ closedLanes: [] }, schema.parse({ closedLanes: ["p1"] }))).toEqual({ closedLanes: [] });
   });
 
   it("is what differs", () => {

@@ -21,6 +21,26 @@ export function colorOfText(view: unknown, text: string): string | null {
   return found && style ? style(found).color : null;
 }
 
+/**
+ * Styles that keep something in view while what is around it scrolls, and that let a sideways
+ * scroller scroll down too. Null on native, which has neither.
+ */
+export const pinned =
+  Platform.OS === "web"
+    ? ({
+        top: { position: "sticky", top: 0, zIndex: 2 },
+        left: { position: "sticky", left: 0 },
+        bothWays: { overflowY: "auto" },
+      } as unknown as { top: object; left: object; bothWays: object })
+    : null;
+
+/** The width a scroll bar takes of a view that scrolls down. */
+export function scrollBarWidth(view: unknown): number {
+  if (Platform.OS !== "web") return 0;
+  const element = view as { offsetWidth?: number; clientWidth?: number } | null;
+  return (element?.offsetWidth ?? 0) - (element?.clientWidth ?? 0);
+}
+
 /** Selects all that is in a text box. Does nothing on native. */
 export function selectText(input: unknown): void {
   if (Platform.OS === "web") (input as { select?(): void } | null)?.select?.();
