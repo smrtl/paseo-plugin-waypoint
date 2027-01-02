@@ -1,8 +1,8 @@
 // Taking back the last move: what is offered, and the bar that offers it (spec 11.2).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Platform, Text, View, type ViewProps } from "react-native";
+import { createContext, useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Platform, StyleSheet, Text, View, type ViewProps } from "react-native";
 import type { Status } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
 import type { TaskSummary } from "../shared/views";
@@ -16,8 +16,11 @@ const OFFERED = 8000;
 
 type Movable = TaskSummary & { project: Pick<ProjectRecord, "id" | "automation"> };
 
-/** Moves tasks of one project by hand. Every such move goes through here, as it replaces the offer. */
+/** Moves tasks of one project by hand, and offers to take that back where it can be. */
 export type Move = (tasks: Movable[], to: Status, closePr?: boolean) => Promise<void>;
+
+/** Called by what moves a task without `Move`, as that replaces the offer too. */
+export const Replaced = createContext(() => {});
 
 type Shown = Offer & { turn: number };
 
@@ -36,15 +39,16 @@ export function useUndo(act: Act, tasks: Item[], projects: ProjectRecord[]) {
     const turn = ++turns.current;
     setKept(null);
     const back: Offer["tasks"] = [];
+    let moved = 0;
     for (const task of chosen) {
       const can = undoable(task, to, task.project.automation === "running");
-      if ((await act("task.set_status", { key: task.id, status: to, closePr })) && can) {
-        back.push({ id: task.id, key: task.key, from: task.status, seen: false });
-      }
+      if (!(await act("task.set_status", { key: task.id, status: to, closePr }))) continue;
+      moved++;
+      if (can) back.push({ id: task.id, key: task.key, from: task.status, seen: false });
     }
     if (turn !== turns.current || !back.length) return;
     const { id: projectId, automation } = chosen[0]!.project;
-    setKept({ turn, projectId, running: automation === "running", to, count: back.length, tasks: back });
+    setKept({ turn, projectId, running: automation === "running", to, count: moved, tasks: back });
   };
 
   const undo = async () => {
@@ -52,13 +56,15 @@ export function useUndo(act: Act, tasks: Item[], projects: ProjectRecord[]) {
     setKept(null);
     const { count, to } = offer;
     let restored = 0;
+    let why = "";
     for (const task of offer.tasks) {
       const input = { key: task.id, status: task.from, from: to, untouched: true };
-      // Of several, how many stayed is said once rather than why for each.
-      if (await act("task.set_status", input, count > 1 ? () => {} : undefined)) restored++;
+      // Of several, how many stayed is said once, with one of the reasons.
+      const note = count > 1 ? (reason: string) => (why = reason) : undefined;
+      if (await act("task.set_status", input, note)) restored++;
     }
     const stayed = count - restored;
-    if (count > 1 && stayed) toast.show(`${stayed} of ${count} tasks had moved on and could not be moved back`, { variant: "error" });
+    if (count > 1 && stayed) toast.show(`${stayed} of ${count} tasks could not be moved back${why ? `: ${why}` : ""}`, { variant: "error" });
   };
 
   return { offer, move, undo, dismiss: () => setKept(null) };
@@ -91,12 +97,17 @@ export function UndoBar(props: BarProps) {
     <View
       accessibilityLiveRegion="polite"
       aria-live="polite"
-      style={{ position: "absolute", left: 0, right: props.right, bottom: props.bottom + 12, paddingHorizontal: 12, alignItems: "center", zIndex: 20, pointerEvents: "box-none" }}
+      style={[sheet.over, { right: props.right, bottom: props.bottom + 12 }]}
     >
       {offer ? <Pill {...props} offer={offer} /> : null}
     </View>
   );
 }
+
+// From a style sheet, as react-native-web drops `box-none` from a plain style object.
+const sheet = StyleSheet.create({
+  over: { position: "absolute", left: 0, paddingHorizontal: 12, alignItems: "center", zIndex: 20, pointerEvents: "box-none" },
+});
 
 function Pill({ theme, offer, onUndo, onExpire }: BarProps & { offer: Shown }) {
   const { text } = styles(theme);

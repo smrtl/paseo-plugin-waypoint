@@ -23,7 +23,7 @@ import { FormScroll, useKeyboardOverlap } from "./keyboard";
 import { mostUrgentColors, priorityColor } from "./colors";
 import { SEARCH_ACTION, SEARCH_SCOPE, SearchBox, SearchWords, useQuery } from "./search";
 import { ProjectSettings } from "./settings";
-import { UndoBar, useUndo } from "./undo";
+import { Replaced, UndoBar, useUndo } from "./undo";
 import { Button, Dropdown, Field, MenuItem, Popover, PRIORITY_ICON, styles, TextButton } from "./ui";
 import { onEscape } from "./web";
 
@@ -551,40 +551,42 @@ function Tasks(props: {
 
   return (
     <SearchWords.Provider value={words}>
-      <View
-        ref={root}
-        collapsable={false}
-        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-        // Dragging the drawer's edge must not select the text it passes over.
-        style={[{ flex: 1, backgroundColor: theme.colors.surface0, paddingBottom: keyboard }, resizing ? ({ userSelect: "none" } as object) : null]}
-      >
-        {narrow && detail ? (
-          detail
-        ) : (
-          <>
-            {bar}
-            <View style={{ flex: 1, minHeight: 0 }}>
-              {content}
-              {detail ? (
-                <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: drawerWidth, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
-                  <Resizer
-                    theme={theme}
-                    width={drawerWidth}
-                    onDragging={setResizing}
-                    onResize={(next) => {
-                      session.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
-                      setDrawer(session.drawer);
-                    }}
-                  />
-                  {detail}
-                </View>
-              ) : null}
-            </View>
-          </>
-        )}
-        {/* Over what is beside the task panel; a panel that fills the view has it at its foot. */}
-        <UndoBar theme={theme} offer={undo.offer} onUndo={undo.undo} onExpire={undo.dismiss} right={floating ? drawerWidth : 0} bottom={keyboard} />
-      </View>
+      <Replaced.Provider value={undo.dismiss}>
+        <View
+          ref={root}
+          collapsable={false}
+          onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+          // Dragging the drawer's edge must not select the text it passes over.
+          style={[{ flex: 1, backgroundColor: theme.colors.surface0, paddingBottom: keyboard }, resizing ? ({ userSelect: "none" } as object) : null]}
+        >
+          {narrow && detail ? (
+            detail
+          ) : (
+            <>
+              {bar}
+              <View style={{ flex: 1, minHeight: 0 }}>
+                {content}
+                {detail ? (
+                  <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: drawerWidth, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
+                    <Resizer
+                      theme={theme}
+                      width={drawerWidth}
+                      onDragging={setResizing}
+                      onResize={(next) => {
+                        session.drawer = Math.max(DRAWER.min, Math.min(next, width - DRAWER.rest));
+                        setDrawer(session.drawer);
+                      }}
+                    />
+                    {detail}
+                  </View>
+                ) : null}
+              </View>
+            </>
+          )}
+          {/* Over what is beside the task panel; a panel that fills the view has it at its foot. */}
+          <UndoBar theme={theme} offer={undo.offer} onUndo={undo.undo} onExpire={undo.dismiss} right={floating ? drawerWidth : 0} bottom={keyboard} />
+        </View>
+      </Replaced.Provider>
     </SearchWords.Provider>
   );
 }

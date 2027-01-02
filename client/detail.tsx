@@ -1,7 +1,7 @@
 // Everything about one task (spec 11.5). A side panel when wide, a full page when narrow.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Markdown, TextInput } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { PRIORITIES, STATUSES, SUBTASK_STATUSES, type Actor, type Priority, type Status } from "../shared/core/model";
 import type { ProjectRecord } from "../shared/core/ports";
@@ -17,7 +17,7 @@ import { PullRequestRow } from "./links";
 import { prLines } from "./marks";
 import { canForceDone, confirmation, forceDoneConfirmation } from "./moves";
 import { ProposalBody } from "./proposals";
-import type { Move } from "./undo";
+import { Replaced, type Move } from "./undo";
 import { phaseColor, priorityColor, statusColor } from "./colors";
 import { Button, Check, Confirm, Dropdown, Field, IconButton, PHASE, PRIORITY_ICON, Section, STATUS, styles, TextButton } from "./ui";
 
@@ -115,6 +115,7 @@ function Body(props: {
   // Gone once the reason is, such as when the agent was detached meanwhile.
   const asked = moving && moving !== task.status && !task.blocked[moving] ? confirmation(task, moving) : null;
   const [forcing, setForcing] = useState(false);
+  const replaced = useContext(Replaced);
   // Creating the workspace and the agent takes a while.
   const [starting, setStarting] = useState(false);
   const start = async () => {
@@ -334,6 +335,7 @@ function Body(props: {
                   title={`Force ${task.key} to done?`}
                   action="Force done"
                   onConfirm={(closePr) => {
+                    replaced();
                     void act("task.force-done", { key, closePr });
                     setForcing(false);
                   }}
