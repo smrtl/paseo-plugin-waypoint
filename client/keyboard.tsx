@@ -1,7 +1,7 @@
 // Keeps what is being typed above the on-screen keyboard, which Paseo does not do for a plugin's
 // screen. Browsers see to it themselves, so nothing here does anything on the web.
 import { ScrollView } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState, type ComponentRef, type RefObject } from "react";
+import { createContext, useEffect, useRef, useState, type ComponentRef, type RefObject } from "react";
 import { Dimensions, Keyboard, Platform, TextInput, View, type ScrollViewProps } from "react-native";
 
 /** Room left under the focused box for the buttons that send it. */
@@ -27,11 +27,18 @@ export function useKeyboardOverlap(view: RefObject<View | null>): number {
   return overlap;
 }
 
+/**
+ * Keeps the scroll view around it from scrolling, for what is dragged in it by a finger. Browsers are told in
+ * another way (`watchPointer`), as there this would take the scroll bar away.
+ */
+export const ScrollLock = createContext<(locked: boolean) => void>(() => {});
+
 /** A scroll view that brings the focused text box back into sight when the keyboard shrinks it. */
 export function FormScroll(props: ScrollViewProps) {
   const frame = useRef<View>(null);
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const offset = useRef(0);
+  const [locked, setLocked] = useState(false);
   const reveal = () => {
     if (Platform.OS === "web" || !Keyboard.isVisible()) return;
     const input = TextInput.State.currentlyFocusedInput();
@@ -49,6 +56,7 @@ export function FormScroll(props: ScrollViewProps) {
     <View ref={frame} collapsable={false} style={{ flex: 1, minHeight: 0 }} onLayout={reveal}>
       <ScrollView
         {...props}
+        {...(locked && Platform.OS !== "web" ? { scrollEnabled: false } : null)}
         ref={scroller}
         style={{ flex: 1 }}
         // A button beside the box works on the first press, without closing the keyboard first.
@@ -57,7 +65,9 @@ export function FormScroll(props: ScrollViewProps) {
           offset.current = e.nativeEvent.contentOffset.y;
         }}
         scrollEventThrottle={16}
-      />
+      >
+        <ScrollLock.Provider value={setLocked}>{props.children}</ScrollLock.Provider>
+      </ScrollView>
     </View>
   );
 }

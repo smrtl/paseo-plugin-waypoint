@@ -96,15 +96,17 @@ function tint(color: string, alpha: string): string | undefined {
 /**
  * Background and border for something that belongs to a status or a warning. Dark themes need
  * more color than light ones for the same separation. `alert` is for a card that waits on a
- * person, which gets more color than any status.
+ * person. Its bright outline makes it stand out, so the fill only has to hint at the color. `quiet` is for
+ * every other card, which must stay darker than those on dark themes, or they look sunken.
  */
-export function shade(theme: PluginTheme, color: string, strength: "faint" | "card" | "strong" | "alert") {
+export function shade(theme: PluginTheme, color: string, strength: "faint" | "quiet" | "card" | "strong" | "alert") {
   const dark = theme.appearance !== "light";
   const [fill, edge] = {
     faint: dark ? ["17", "24"] : ["0f", "1f"],
+    quiet: dark ? ["26", "70"] : ["26", "59"],
     card: dark ? ["3d", "70"] : ["26", "59"],
     strong: dark ? ["57", "99"] : ["38", "80"],
-    alert: dark ? ["70", "99"] : ["4d", "80"],
+    alert: dark ? ["29", "99"] : ["1f", "80"],
   }[strength];
   return { backgroundColor: tint(color, fill), borderColor: tint(color, edge) ?? theme.colors.border };
 }

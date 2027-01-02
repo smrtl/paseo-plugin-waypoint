@@ -86,6 +86,7 @@ function Proposal(props: {
     <Entry
       theme={theme}
       lead={<Check theme={theme} label={`Select ${task.key}`} checked={props.checked} onPress={props.onCheck} />}
+      leadPresses
       title={task.title}
       age={since(task.createdAt)}
       meta={

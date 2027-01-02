@@ -44,6 +44,13 @@ const WHAT_FOR: Record<AttentionReason, { label: string; icon: string }> = {
 /** What a person is wanted for, in a word or two. */
 export const whatFor = (attention: Attention) => WHAT_FOR[attention.reason];
 
+/** The same for a task in a list, which says how many questions there are if there are several. */
+export function wanted(task: Pick<TaskSummary, "permission"> & { attention: Attention }) {
+  const count = questionsOf(task)?.length ?? 0;
+  const what = whatFor(task.attention);
+  return count > 1 ? { ...what, label: `${count} questions` } : what;
+}
+
 /** Absent on apps that cannot navigate from a plugin. */
 export type Navigation = PluginScreenProps["navigation"];
 

@@ -3,7 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { previewOf } from "../shared/core/questions";
-import { AttentionBody, questionsOf, since, whatFor, type Navigation } from "./attention";
+import { AttentionBody, questionsOf, since, wanted, type Navigation } from "./attention";
 import { attentionColors, needsInput, readyToMerge } from "./colors";
 import type { Act, Item } from "./data";
 import { Entries, Entry } from "./entry";
@@ -90,7 +90,7 @@ function Waiting(props: {
   const { theme, task, navigation } = props;
   const { row } = styles(theme);
   const attention = task.attention!;
-  const { label, icon } = whatFor(attention);
+  const { label, icon } = wanted({ ...task, attention });
   const color = attentionColors(theme, attention).text;
   const questions = questionsOf(task);
   // That it can be merged is said already, so for that what the reviewer wrote.
@@ -107,7 +107,7 @@ function Waiting(props: {
       age={since(attention.since)}
       meta={
         <>
-          {task.key} · <Text style={{ color }}>{questions && questions.length > 1 ? `${questions.length} questions` : label}</Text>
+          {task.key} · <Text style={{ color }}>{label}</Text>
         </>
       }
       preview={preview}
