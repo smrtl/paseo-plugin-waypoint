@@ -401,7 +401,7 @@ export function Board(props: Props & { lanes?: Lanes }) {
     // A closed lane hides the highlights of its cards, so its header carries the most urgent one.
     const urgent = open ? null : mostUrgent(cards);
     const waiting = urgent ? wanted({ ...urgent, attention: urgent.attention! }) : null;
-    const counts = open ? [] : shown.map((status) => ({ status, count: cards.filter((t) => t.status === status).length }));
+    const counts = shown.map((status) => ({ status, count: cards.filter((t) => t.status === status).length }));
     const said = [
       `${project.name}, ${cards.length} card${cards.length === 1 ? "" : "s"}`,
       ...counts.map(({ status, count }) => `${count} ${STATUS[status].label}`),
