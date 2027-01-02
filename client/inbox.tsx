@@ -14,7 +14,11 @@ import { styles, TextButton } from "./ui";
 
 export function Inbox(props: {
   theme: PluginTheme;
+  /** Those that match, while searching. */
   tasks: Item[];
+  /** All of them, for which row starts unfolded. */
+  all: Item[];
+  searching: boolean;
   act: Act;
   navigation?: Navigation;
   /** The task in the task panel. */
@@ -27,15 +31,19 @@ export function Inbox(props: {
   const { theme, unfolds } = props;
   const { muted } = styles(theme);
   const merge = (task: Item) => task.attention!.reason === "awaiting_merge";
-  const waiting = props.tasks
-    .filter((t) => t.attention)
-    .sort((a, b) => Number(merge(a)) - Number(merge(b)) || a.attention!.since.localeCompare(b.attention!.since));
+  const inOrder = (tasks: Item[]) =>
+    tasks
+      .filter((t) => t.attention)
+      .sort((a, b) => Number(merge(a)) - Number(merge(b)) || a.attention!.since.localeCompare(b.attention!.since));
+  const waiting = inOrder(props.tasks);
+  // A search must not move which one starts unfolded.
+  const every = inOrder(props.all);
   const idOf = (task: Item) => `${task.id}-${task.attention!.since}`;
 
   // The first is unfolded, and the next one once that is dealt with. One that comes in above it
   // later does not take its place, as it may be being answered.
   const [first, setFirst] = useKept<string | null>("inbox first", null);
-  const current = waiting.some((t) => idOf(t) === first) ? first : waiting.length ? idOf(waiting[0]!) : null;
+  const current = every.some((t) => idOf(t) === first) ? first : every.length ? idOf(every[0]!) : null;
   if (current !== first) setFirst(current);
   const [chosen, setChosen] = useKept<Record<string, boolean>>("inbox unfolded", {});
 
@@ -59,7 +67,7 @@ export function Inbox(props: {
 
   return (
     <View style={{ gap: 20 }}>
-      {waiting.length ? null : <Text style={muted}>Nothing is waiting on you.</Text>}
+      {waiting.length || props.searching ? null : <Text style={muted}>Nothing is waiting on you.</Text>}
       {inputs.length ? (
         <Entries theme={theme} title="Needs input" color={needsInput(theme).text} count={inputs.length}>
           {rows(inputs)}
@@ -104,6 +112,7 @@ function Waiting(props: {
       theme={theme}
       lead={<Icon name={icon} size={16} color={color} />}
       title={task.title}
+      found={task.found}
       age={since(attention.since)}
       meta={
         <>

@@ -1,6 +1,7 @@
 // What operations return. Tasks refer to each other by key.
 import type { HandRun, PermissionRequest } from "./core/engine";
 import type { PresetHold } from "./core/ports";
+import type { Found } from "./core/search";
 import type { Phase } from "./core/phase";
 import type { Activity, Attention, Comment, Priority, Role, Route, Status, Task } from "./core/model";
 
@@ -82,6 +83,13 @@ export interface TaskSummary {
   blocked: Partial<Record<Status, string>>;
   /** Set on proposals. */
   proposal: { rationale: string; sourceTask: string | null; similar: string[] } | null;
+}
+
+/** A task that a search matched. */
+export interface SearchHit {
+  id: string;
+  /** Null when its key and title show the match. */
+  found: Found | null;
 }
 
 export interface TaskDetail extends TaskSummary {

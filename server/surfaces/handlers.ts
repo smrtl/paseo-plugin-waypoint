@@ -7,6 +7,7 @@ import { nextReady, readyTasks } from "../../shared/core/ordering";
 import { phase } from "../../shared/core/phase";
 import type { ProjectRecord } from "../../shared/core/ports";
 import { accept, dismiss, propose, similarTasks } from "../../shared/core/proposals";
+import { match, wordsOf } from "../../shared/core/search";
 import type { Command, Service } from "../../shared/core/service";
 import type { Engine } from "../engine/engine";
 import { addComment, createBatch, createTask, updateTask, type BatchItem } from "../../shared/core/tasks";
@@ -273,6 +274,14 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         .filter((t) => !input.label || t.labels.includes(input.label))
         .sort((a, b) => a.rank - b.rank);
       return summaries(id, wanted, tasks);
+    },
+    "task.search": async (input, caller) => {
+      const { id } = await findProject(input.project, caller);
+      const words = wordsOf(input.query);
+      return service.listTasks(id).flatMap((task) => {
+        const hit = match(task, service.comments(task.id), words);
+        return hit ? [{ id: task.id, ...hit }] : [];
+      });
     },
     "task.of_session": (input) => taskOfSession(input.session),
     "task.next": async (input, caller) => {

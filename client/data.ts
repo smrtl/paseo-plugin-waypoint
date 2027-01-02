@@ -2,14 +2,20 @@
 import { usePaseo, useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 import type { GlobalSettings } from "../shared/core/model";
 import type { Preset, ProjectRecord } from "../shared/core/ports";
+import type { Found } from "../shared/core/search";
 import type { Input, OperationName } from "../shared/operations";
 import { changes, RPC } from "../shared/rpc";
-import type { TaskDetail, TaskSummary } from "../shared/views";
+import type { SearchHit, TaskDetail, TaskSummary } from "../shared/views";
 
 export type PaseoProject = { id: string; name: string; path: string };
-export type Item = TaskSummary & { project: ProjectRecord };
+export type Item = TaskSummary & {
+  project: ProjectRecord;
+  /** While searching, where it matched, if its key and title do not show that. */
+  found?: Found | null;
+};
 
 export function useRefresh() {
   const queryClient = useQueryClient();
@@ -47,6 +53,30 @@ export function useTasks(projects: ProjectRecord[]) {
   return {
     tasks: queries.flatMap((q, i) => (q.data ?? []).map((t): Item => ({ ...t, project: projects[i] }))),
     loading: queries.some((q) => q.isPending),
+    error: queries.find((q) => q.error)?.error ?? null,
+  };
+}
+
+/**
+ * The tasks of the given projects that match, by ID, or null when nothing is searched for or no answer
+ * has come yet. While the next answer is on its way the last one of the same `view` stands.
+ */
+export function useSearch(projects: ProjectRecord[], query: string, view: string) {
+  const searchTasks = useRpc(RPC["task.search"]);
+  const wanted = query.trim();
+  const queries = useQueries({
+    queries: (wanted ? projects : []).map((p) => ({
+      queryKey: ["waypoint", "search", p.id, wanted],
+      queryFn: () => searchTasks({ project: p.id, query: wanted }) as Promise<SearchHit[]>,
+    })),
+  });
+  const last = useRef<{ view: string; hits: Map<string, Found | null> } | null>(null);
+  if (!wanted) last.current = null;
+  else if (queries.every((q) => q.data)) {
+    last.current = { view, hits: new Map(queries.flatMap((q) => q.data!).map((h) => [h.id, h.found])) };
+  }
+  return {
+    hits: last.current?.view === view ? last.current.hits : null,
     error: queries.find((q) => q.error)?.error ?? null,
   };
 }

@@ -1,4 +1,4 @@
-// Search, filters and sort (spec 11.6).
+// Filters and sort (spec 11.6).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
@@ -21,13 +21,11 @@ export const SORTS: { value: Sort; label: string; hint?: string }[] = [
 ];
 
 export interface Filters {
-  search: string;
   sort: Sort;
   chosen: Record<Group, string[]>;
 }
 
 const NONE: Filters = {
-  search: "",
   sort: "default",
   chosen: { priority: [], label: [], only: [] },
 };
@@ -51,13 +49,11 @@ export function useFilters(scope: string) {
   return [filters, set] as const;
 }
 
-export function applyFilters(tasks: Item[], { search, chosen }: Filters): Item[] {
-  const wanted = search.trim().toLowerCase();
+export function applyFilters(tasks: Item[], { chosen }: Filters): Item[] {
   const any = (group: Group, values: string[]) =>
     !chosen[group].length || values.some((v) => chosen[group].includes(v));
   return tasks.filter(
     (t) =>
-      (!wanted || `${t.key} ${t.title}`.toLowerCase().includes(wanted)) &&
       any("priority", [t.priority]) &&
       any("label", t.labels) &&
       chosen.only.every((name) => ONLY[name as keyof typeof ONLY](t)),

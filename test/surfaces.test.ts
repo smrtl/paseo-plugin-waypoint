@@ -57,7 +57,7 @@ describe("the operation table", () => {
   ];
   // Reads the rows above do not spell out: "get and list are read-only".
   const reads: OperationName[] = ["project.list", "project.get", "preset.list", "preset.get", "settings.get", "engine.status"];
-  const appHelpers: OperationName[] = ["project.paseo", "task.of_session"];
+  const appHelpers: OperationName[] = ["project.paseo", "task.of_session", "task.search"];
 
   it("offers each operation on the surfaces the spec gives it", () => {
     const expected = new Map<OperationName, readonly string[]>([

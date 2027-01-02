@@ -24,6 +24,7 @@ export function Backlog(props: {
   /** Whether rows unfold in place. If not, they show their task in the panel. */
   unfolds: boolean;
   compact: boolean;
+  searching: boolean;
   onOpen(id: string): void;
 }) {
   const { theme, filters, act } = props;
@@ -55,7 +56,8 @@ export function Backlog(props: {
     }
   }
 
-  if (!tasks.length) return <Text style={muted}>The backlog is empty. Planned tasks land here.</Text>;
+  // A search that matches nothing is spoken of above.
+  if (!tasks.length) return props.searching ? null : <Text style={muted}>The backlog is empty. Planned tasks land here.</Text>;
   return (
     <View style={{ gap: 20 }}>
       {projects.map((project) => {
@@ -106,6 +108,7 @@ export function Backlog(props: {
                     }
                     leadPresses
                     title={task.title}
+                    found={task.found}
                     meta={
                       <>
                         {task.key} · <Facts theme={theme} priority={task.priority} labels={task.labels} />

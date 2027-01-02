@@ -3,7 +3,9 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
 import type { Priority } from "../shared/core/model";
+import type { Found } from "../shared/core/search";
 import { priorityColor, rowColor } from "./colors";
+import { Marked, Match } from "./search";
 import { styles, TextButton } from "./ui";
 
 /** Narrow enough for the eye to follow a text from one line to the next. */
@@ -31,6 +33,8 @@ export function RowText(props: {
   end?: React.ReactNode;
   /** Shows all of a long title. */
   full?: boolean;
+  /** While searching, a third line saying where it matched. */
+  found?: Found | null;
   selected: boolean;
   /** For a row that unfolds, whether it is. */
   expanded?: boolean;
@@ -50,11 +54,16 @@ export function RowText(props: {
         {props.leadPresses ? null : lead}
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text numberOfLines={props.full ? undefined : 1} style={[text, { fontWeight: "600" }]}>
-            {props.title}
+            <Marked theme={props.theme}>{props.title}</Marked>
           </Text>
           <Text numberOfLines={1} style={muted}>
             {props.meta}
           </Text>
+          {props.found ? (
+            <Text numberOfLines={1} style={muted}>
+              <Match theme={props.theme} found={props.found} />
+            </Text>
+          ) : null}
         </View>
         {props.end ? <View style={{ flexDirection: "row", gap: 8, height: 18, alignItems: "center" }}>{props.end}</View> : null}
       </Pressable>
@@ -80,6 +89,7 @@ export function Entry(props: {
   leadPresses?: boolean;
   title: string;
   age: string;
+  found?: Found | null;
   /** The second line, kept to one line. */
   meta: React.ReactNode;
   /** What is left out of the second line once it can be read below. */
@@ -102,6 +112,7 @@ export function Entry(props: {
         lead={props.lead}
         leadPresses={props.leadPresses}
         title={props.title}
+        found={props.found}
         meta={
           <>
             {props.meta}

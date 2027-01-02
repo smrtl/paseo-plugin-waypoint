@@ -19,6 +19,8 @@ interface Props {
   filters: Filters;
   compact: boolean;
   cancelled: boolean;
+  /** Matches among the done tasks show however old they are. */
+  searching: boolean;
   selected: string | null;
   act: Act;
   onOpen(id: string): void;
@@ -204,7 +206,7 @@ export function Board(props: Props) {
     // Sub-tasks are steps inside their parent's card.
     let cards = arrange(tasks, status, filters).filter((t) => !t.parent);
     const total = cards.length;
-    if (status === "done" && !allDone) {
+    if (status === "done" && !allDone && !props.searching) {
       cards = cards.filter((t) => recentlyDone(t));
     }
     return (
@@ -400,7 +402,7 @@ export function TaskList(props: Props) {
             {urgent ? <Icon name="TriangleAlert" size={14} color={urgent.mark} /> : null}
           </Pressable>
         );
-        const rows = status === "done" && !allDone ? group.filter((t) => recentlyDone(t)) : group;
+        const rows = status === "done" && !allDone && !props.searching ? group.filter((t) => recentlyDone(t)) : group;
         return (
           <EntryGroup key={status} title={title}>
             {open

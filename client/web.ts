@@ -21,6 +21,11 @@ export function colorOfText(view: unknown, text: string): string | null {
   return found && style ? style(found).color : null;
 }
 
+/** Selects all that is in a text box. Does nothing on native. */
+export function selectText(input: unknown): void {
+  if (Platform.OS === "web") (input as { select?(): void } | null)?.select?.();
+}
+
 /**
  * Calls `close` on Escape while the view is on screen, unless something nearer has the use of the
  * key: an open dialog or menu closes first, and a text box being typed in is left first. Returns a
