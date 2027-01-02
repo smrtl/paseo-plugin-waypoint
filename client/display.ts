@@ -3,21 +3,7 @@
 import { useSettings } from "@getpaseo/plugin/client";
 import { defineSettings } from "@getpaseo/plugin";
 import { useEffect, useRef, useState } from "react";
-import { z } from "zod";
-
-/** How the rows of the Backlog and the Inbox show their task: unfolded in place, or in the task panel. */
-const rows = z.enum(["auto", "list", "drawer"]).catch("auto");
-
-const schema = z.object({
-  // A value that is absent, or that another version wrote, gives way to the default.
-  board: z.enum(["auto", "columns", "list"]).catch("auto"),
-  cancelled: z.boolean().catch(false),
-  backlog: rows,
-  inbox: rows,
-  /** An ID, or "all". One that is gone by now shows all too. */
-  project: z.string().catch("all"),
-});
-export type Display = z.infer<typeof schema>;
+import { overlay, pending, schema, type Display } from "./choices";
 
 const definition = defineSettings({ id: "display", scope: "device", version: 1, schema });
 const DEFAULTS = schema.parse({});
@@ -27,15 +13,17 @@ let chosen: Partial<Display> = {};
 /** What was saved when last seen, for while it is read again. */
 let known = DEFAULTS;
 
-export function useDisplay(): [Display, (next: Partial<Display>) => void] {
+/** `loading` until what is saved has been read for the first time, or could not be. */
+export function useDisplay() {
   const settings = useSettings(definition);
   const [, redraw] = useState(0);
   const saved = settings.status === "ready" ? settings.values : known;
   known = saved;
-  const display = { ...saved, ...chosen };
+  const display = overlay(saved, chosen);
 
-  const revision = settings.status === "ready" ? settings.revision : null;
-  const unsaved = (Object.keys(chosen) as (keyof Display)[]).some((key) => chosen[key] !== saved[key]);
+  // One that cannot be understood is written over.
+  const revision = settings.status === "ready" || settings.status === "invalid" ? settings.revision : null;
+  const unsaved = Object.keys(pending(chosen, saved)).length > 0;
   const wanted = JSON.stringify(display);
   // What was tried last, so that one that fails is not tried for ever.
   const tried = useRef("");
@@ -45,16 +33,30 @@ export function useDisplay(): [Display, (next: Partial<Display>) => void] {
     const values = JSON.parse(wanted) as Display;
     void settings.save(values, revision).then((done) => {
       // Refused when another window saved meanwhile. Reading that again brings a new revision to try with.
-      if (!done) return settings.reload();
+      if (!done) {
+        console.warn("Waypoint: the display choices were not saved");
+        return settings.reload();
+      }
       // No longer ours, so that saving something else later does not bring it back over a newer choice.
       known = values;
-      chosen = Object.fromEntries(Object.entries(chosen).filter(([key, value]) => value !== values[key as keyof Display]));
+      chosen = pending(chosen, values);
     });
   }, [revision, settings.saving, unsaved, wanted]);
 
+  const failed = settings.status === "error" || settings.status === "invalid" ? settings.error : null;
+  useEffect(() => {
+    if (failed) console.warn(`Waypoint: the display choices could not be read: ${failed}`);
+  }, [failed]);
+
   const choose = (next: Partial<Display>) => {
-    chosen = { ...chosen, ...next };
+    const views = { ...chosen.views };
+    // Moved to the end, as the one changed last.
+    for (const [scope, filters] of Object.entries(next.views ?? {})) {
+      delete views[scope];
+      views[scope] = filters;
+    }
+    chosen = { ...chosen, ...next, views };
     redraw((n) => n + 1);
   };
-  return [display, choose];
+  return { display, choose, loading: settings.status === "loading" };
 }

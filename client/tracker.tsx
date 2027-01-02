@@ -12,10 +12,11 @@ import { Backlog } from "./backlog";
 import { Board, BOARD_WIDTH, TaskList } from "./board";
 import { useAct, useSearch, useTasks, type Act, type Item } from "./data";
 import type { Navigation } from "./attention";
+import { NONE } from "./choices";
 import { useDisplay } from "./display";
 import { Detail } from "./detail";
 import { recentlyDone } from "./done";
-import { activeOf, applyFilters, BACKLOG_SORTS, FilterChips, FilterMenu, filtersFor, SORTS, useFilters } from "./filters";
+import { activeOf, applyFilters, BACKLOG_SORTS, FilterChips, FilterMenu, filtersFor, SORTS, type Filters } from "./filters";
 import { GlobalSettings, ManageProjects } from "./global-settings";
 import { Inbox } from "./inbox";
 import { FormScroll, useKeyboardOverlap } from "./keyboard";
@@ -53,7 +54,15 @@ const session: { /** Null until it is dragged. */ drawer: number | null } = { dr
 /** A page opened from the menu, in place of the tasks. */
 type Page = "project" | "projects" | "global";
 
-export function Tracker(props: {
+export function Tracker(props: Omit<Parameters<typeof Tasks>[0], "kept">) {
+  const kept = useDisplay();
+  // Nothing rather than the defaults, which what is kept would then change under the eyes.
+  if (kept.loading) return <View style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }} />;
+  return <Tasks {...props} kept={kept} />;
+}
+
+function Tasks(props: {
+  kept: ReturnType<typeof useDisplay>;
   theme: PluginTheme;
   compact: boolean;
   scope: string;
@@ -69,8 +78,9 @@ export function Tracker(props: {
   const [page, setPage] = useState<Page | null>(null);
   // Counts the choices from the menu, so that a page chosen again starts at its beginning.
   const [visit, setVisit] = useState(0);
-  const [filters, setFilters] = useFilters(props.scope);
-  const [display, choose] = useDisplay();
+  const { display, choose } = props.kept;
+  const filters = display.views[props.scope] ?? NONE;
+  const setFilters = (next: Filters) => choose({ views: { [props.scope]: next } });
   const { board: view, cancelled, project: filterProject } = display;
   const [query, setQuery] = useQuery(props.scope, tab);
   /** The box was brought up with the button or the shortcut, where it does not stand in the bar. */

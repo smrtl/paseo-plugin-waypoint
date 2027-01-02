@@ -5,13 +5,14 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { PRIORITIES, type Status } from "../shared/core/model";
 import { compareReady } from "../shared/core/ordering";
+import { NONE, ONLY_NAMES, type Filters, type Sort } from "./choices";
 import type { Item } from "./data";
 import { needsInput, priorityColor } from "./colors";
 import { MenuItem, Popover, PRIORITY_ICON, styles } from "./ui";
 
-type Group = "priority" | "label" | "only";
-export type Sort = "default" | "priority" | "rank" | "created" | "updated";
+export type { Filters, Sort };
 
+type Group = keyof Filters["chosen"];
 export const SORTS: { value: Sort; label: string; hint?: string }[] = [
   { value: "default", label: "Default", hint: "Priority, then your order. Done: latest first" },
   { value: "priority", label: "Priority", hint: "In every column, Done too" },
@@ -26,36 +27,12 @@ export const BACKLOG_SORTS: typeof SORTS = [
   ...SORTS.filter((o) => o.value !== "default" && o.value !== "priority"),
 ];
 
-export interface Filters {
-  sort: Sort;
-  /** Which of its two priority orders the board had when the backlog chose another order. */
-  priorityAs?: "default" | "priority";
-  chosen: Record<Group, string[]>;
-}
-
-const NONE: Filters = {
-  sort: "default",
-  chosen: { priority: [], label: [], only: [] },
-};
-
-const ONLY = {
+const ONLY: Record<(typeof ONLY_NAMES)[number], (t: Item) => boolean> = {
   "Needs input": (t: Item) => !!t.attention,
   Ready: (t: Item) => !t.waitingOn.length,
   Waiting: (t: Item) => !!t.waitingOn.length,
   "Agent attached": (t: Item) => !!t.agent,
 };
-
-/** Remembered per view while the app is open. */
-const remembered = new Map<string, Filters>();
-
-export function useFilters(scope: string) {
-  const [filters, setState] = useState(remembered.get(scope) ?? NONE);
-  const set = (next: Filters) => {
-    remembered.set(scope, next);
-    setState(next);
-  };
-  return [filters, set] as const;
-}
 
 /**
  * The filters that apply to a tab. "Show only" says nothing about tasks in the backlog, so that tab
@@ -77,7 +54,7 @@ export function applyFilters(tasks: Item[], { chosen }: Filters): Item[] {
     (t) =>
       any("priority", [t.priority]) &&
       any("label", t.labels) &&
-      chosen.only.every((name) => ONLY[name as keyof typeof ONLY](t)),
+      chosen.only.every((name) => ONLY[name as (typeof ONLY_NAMES)[number]](t)),
   );
 }
 
@@ -120,7 +97,7 @@ export function FilterMenu(props: {
   const { muted, text } = styles(theme);
   const active = activeOf(filtersFor(filters, tab)).length;
   const labels = [...new Set(props.tasks.flatMap((t) => t.labels))].sort();
-  const only: Record<keyof typeof ONLY, { icon: string; color?: string }> = {
+  const only: Record<(typeof ONLY_NAMES)[number], { icon: string; color?: string }> = {
     "Needs input": { icon: "TriangleAlert", color: needsInput(theme).mark },
     Ready: { icon: "CirclePlay" },
     Waiting: { icon: "Lock" },
@@ -130,7 +107,7 @@ export function FilterMenu(props: {
     {
       group: "only",
       title: "Show only",
-      values: (Object.keys(ONLY) as (keyof typeof ONLY)[]).map((value) => ({
+      values: (Object.keys(ONLY) as ((typeof ONLY_NAMES)[number])[]).map((value) => ({
         value,
         ...only[value],
         count: props.counted.filter(ONLY[value]).length,
