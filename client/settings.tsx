@@ -180,6 +180,17 @@ export function ProjectSettings(props: {
 
         <SettingsSection title="Merging">
           <SettingsCard>
+            <SettingsSwitch
+              label="Merge approved work automatically"
+              hint="Off, you merge it yourself."
+              value={value.mergeMode === "auto"}
+              onValueChange={(on) => set({ mergeMode: on ? "auto" : "manual" })}
+            />
+            <SettingsSwitch
+              label="Archive the workspace when a task is done"
+              value={value.archiveWorkspaceOnDone}
+              onValueChange={(archiveWorkspaceOnDone) => set({ archiveWorkspaceOnDone })}
+            />
             <SettingsSelect
               label="How work is merged"
               hint="Automatic goes by the repository's remote."
@@ -200,23 +211,12 @@ export function ProjectSettings(props: {
               ]}
               onValueChange={(mergeMethod) => set({ mergeMethod })}
             />
-            <SettingsSwitch
-              label="Merge approved work automatically"
-              hint="Off, you merge it yourself."
-              value={value.mergeMode === "auto"}
-              onValueChange={(on) => set({ mergeMode: on ? "auto" : "manual" })}
-            />
             <SettingsInput
               key={`check-${resets}`}
               label="Check before merging"
               hint="A shell command run in the task's workspace. It must pass for an approval to be merged."
               initialValue={value.checkCommand}
               onChangeText={(t) => set({ checkCommand: t.trim() })}
-            />
-            <SettingsSwitch
-              label="Archive the workspace when a task is done"
-              value={value.archiveWorkspaceOnDone}
-              onValueChange={(archiveWorkspaceOnDone) => set({ archiveWorkspaceOnDone })}
             />
           </SettingsCard>
         </SettingsSection>
