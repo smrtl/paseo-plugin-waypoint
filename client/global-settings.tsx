@@ -83,6 +83,7 @@ function Automation({ theme, settings }: { theme: PluginTheme; settings: Values 
   const { muted, error } = styles(theme);
   const [draft, setDraft] = useState<number | null>(null);
   const dirty = draft !== null && draft !== settings.maxAgents;
+  const blank = Number.isNaN(draft);
   const save = useMutation({
     mutationFn: () => update({ maxAgents: draft! }),
     onSuccess: async () => {
@@ -101,9 +102,10 @@ function Automation({ theme, settings }: { theme: PluginTheme; settings: Values 
         />
       </SettingsCard>
       {save.error ? <Text style={error}>{save.error.message}</Text> : null}
+      {blank ? <Text style={error}>Enter a number of agents.</Text> : null}
       <Controls>
         {save.isSuccess && !dirty ? <Text style={muted}>Saved</Text> : null}
-        <Button theme={theme} label="Save" selected disabled={!dirty || save.isPending} onPress={() => save.mutate()} />
+        <Button theme={theme} label="Save" selected disabled={!dirty || blank || save.isPending} onPress={() => save.mutate()} />
       </Controls>
     </>
   );

@@ -13,7 +13,7 @@ import { Controls } from "./form";
 import { BuiltInInstructions, Instructions } from "./instructions";
 import { Button, styles, TextButton } from "./ui";
 
-export function Presets({ theme }: { theme: PluginTheme }) {
+export function Presets({ theme, title = "Agent presets" }: { theme: PluginTheme; title?: string }) {
   const presets = usePresets();
   const projects = useProjects().projects.data ?? [];
   const statuses = useEngineStatuses(projects);
@@ -25,7 +25,7 @@ export function Presets({ theme }: { theme: PluginTheme }) {
     projects.filter((p) => p[field] === name).map((p) => p.prefix);
   return (
     <SettingsSection
-      title="Agent presets"
+      title={title}
       trailing={<TextButton theme={theme} muted icon="ScrollText" label="View built-in instructions" onPress={() => setBuiltIn(true)} />}
     >
       {builtIn ? <BuiltInInstructions theme={theme} onClose={() => setBuiltIn(false)} /> : null}
@@ -84,6 +84,7 @@ function Editor(props: { theme: PluginTheme; preset?: Preset; onClose(): void })
   ];
   // What this host can actually run.
   const paseo = usePaseo();
+  const { text, muted } = styles(theme);
   const host = useQuery({ queryKey: ["waypoint", "providers"], queryFn: () => paseo.providers.snapshot() });
   const models = (host.data?.entries ?? []).flatMap((entry) =>
     (entry.models ?? []).map((model) => ({ entry, model, value: `${entry.provider}/${model.id}` })),
@@ -115,17 +116,19 @@ function Editor(props: { theme: PluginTheme; preset?: Preset; onClose(): void })
         {fields.map(([field, label]) => (
           <SettingsInput key={field} label={label} initialValue={draft[field]} onChangeText={(value) => setDraft((d) => ({ ...d, [field]: value }))} />
         ))}
-        <SettingsRow label="Instructions for the agent" hint="Added to the built-in ones">
-          {/* As wide as the boxes above it. */}
-          <View style={{ width: 240 }}>
-            <Instructions
-              theme={theme}
-              title={draft.name ? `Instructions for ${draft.name}` : "Instructions"}
-              value={draft.prompt}
-              onChange={(prompt) => setDraft((d) => ({ ...d, prompt }))}
-            />
+        {/* Not a row: the text takes the whole width, on any screen. */}
+        <View style={{ padding: 16, gap: 8 }}>
+          <View style={{ gap: 2 }}>
+            <Text style={text}>Instructions for the agent</Text>
+            <Text style={muted}>Added to the built-in ones</Text>
           </View>
-        </SettingsRow>
+          <Instructions
+            theme={theme}
+            title={draft.name ? `Instructions for ${draft.name}` : "Instructions"}
+            value={draft.prompt}
+            onChange={(prompt) => setDraft((d) => ({ ...d, prompt }))}
+          />
+        </View>
         <SettingsSelect
           label="Model"
           value={draft.provider}

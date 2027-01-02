@@ -68,15 +68,21 @@ export function ProjectSettings(props: {
   const [confirming, setConfirming] = useState(false);
   // Remounts the inputs, which keep their own text, after a reset.
   const [resets, setResets] = useState(0);
+  // The same for the name and prefix after a save, which may tidy what was typed.
+  const [saves, setSaves] = useState(0);
   const value = { ...project.settings, ...draft };
   const set = (patch: Partial<Settings>) => setDraft((d) => ({ ...d, ...patch }));
   const dirty = name !== project.name || prefix !== project.prefix || Object.keys(draft).length > 0;
   const changedAdvanced = ADVANCED_KEYS.filter((k) => value[k] !== DEFAULT_SETTINGS[k]).length;
+  const blank = [...MAIN, ...ADVANCED].find(([k]) => Number.isNaN(draft[k]))?.[1];
 
   const save = useMutation({
-    mutationFn: () => update({ project: project.id, name, prefix, settings: draft }),
-    onSuccess: () => {
+    mutationFn: () => update({ project: project.id, name, prefix, settings: draft }) as Promise<ProjectRecord>,
+    onSuccess: (saved) => {
+      setName(saved.name);
+      setPrefix(saved.prefix);
       setDraft({});
+      setSaves((n) => n + 1);
       void refresh();
     },
   });
@@ -105,7 +111,7 @@ export function ProjectSettings(props: {
             ? `Limited to ${cap} by the global settings`
             : `Default ${DEFAULT_SETTINGS[key] / unit}`
         }
-        initialValue={String(value[key] / unit)}
+        initialValue={Number.isNaN(value[key]) ? "" : String(value[key] / unit)}
         onChangeText={(t) => set({ [key]: t.trim() ? Math.round(Number(t) * unit) : Number.NaN })}
       />
     ));
@@ -116,7 +122,7 @@ export function ProjectSettings(props: {
       {managing ? (
         <>
           <PageHeader theme={theme} title="Agent presets" backLabel="Back to settings" onBack={() => setManaging(false)} />
-          <Presets theme={theme} />
+          <Presets theme={theme} title="Presets" />
         </>
       ) : null}
       {/* Hidden rather than removed, so that unsaved changes survive the visit. */}
@@ -124,11 +130,12 @@ export function ProjectSettings(props: {
         <PageHeader theme={theme} title={`${project.name} settings`} backLabel="Back" onBack={props.onBack} />
         <SettingsSection title="Project">
           <SettingsCard>
-            <SettingsInput label="Name" initialValue={project.name} onChangeText={setName} />
+            <SettingsInput key={`name-${saves}`} label="Name" initialValue={name} onChangeText={setName} />
             <SettingsInput
+              key={`prefix-${saves}`}
               label="Key prefix"
               hint="Old keys keep working after a change."
-              initialValue={project.prefix}
+              initialValue={prefix}
               onChangeText={(t) => setPrefix(t.trim().toUpperCase())}
             />
             <SettingsSelect
@@ -209,6 +216,8 @@ export function ProjectSettings(props: {
               muted
               icon={advanced ? "ChevronDown" : "ChevronRight"}
               label={`${advanced ? "Hide" : "Show"}${changedAdvanced ? ` · ${changedAdvanced} changed` : ""}`}
+              accessibilityLabel={`Advanced settings${changedAdvanced ? `, ${changedAdvanced} changed` : ""}`}
+              expanded={advanced}
               onPress={() => setAdvanced((v) => !v)}
             />
           }
@@ -266,9 +275,10 @@ export function ProjectSettings(props: {
 
         <View style={{ gap: 8, marginBottom: 32 }}>
           {failed ? <Text style={error}>{failed.message}</Text> : null}
+          {blank ? <Text style={error}>Enter a number for “{blank}”.</Text> : null}
           <Controls>
             {save.isSuccess && !dirty ? <Text style={muted}>Saved</Text> : null}
-            <Button theme={theme} label="Save" selected disabled={!dirty || save.isPending} onPress={() => save.mutate()} />
+            <Button theme={theme} label="Save" selected disabled={!dirty || !!blank || save.isPending} onPress={() => save.mutate()} />
           </Controls>
         </View>
 

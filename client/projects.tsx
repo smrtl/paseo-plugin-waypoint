@@ -79,7 +79,11 @@ function Archived({ theme, project }: { theme: PluginTheme; project: ProjectReco
         <SettingsRow label={`${project.name} (${project.prefix})`}>
           <Controls>
             <Button theme={theme} label="Restore" onPress={() => run.mutate(restore)} />
-            <Button theme={theme} danger label="Delete…" onPress={() => setDeleting(!deleting)} />
+            <Button theme={theme} danger label="Delete…" onPress={() => {
+                setTyped("");
+                setDeleting(!deleting);
+              }}
+            />
           </Controls>
         </SettingsRow>
         {deleting ? (
