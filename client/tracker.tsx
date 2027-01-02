@@ -75,7 +75,7 @@ export function Tracker(props: {
   const [query, setQuery] = useQuery(props.scope, tab);
   /** The box was brought up with the button or the shortcut, where it does not stand in the bar. */
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchAsked, setSearchAsked] = useState(0);
+  const [searchAsked, setSearchAsked] = useState(false);
   const [open, setOpen] = useState<{ id: string; edit: boolean } | null>(null);
   const [creating, setCreating] = useState<"backlog" | "todo" | null>(null);
   const [width, setWidth] = useState(0);
@@ -158,16 +158,26 @@ export function Tracker(props: {
     // A task that fills the view would hide the box.
     if (narrow) setOpen(null);
     setSearchOpen(true);
-    setSearchAsked((n) => n + 1);
+    setSearchAsked(true);
   };
-  useActionHandler(SEARCH_ACTION, openSearch, { scope });
+  useActionHandler(
+    SEARCH_ACTION,
+    () => {
+      // Leaving a settings page, or a task that fills the view, would lose what is typed there.
+      if (shownPage || (narrow && open)) return { handled: false };
+      openSearch();
+    },
+    { scope },
+  );
 
   const needed = BAR.base + (projects.length > 1 ? BAR.project : 0);
   const stacked = narrow || (width > 0 && width < needed);
   const inBar = !narrow && (width === 0 || width >= needed + BAR.search);
 
-  const searchBox =
-    !shownPage && (inBar || searchOpen || searching) ? (
+  const searchBox = shownPage ? (
+      // Its room in the bar is kept, so that the controls before it stay where they are.
+      inBar ? <View style={{ width: BAR.search + 20 }} /> : null
+    ) : inBar || searchOpen || searching ? (
       <SearchBox
         // Each tab has its own text, and the box starts from it.
         key={tab}
@@ -176,8 +186,13 @@ export function Tracker(props: {
         placeholder={`Search ${tab}`}
         count={found}
         asked={searchAsked}
+        onAnswered={() => setSearchAsked(false)}
         width={inBar ? BAR.search + 20 : undefined}
-        onChange={setQuery}
+        onChange={(value) => {
+          setQuery(value);
+          // Emptying the box must not take it away from under the typing.
+          setSearchOpen(true);
+        }}
         onClose={() => {
           setQuery("");
           setSearchOpen(false);

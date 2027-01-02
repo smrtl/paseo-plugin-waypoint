@@ -21,7 +21,7 @@ function around(text: string, at: number): string {
 }
 
 /** What of a task can be searched besides its key and title, in the order a match is shown from. */
-function texts(task: Task, comments: Comment[]): [field: string, text: string][] {
+function texts(task: Task, comments: Comment[], permission: string): [field: string, text: string][] {
   const { attention, proposal } = task;
   return [
     ["Description", task.description],
@@ -31,6 +31,7 @@ function texts(task: Task, comments: Comment[]): [field: string, text: string][]
       ["Question", [q.header, q.question].join(" ")],
       ...q.options.map((o): [string, string] => ["Option", `${o.label} ${o.description}`]),
     ]),
+    ["Permission", permission],
     ["Needs input", attention?.message ?? ""],
     ["Proposal", proposal?.rationale ?? ""],
     // The latest first.
@@ -44,13 +45,14 @@ function texts(task: Task, comments: Comment[]): [field: string, text: string][]
 
 /**
  * Null unless every word is somewhere in the task. Else where it matched, which is null when
- * the key and title have all the words.
+ * the key and title have all the words. `permission` is what its agent asks to be allowed to do,
+ * which is not on the task.
  */
-export function match(task: Task, comments: Comment[], words: string[]): { found: Found | null } | null {
+export function match(task: Task, comments: Comment[], words: string[], permission = ""): { found: Found | null } | null {
   const name = `${task.key} ${task.title}`.toLowerCase();
   const rest = words.filter((word) => !name.includes(word));
   if (!rest.length) return { found: null };
-  const others = texts(task, comments).map(([field, text]) => {
+  const others = texts(task, comments, permission).map(([field, text]) => {
     const flat = text.replace(/\s+/g, " ").trim();
     return { field, text: flat, lower: flat.toLowerCase() };
   });

@@ -59,8 +59,10 @@ export function SearchBox(props: {
   placeholder: string;
   /** How many match, or null before that is known. */
   count: number | null;
-  /** Changes each time the box is asked for, to type in. */
-  asked: number;
+  /** The box was asked for, to type in. */
+  asked: boolean;
+  /** So that it does not take the focus again when it is next shown. */
+  onAnswered(): void;
   width?: number;
   onChange(value: string): void;
   /** Escape, or the X. */
@@ -75,6 +77,7 @@ export function SearchBox(props: {
     input.current?.focus();
     // So that typing replaces what was searched for last.
     selectText(input.current);
+    props.onAnswered();
   }, [props.asked]);
   const close = () => {
     input.current?.clear();

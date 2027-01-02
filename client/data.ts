@@ -59,25 +59,28 @@ export function useTasks(projects: ProjectRecord[]) {
 
 /**
  * The tasks of the given projects that match, by ID, or null when nothing is searched for or no answer
- * has come yet. While the next answer is on its way the last one of the same `view` stands.
+ * has come yet. While the next answer is on its way the last one of the same `view` and projects stands.
  */
 export function useSearch(projects: ProjectRecord[], query: string, view: string) {
   const searchTasks = useRpc(RPC["task.search"]);
   const wanted = query.trim();
+  const of = [view, ...projects.map((p) => p.id)].join(" ");
   const queries = useQueries({
     queries: (wanted ? projects : []).map((p) => ({
       queryKey: ["waypoint", "search", p.id, wanted],
       queryFn: () => searchTasks({ project: p.id, query: wanted }) as Promise<SearchHit[]>,
     })),
   });
-  const last = useRef<{ view: string; hits: Map<string, Found | null> } | null>(null);
-  if (!wanted) last.current = null;
+  const last = useRef<{ of: string; hits: Map<string, Found | null> } | null>(null);
+  const error = queries.find((q) => q.error)?.error ?? null;
+  // After a failure nothing is left out, as what an earlier text matched says nothing about this one.
+  if (!wanted || error) last.current = null;
   else if (queries.every((q) => q.data)) {
-    last.current = { view, hits: new Map(queries.flatMap((q) => q.data!).map((h) => [h.id, h.found])) };
+    last.current = { of, hits: new Map(queries.flatMap((q) => q.data!).map((h) => [h.id, h.found])) };
   }
   return {
-    hits: last.current?.view === view ? last.current.hits : null,
-    error: queries.find((q) => q.error)?.error ?? null,
+    hits: last.current?.of === of ? last.current.hits : null,
+    error,
   };
 }
 

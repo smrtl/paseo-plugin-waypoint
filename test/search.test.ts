@@ -42,6 +42,10 @@ describe("search", () => {
     }
   });
 
+  it("looks in what an agent asks to be allowed to do", () => {
+    expect(match(task(), [], wordsOf("rm build"), "rm -rf build")?.found?.field).toBe("Permission");
+  });
+
   it("wants every word, wherever it is", () => {
     const t = task({ description: "Uses the daemon" });
     expect(find("search daemon", t)?.found?.field).toBe("Description");

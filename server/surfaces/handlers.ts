@@ -279,7 +279,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       const { id } = await findProject(input.project, caller);
       const words = wordsOf(input.query);
       return service.listTasks(id).flatMap((task) => {
-        const hit = match(task, service.comments(task.id), words);
+        const hit = match(task, service.comments(task.id), words, engine.live(task).permission?.detail);
         return hit ? [{ id: task.id, ...hit }] : [];
       });
     },
