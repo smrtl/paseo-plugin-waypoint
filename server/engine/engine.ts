@@ -132,6 +132,13 @@ const WORK = new Set<Action["type"]>(["start", "resume", "review", "rework", "nu
 /** What `decide` asks for only while an agent is free. */
 const FILL = new Set<Action["type"]>(["resume", "review", "rework", "provision", "lost"]);
 
+/** No workspace was made for its agent yet, or none is known. */
+const unmade = (task: Task) => (task.execution?.attachment ? task.execution.attachment.provisioned === false : true);
+
+/** Waits for a workspace to be made, and for a slot. */
+const needsSpace = (task: Task) =>
+  unmade(task) && (task.execution?.attachment ? !!task.execution.attachment.parked : task.status === "todo" || !!wantedRole(task));
+
 /** The preset an agent was started with, as it is now. */
 const presetOf = (used: PresetSnapshot, presets: Preset[]) =>
   presets.find((p) => (used.id ? p.id === used.id : p.name === used.name));
@@ -180,6 +187,8 @@ export class Engine {
   private unseen = new Set<string>();
   /** The last one in line to change each project's repository. */
   private readonly lines = new Map<string, Promise<unknown>>();
+  /** Tasks whose workspace is being made, or looked for, by the project they are in. */
+  private readonly making = new Map<string, string>();
   /** The automatic merges under way in each project. Passes do not wait for them either. */
   private readonly mergers = new Map<string, Promise<void>>();
   /** Effects given up, by `effectKey`, and when to look again whether they still matter. */
@@ -561,7 +570,7 @@ export class Engine {
       observed: this.observed,
       now: this.deps.now(),
       free,
-      skip: new Set([...skip, ...this.unseen]),
+      skip: new Set([...skip, ...this.unseen, ...(this.isMaking(projectId) ? tasks.filter(needsSpace).map((t) => t.id) : [])]),
       outside: new Set(tasks.filter((t) => this.awaitingApproval(project, t)).map((t) => t.id)),
     });
     let freed = false;
@@ -580,6 +589,8 @@ export class Engine {
       // since is left for the next pass to decide again.
       const decided = tasks.find((t) => t.id === action.taskId);
       if (decided && this.movedOn(projectId, decided)) continue;
+      // Workspaces are made one at a time. One that waited in line for that would hold a slot and run nothing.
+      if (decided && WORK.has(action.type) && unmade(decided) && this.isMaking(projectId)) continue;
       try {
         await this.perform(fresh, action);
       } catch (error) {
@@ -678,6 +689,17 @@ export class Engine {
       now.execution?.attachment?.session === before.execution?.attachment?.session &&
       this.mayRun(projectId, now)
     );
+  }
+
+  /** Whether an agent that is being made is still to be started. Not once its model has reached a usage limit, unless a person insists. */
+  private mayStart(projectId: string, before: Task, role: Role): boolean {
+    if (this.closing || !this.stillWants(projectId, before, role)) return false;
+    const { service } = this.deps;
+    return this.starting.has(before.id) || !this.presetHold(service.getProject(projectId), service.getTask(before.id));
+  }
+
+  private isMaking(projectId: string): boolean {
+    return [...this.making.values()].includes(projectId);
   }
 
   private async observe(): Promise<void> {
@@ -1076,7 +1098,8 @@ export class Engine {
     if (this.deps.service.getTask(id).execution?.attachment?.provisioned !== false) return;
     this.run(project.id, (s, c) => unpark(s, c, id));
     const stops = this.stops.get(project.id);
-    this.launch(project.id, id, () => this.create(project.id, id, stops));
+    this.making.set(id, project.id);
+    this.launch(project.id, id, () => this.create(project.id, id, stops).finally(() => this.making.delete(id)));
   }
 
   /** Safe to repeat after any interruption. `stops` is how often the project was stopped when this was decided. */
@@ -1094,7 +1117,10 @@ export class Engine {
       await Promise.all(leaving.map((p) => this.cleaning.get(effectKey(p))));
       const repo = await this.repositoryOf(project);
       const base = await this.baseOf(project, repo);
-      if (!(await this.inLine(projectId, () => this.makeWorkspace(project, task, repo, base)))) return;
+      // A reviewer changes nothing about the workspace it is given.
+      const given = attachment.role === "reviewer" && (await this.deps.workspaces.get(attachment.workspace));
+      if (!given && !(await this.inLine(projectId, () => this.makeWorkspace(project, task, repo, base)))) return;
+      this.making.delete(id);
       const commit = attachment.role === "reviewer" ? await this.commitUnderReview(project, task, repo) : undefined;
       // Left for a later pass to decide again.
       if (commit === null || this.closing) return;
@@ -1112,7 +1138,7 @@ export class Engine {
       };
       const prompt = commit ? reviewerPrompt({ ...brief, commit }) : developerPrompt(brief);
       // Left to be created later, if the task still needs it then.
-      if (!this.stillWants(projectId, task, attachment.role)) return;
+      if (!this.mayStart(projectId, task, attachment.role)) return;
       await runtime.start({
         session: attachment.session,
         workspace: attachment.workspace,
@@ -1150,7 +1176,7 @@ export class Engine {
     const attachment = task.execution!.attachment!;
     const branch = task.execution!.branch!;
     // It may have waited in line for a while.
-    const wanted = () => !this.closing && this.stillWants(project.id, task, attachment.role);
+    const wanted = () => this.mayStart(project.id, task, attachment.role);
     if (!wanted()) return false;
     const developing = attachment.role === "developer";
     const kept = await workspaces.get(attachment.workspace);
@@ -1400,10 +1426,7 @@ export class Engine {
         const verdict = task.execution!.currentReview?.verdict ?? "none";
         const last = this.prs.get(url);
         const sentAt = this.sent.get(url);
-        if (sentAt !== undefined && !this.merging.has(url) && now() - sentAt >= MERGE_SENT_MS) {
-          this.sent.delete(url);
-          service.notify(project.id, [task.id]);
-        }
+        if (sentAt !== undefined && !this.merging.has(url) && now() - sentAt >= MERGE_SENT_MS) this.unsend(project.id, task.id, url);
         const failing = last?.retryIn !== undefined;
         const dueNow = !last || last.verdict !== verdict || (!failing && this.sent.has(url)) || now() - last.at >= (last.retryIn ?? PR_POLL_MS);
         due ||= dueNow;
@@ -1890,7 +1913,7 @@ export class Engine {
       try {
         await forge.merge(repo, url, project.settings.mergeMethod, pr.sha);
       } catch (error) {
-        this.sent.delete(url);
+        this.unsend(project.id, task.id, url);
         throw error;
       }
       service.notify(project.id, [task.id]);
@@ -1920,13 +1943,21 @@ export class Engine {
       this.run(project.id, (s, c) => pullRequestEvent(s, c, task.id, "merged", [], { mergedSha, pushedTo: host, leftPr, note }));
       this.prs.delete(url);
     } finally {
-      this.sent.delete(url);
+      this.unsend(project.id, task.id, url);
     }
   }
 
-  /** Why a task cannot be moved now, if its merge is under way: its work would be merged all the same. */
+  /** The merge is over, or was refused. Told, as the app keeps a task where it is while it is under way. */
+  private unsend(projectId: string, taskId: string, url: string): void {
+    if (this.sent.delete(url)) this.deps.service.notify(projectId, [taskId]);
+  }
+
+  /**
+   * Why a task cannot be moved now, if its merge is under way: its work would be merged all the same.
+   * One sent back since, as for a conflict, is not merged any more.
+   */
   heldByMerge(project: ProjectRecord, task: Task): string | null {
-    const url = this.refOf(project, task);
+    const url = this.approved(task) ? this.refOf(project, task) : null;
     return url && this.sent.has(url) ? "The merge has been sent, so the task can no longer be moved" : null;
   }
 
@@ -2304,7 +2335,7 @@ export class Engine {
     const attachment = task.execution?.attachment;
     if (task.parentId || !wantedRole(task) || task.attention) return false;
     if (!attachment || !holdsTask(task)) return true;
-    return !attachment.adopted && !attachment.awaiting && (attachment.provisioned !== false || !!attachment.parked);
+    return !attachment.adopted && (!!attachment.parked || (!attachment.awaiting && attachment.provisioned !== false));
   }
 
   /** `about` is what the error is of, where a task can have several. */

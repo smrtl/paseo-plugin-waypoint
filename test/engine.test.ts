@@ -65,15 +65,18 @@ const add = (title: string) =>
 const task = (id: string): Task => service.getTask(id);
 const attached = (id: string) => task(id).execution!.attachment!;
 const agentOf = (id: string) => world.agents.get(attached(id).session)!;
-/** A pass and the polls it starts, and the pass their results then wake, as the plugin's loop does. */
+/** A pass and what it starts beside it, and the passes their results then wake, as the plugin's loop does. */
 const tick = async (after = 0) => {
   clock += after;
-  const asked = world.asked.length;
-  await engine.tick();
-  await engine.polled();
-  if (world.asked.length === asked) return;
-  await engine.tick();
-  await engine.polled();
+  for (let passes = 0; passes < 10; passes++) {
+    const asked = world.asked.length;
+    await engine.tick();
+    let woken = false;
+    const stop = service.subscribe(() => void (woken = true));
+    await engine.polled();
+    stop();
+    if (!woken && world.asked.length === asked) return;
+  }
 };
 /** The agent ends its turn and the engine sees it. */
 const finishTurn = async (id: string) => {
@@ -257,7 +260,7 @@ describe("interruptions", () => {
     };
     await tick();
     expect(task(id).execution!.attachment).toBeNull();
-    expect(world.cancelled).toHaveLength(1);
+    expect([...world.agents.values()].map((a) => a.state)).toEqual(["idle"]);
   });
 });
 
@@ -2455,9 +2458,17 @@ describe("polling beside the engine pass", () => {
     world.duringMerge = async () => {
       throw new Error("no");
     };
-    await expect(engine.mergeNow(id)).rejects.toThrow("no");
     const call = createDispatcher(service, engine);
-    await call("task.cancel", { key: task(id).key }, { surface: "ui", actor: person, host: {} as never });
+    const app = { surface: "ui", actor: person, host: {} as never } as const;
+    // As the app does, which reads a task when it is told about it.
+    let shown: TaskDetail | undefined;
+    const stop = service.subscribe(() => queueMicrotask(async () => void (shown = (await call("task.get", { key: id }, app)) as TaskDetail)));
+    await expect(engine.mergeNow(id)).rejects.toThrow("no");
+    await settle();
+    stop();
+    expect(shown).toMatchObject({ merge: { sent: false } });
+    expect(shown!.blocked.cancelled).toBeUndefined();
+    await call("task.cancel", { key: id }, app);
     expect(task(id).status).toBe("cancelled");
   });
 
@@ -2483,6 +2494,13 @@ describe("polling beside the engine pass", () => {
     pr.conflict = true;
     await tick(MINUTE);
     expect(task(id)).toMatchObject({ status: "in_progress" });
+    // That merge is off, so the task is free to go where a person wants it.
+    const call = createDispatcher(service, engine);
+    const app = { surface: "ui", actor: person, host: {} as never } as const;
+    const shown = (await call("task.get", { key: id }, app)) as TaskDetail;
+    expect(shown.blocked.cancelled).toBeUndefined();
+    await call("task.cancel", { key: id }, app);
+    expect(task(id).status).toBe("cancelled");
   });
 
   it("records no merge failure on a task a poll sent back while the merge was looking", async () => {
@@ -3465,11 +3483,82 @@ describe("slow calls, which no pass waits for", () => {
     settings({ maxAgents: 2 });
     const made = hold(world.ports.workspaces, "create");
     const both = [add("a"), add("b")];
-    await pass();
-    expect(both.map((id) => task(id).status)).toEqual(["in_progress", "in_progress"]);
+    for (let i = 0; i < 3; i++) await pass();
     expect(made.waiting).toHaveLength(1);
+    // The other one holds no slot while it waits, as nothing runs for it.
+    expect(both.map((id) => task(id).status)).toEqual(["in_progress", "todo"]);
+    expect(engine.status(projectId).activeAgents).toBe(1);
     await made.go();
+    await pass();
     expect(both.map((id) => agentOf(id).state)).toEqual(["working", "working"]);
+  });
+
+  it("starts a reviewer while the workspace of another task is being made", async () => {
+    settings({ maxAgents: 2 });
+    const a = add("a");
+    await tick();
+    await openPr(a);
+    const made = hold(world.ports.workspaces, "create");
+    add("b");
+    await pass();
+    expect(made.waiting).toHaveLength(1);
+    await engine.requestReview(attached(a).session, "Done");
+    agentOf(a).state = "idle";
+    await pass(1000);
+    await pass();
+    expect(attached(a)).toMatchObject({ role: "reviewer", provisioned: true });
+    expect(agentOf(a).state).toBe("working");
+    await made.go();
+  });
+
+  it.each(["pause", "stop"] as const)("keeps no slot from other projects for agents that were not made before a %s", async (how) => {
+    service.updateGlobalSettings(person, { maxAgents: 2 });
+    settings({ maxAgents: 2 });
+    for (const title of ["a", "b", "c"]) add(title);
+    const made = hold(world.ports.workspaces, "create");
+    await pass();
+    engine[how](projectId);
+    await made.go();
+    await pass();
+    expect(live()).toEqual([]);
+    expect(engine.status(projectId).activeAgents).toBe(0);
+    service.updateGlobalSettings(person, { maxAgents: 1 });
+    const b = other();
+    await tick();
+    expect(agentOf(b).state).toBe("working");
+    // And goes on with it once there is a slot again.
+    service.updateGlobalSettings(person, { maxAgents: 3 });
+    engine.start(projectId);
+    await tick();
+    await tick(MINUTE);
+    expect(service.listTasks(projectId).filter((t) => t.execution?.attachment?.provisioned)).toHaveLength(2);
+  });
+
+  it("starts no agent on a model that reached its limit meanwhile", async () => {
+    const id = add("a");
+    const made = hold(world.ports.workspaces, "create");
+    await pass();
+    service.holdPreset(person, "Developer", { until: new Date(clock + 60 * MINUTE).toISOString(), reason: "Session limit" });
+    await made.go();
+    await pass();
+    expect(live()).toEqual([]);
+    expect(attached(id)).toMatchObject({ provisioned: false, parked: true });
+    expect(engine.status(projectId).activeAgents).toBe(0);
+    await tick(61 * MINUTE);
+    expect(agentOf(id).state).toBe("working");
+    expect(world.spaces.size).toBe(1);
+  });
+
+  it("starts one all the same when a person asks for it", async () => {
+    engine.pause(projectId);
+    const id = add("a");
+    const made = hold(world.ports.workspaces, "create");
+    const running = engine.runNow(id);
+    await settle();
+    service.holdPreset(person, "Developer", { until: new Date(clock + 60 * MINUTE).toISOString(), reason: "Session limit" });
+    await made.go();
+    await running;
+    expect(agentOf(id).state).toBe("working");
   });
 
   it("does not take what it saw before sending for what came of it", async () => {

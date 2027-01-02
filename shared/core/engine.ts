@@ -173,8 +173,9 @@ export function decide(input: {
     const supervised = running || (!!attachment.byHand && !attachment.reportedAt);
     if (attachment.provisioned === false) {
       if (attachment.parked) fill("provision", task, supervised);
-      else if (held?.has(task.id)) act("park", task);
-      else if (supervised && due(task, now)) act("provision", task);
+      // Nor does one that nobody goes on with keep a slot, as others may be waiting for it.
+      else if (held?.has(task.id) || !supervised) act("park", task);
+      else if (due(task, now)) act("provision", task);
       continue;
     }
     if (!seen) continue;
