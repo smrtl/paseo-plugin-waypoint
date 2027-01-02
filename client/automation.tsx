@@ -136,7 +136,6 @@ export function Automation(props: {
       label={`Automation: ${label}. Start or pause projects`}
       onOpen={() => setOpen(false)}
       width={PANEL}
-      alignEnd
       triggerStyle={pill}
       trigger={
         <>
