@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { NONE, VIEWS, overlay, pending, schema, type Filters } from "../client/choices";
 
 const defaults = schema.parse({});
@@ -28,6 +29,7 @@ describe("the kept choices", () => {
     expect(read.views.all).toEqual({ sort: "default", chosen: { priority: ["high"], label: ["gone"], only: ["Ready"] } });
     expect(read.views.p1).toEqual({ sort: "rank", chosen: NONE.chosen });
     expect(read.views.p2).toEqual(NONE);
+    expect(z.json().safeParse(read).success).toBe(true);
   });
 });
 

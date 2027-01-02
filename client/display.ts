@@ -12,6 +12,8 @@ const DEFAULTS = schema.parse({});
 let chosen: Partial<Display> = {};
 /** What was saved when last seen, for while it is read again. */
 let known = DEFAULTS;
+/** Read once, or failed to. A later read that fails goes back to loading, which must not blank the view. */
+let loaded = false;
 
 /** `loading` until what is saved has been read for the first time, or could not be. */
 export function useDisplay() {
@@ -56,7 +58,11 @@ export function useDisplay() {
       views[scope] = filters;
     }
     chosen = { ...chosen, ...next, views };
+    // Choosing what is saved already is nothing to keep, and would later undo another window's choice.
+    // While a save is on its way, what is saved is about to change.
+    if (!settings.saving) chosen = pending(chosen, saved);
     redraw((n) => n + 1);
   };
-  return { display, choose, loading: settings.status === "loading" };
+  loaded ||= settings.status !== "loading";
+  return { display, choose, loading: !loaded };
 }

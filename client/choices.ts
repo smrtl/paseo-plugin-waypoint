@@ -37,6 +37,8 @@ const view = z
       .object({ priority: oneOf(PRIORITIES), label: list(() => true), only: oneOf(ONLY_NAMES) })
       .catch(NONE.chosen),
   })
+  // Paseo takes JSON only: a field left as `undefined` would make the whole document unreadable.
+  .transform(({ priorityAs, ...rest }): Filters => (priorityAs ? { ...rest, priorityAs } : rest))
   .catch(NONE);
 
 /** How the rows of the Backlog and the Inbox show their task: unfolded in place, or in the task panel. */
