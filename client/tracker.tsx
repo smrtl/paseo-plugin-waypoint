@@ -262,8 +262,12 @@ export function Tracker(props: {
 
   // The Inbox has an order of its own and takes no filters. A settings page keeps what its tab has.
   const takesFilters = tab !== "inbox";
-  const sorts = tab === "backlog" ? BACKLOG_SORTS : SORTS;
-  const sort = tab === "backlog" && filters.sort === "default" ? "priority" : filters.sort;
+  // The hidden ones stay as the last tab had them, so that they take the same room.
+  const lastList = useRef<Tab>("board");
+  if (takesFilters) lastList.current = tab;
+  const list = lastList.current;
+  const sorts = list === "backlog" ? BACKLOG_SORTS : SORTS;
+  const sort = list === "backlog" && filters.sort === "default" ? "priority" : filters.sort;
   const automation = projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={narrow} act={act} /> : null;
   const searchButton = inBar ? null : (
     <Pressable
@@ -293,7 +297,7 @@ export function Tracker(props: {
         // `visibility` exists on web only, where it also takes them out of the tab order.
         style={[{ flexDirection: "row", alignItems: "center", gap: narrow ? 4 : 8 }, takesFilters ? null : ({ opacity: 0, pointerEvents: "none", visibility: "hidden" } as object)]}
       >
-        <FilterMenu theme={theme} tasks={tasks} counted={filterable} filters={filters} tab={tab} compact={narrow} onChange={setFilters} />
+        <FilterMenu theme={theme} tasks={tasks} counted={filterable} filters={filters} tab={list} compact={narrow} onChange={setFilters} />
         <Dropdown
           theme={theme}
           label="Sort"
@@ -301,8 +305,12 @@ export function Tracker(props: {
           caption={narrow ? "" : "Sort"}
           value={sort}
           options={sorts.map((o) => (narrow ? { ...o, icon: o.value === sort ? "ArrowUpDown" : undefined } : o))}
-          // Priority is how the backlog says default, which the board keeps.
-          onChange={(next) => setFilters({ ...filters, sort: tab === "backlog" && next === "priority" ? "default" : next })}
+          onChange={(next) => {
+            if (list !== "backlog") return setFilters({ ...filters, sort: next });
+            // The backlog's Priority is either of two on the board, which gets back the one it had.
+            const had = filters.sort === "default" || filters.sort === "priority" ? filters.sort : filters.priorityAs;
+            setFilters({ ...filters, priorityAs: had, sort: next === "priority" ? (had ?? "default") : next });
+          }}
         />
       </View>
       {stacked ? searchButton : null}
@@ -396,11 +404,11 @@ export function Tracker(props: {
           {tabs}
         </>
       ) : (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 14 }}>
+        <View style={{ zIndex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 14 }}>
           {projectChoice}
           {tabs}
           {/* Takes the room between the tabs and the controls, and centers what is in it. */}
-          <View style={{ flexGrow: 1, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 8 }}>
+          <View style={{ zIndex: 1, flexGrow: 1, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 8 }}>
             {inBar ? searchBox : searchButton}
             {automation}
           </View>

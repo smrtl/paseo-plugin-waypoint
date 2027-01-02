@@ -420,7 +420,8 @@ export function MenuItem(props: {
       })}
     >
       {props.icon ? <Icon name={props.icon} size={14} color={props.color ?? theme.colors.foregroundMuted} /> : null}
-      <View style={{ flex: 1 }}>
+      {/* In a list that widens, the text has to count for the width, which with `flex: 1` it does not on native. */}
+      <View style={props.keepCheck ? { flexGrow: 1, flexShrink: 1 } : { flex: 1 }}>
         <Text style={text}>{props.label}</Text>
         {props.hint ? <Text style={muted}>{props.hint}</Text> : null}
       </View>

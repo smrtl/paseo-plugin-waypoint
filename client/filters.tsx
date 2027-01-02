@@ -28,6 +28,8 @@ export const BACKLOG_SORTS: typeof SORTS = [
 
 export interface Filters {
   sort: Sort;
+  /** Which of its two priority orders the board had when the backlog chose another order. */
+  priorityAs?: "default" | "priority";
   chosen: Record<Group, string[]>;
 }
 
