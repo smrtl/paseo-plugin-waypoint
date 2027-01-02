@@ -11,7 +11,7 @@ import type { ProjectRecord } from "../shared/core/ports";
 import { RPC } from "../shared/rpc";
 import type { AgentStatus, EngineStatus } from "../shared/views";
 import { useGlobalSettings, type Act } from "./data";
-import { automationColor, shade } from "./colors";
+import { automationColor, shade, statusColor } from "./colors";
 import { limitLabel, resetTime } from "./limits";
 import { MenuItem, Popover, styles } from "./ui";
 
@@ -163,9 +163,13 @@ export function Automation(props: {
   const width = single ? SINGLE : PANEL;
   const stats = () =>
     single ? (
-      <View style={{ padding: 6 }}>{status ? <Stats theme={theme} status={status} act={act} /> : <Text style={muted}>Loading…</Text>}</View>
+      <View style={{ padding: 8 }}>{status ? <Stats theme={theme} status={status} act={act} /> : <Text style={muted}>Loading…</Text>}</View>
     ) : (
-      projects.map((project, i) => <ProjectStats key={project.id} theme={theme} project={project} status={statuses[i]} act={act} />)
+      projects.map((project, i) => (
+        <View key={project.id} style={i ? { borderTopWidth: 1, borderColor: theme.colors.border, marginTop: 4, paddingTop: 4 } : null}>
+          <ProjectStats theme={theme} project={project} status={statuses[i]} act={act} />
+        </View>
+      ))
     );
 
   const show = (next: boolean) => {
@@ -215,29 +219,40 @@ export function Automation(props: {
   );
 }
 
-/** One figure per line, the values in a column of their own. */
+/** Its name at one end and what it says at the other, which goes under the name when too long for that. */
+function Line({ theme, name, children }: { theme: PluginTheme; name: string; children: React.ReactNode }) {
+  const { muted } = styles(theme);
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 12 }}>
+      <Text style={muted}>{name}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: "auto", flexShrink: 1 }}>{children}</View>
+    </View>
+  );
+}
+
+/** A project's figures, then the agents it uses. */
 function Stats({ theme, status, act }: { theme: PluginTheme; status: EngineStatus; act: Act }) {
   const { muted, error } = styles(theme);
-  // Room for the longest name, at any text size.
-  const names = muted.fontSize * 6.5;
-  const lines: [string, string][] = [
+  const value = [muted, { color: theme.colors.foreground, flexShrink: 1 }];
+  const figures: [string, string][] = [
     ["Agents", `${status.activeAgents}/${status.maxAgents}`],
     ["Open tasks", `${status.openTasks}/${status.maxOpenTasks}`],
     ["Next", status.queue[0] ?? "nothing ready"],
   ];
   return (
-    <View style={{ gap: 2, alignItems: "flex-start" }}>
-      {lines.map(([name, value]) => (
-        <View key={name} style={{ flexDirection: "row", gap: 8, alignSelf: "stretch" }}>
-          <Text style={[muted, { width: names, fontWeight: "700", color: theme.colors.foreground }]}>{name}</Text>
-          <Text style={[muted, { flex: 1 }]}>{value}</Text>
-        </View>
+    <View style={{ gap: 4 }}>
+      {figures.map(([name, figure]) => (
+        <Line key={name} theme={theme} name={name}>
+          <Text style={value}>{figure}</Text>
+        </Line>
       ))}
-      <View style={{ alignSelf: "stretch", gap: 2, marginTop: 6 }}>
-        {status.agents.map((agent) => (
-          <AgentLine key={agent.preset ?? ""} theme={theme} agent={agent} act={act} />
-        ))}
-      </View>
+      {status.agents.length ? (
+        <View style={{ gap: 4, marginTop: 4, paddingTop: 8, borderTopWidth: 1, borderColor: theme.colors.border }}>
+          {status.agents.map((agent) => (
+            <AgentLine key={agent.preset ?? ""} theme={theme} agent={agent} act={act} />
+          ))}
+        </View>
+      ) : null}
       {status.waiting.map((w) => (
         <Text key={w.key} style={muted}>
           {w.key}: {w.message}
@@ -260,20 +275,24 @@ export function agentState({ hold, working }: Pick<AgentStatus, "hold" | "workin
   return working.length ? `Working on ${working.join(", ")}` : "Idle";
 }
 
-/** One agent: its name over its state, so that neither has to be cut short. */
+/** One agent and what it is doing, with a dot in the color of that. */
 function AgentLine({ theme, agent, act }: { theme: PluginTheme; agent: AgentStatus; act: Act }) {
   const { muted } = styles(theme);
-  const { preset, hold } = agent;
+  const { preset, hold, working } = agent;
+  const limited = automationColor(theme, "limited");
+  const dot = hold ? limited : working.length ? statusColor(theme, "in_progress") : theme.colors.foregroundMuted;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <View style={{ flex: 1 }}>
-        <Text style={[muted, { fontWeight: "700", color: theme.colors.foreground }]}>{preset ?? "Adopted agent"}</Text>
-        <Text style={[muted, hold ? { color: automationColor(theme, "limited") } : null]}>{agentState(agent)}</Text>
-      </View>
+    <>
+      <Line theme={theme} name={preset ?? "Adopted agent"}>
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot, opacity: hold || working.length ? 1 : 0.45 }} />
+        <Text style={[muted, { flexShrink: 1, color: hold ? limited : theme.colors.foreground }]}>{agentState(agent)}</Text>
+      </Line>
       {hold && preset ? (
-        <Badge theme={theme} icon="Play" label="Try now" color={automationColor(theme, "limited")} onPress={() => act("preset.release", { name: preset })} />
+        <View style={{ alignSelf: "flex-end" }}>
+          <Badge theme={theme} icon="Play" label="Try now" color={limited} onPress={() => act("preset.release", { name: preset })} />
+        </View>
       ) : null}
-    </View>
+    </>
   );
 }
 
@@ -334,12 +353,14 @@ function ProjectSwitch({ theme, project, status, act }: ProjectProps) {
 function ProjectStats({ theme, project, status, act }: ProjectProps) {
   const { text, muted } = styles(theme);
   if (!status) return <Text style={[muted, { padding: 8 }]}>{project.name}…</Text>;
+  const running = status.automation === "running";
   return (
-    <View style={{ gap: 6, padding: 8 }}>
-      <Text style={[text, { fontWeight: "700" }]}>
-        {project.name}
-        <Text style={[muted, { fontWeight: "400" }]}> · {status.automation === "running" ? "running" : "paused"}</Text>
-      </Text>
+    <View style={{ gap: 8, padding: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: automationColor(theme, running ? "running" : "paused") }} />
+        <Text style={[text, { flex: 1, fontWeight: "700" }]}>{project.name}</Text>
+        <Text style={muted}>{running ? "running" : "paused"}</Text>
+      </View>
       <Stats theme={theme} status={status} act={act} />
     </View>
   );
