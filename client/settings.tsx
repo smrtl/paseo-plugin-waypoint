@@ -34,8 +34,6 @@ const ADVANCED: [NumberKey, string, number][] = [
 ];
 const ADVANCED_KEYS: (keyof Settings)[] = [
   ...ADVANCED.map(([k]) => k),
-  "mergeMethod",
-  "archiveWorkspaceOnDone",
   "setupNotice",
   "branchPattern",
   "baseBranch",
@@ -192,6 +190,16 @@ export function ProjectSettings(props: {
               ]}
               onValueChange={(forge) => set({ forge })}
             />
+            <SettingsSelect
+              label="Merge method"
+              value={value.mergeMethod}
+              options={[
+                { value: "merge", label: "Merge commit" },
+                { value: "squash", label: "Squash" },
+                { value: "rebase", label: "Rebase" },
+              ]}
+              onValueChange={(mergeMethod) => set({ mergeMethod })}
+            />
             <SettingsSwitch
               label="Merge approved work automatically"
               hint="Off, you merge it yourself."
@@ -204,6 +212,11 @@ export function ProjectSettings(props: {
               hint="A shell command run in the task's workspace. It must pass for an approval to be merged."
               initialValue={value.checkCommand}
               onChangeText={(t) => set({ checkCommand: t.trim() })}
+            />
+            <SettingsSwitch
+              label="Archive the workspace when a task is done"
+              value={value.archiveWorkspaceOnDone}
+              onValueChange={(archiveWorkspaceOnDone) => set({ archiveWorkspaceOnDone })}
             />
           </SettingsCard>
         </SettingsSection>
@@ -226,17 +239,6 @@ export function ProjectSettings(props: {
             <>
               <SettingsCard>
                 {numbers(ADVANCED)}
-                <SettingsSelect
-                  label="Merge method"
-                  value={value.mergeMethod}
-                  options={(["merge", "squash", "rebase"] as const).map((v) => ({ label: v, value: v }))}
-                  onValueChange={(mergeMethod) => set({ mergeMethod })}
-                />
-                <SettingsSwitch
-                  label="Archive the workspace when a task is done"
-                  value={value.archiveWorkspaceOnDone}
-                  onValueChange={(archiveWorkspaceOnDone) => set({ archiveWorkspaceOnDone })}
-                />
                 <SettingsSwitch
                   label="Warn agents about worktree setup"
                   hint="Tells them to wait for a setup script that may still be running."
