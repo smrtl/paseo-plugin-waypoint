@@ -56,9 +56,10 @@ export function undoable(task: WithPr, to: Status, running: boolean): boolean {
   const waiting = (status: Status) => status === "backlog" || status === "todo";
   if (to === task.status) return false;
   if (waiting(task.status)) {
-    if (waiting(to) || to === "cancelled") return true;
-    // What waited on a done task, or a queued one itself, may be started at once.
+    if (waiting(to)) return true;
+    // What waited on a done or cancelled task, or a queued one itself, may be started at once.
     if (running) return false;
+    if (to === "cancelled") return true;
     if (to === "done") return !task.branch;
     return to === "in_progress" || to === "in_review";
   }

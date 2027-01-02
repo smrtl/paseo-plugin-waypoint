@@ -126,7 +126,7 @@ describe("taking a move back", () => {
 
   it("is offered for the moves that moving back restores", () => {
     for (const [from, other] of [["backlog", "todo"], ["todo", "backlog"]] as const) {
-      expect(targets(from, true)).toEqual([other, "cancelled"]);
+      expect(targets(from, true)).toEqual([other]);
       expect(targets(from, false).sort()).toEqual([other, "cancelled", "done", "in_progress", "in_review"].sort());
     }
     for (const running of [true, false]) expect(targets("cancelled", running)).toEqual(["backlog", "todo"]);
