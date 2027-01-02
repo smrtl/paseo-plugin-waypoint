@@ -308,7 +308,7 @@ export function IconButton(props: {
 /** The header of every page that is not the tasks themselves. */
 export function PageHeader(props: { theme: PluginTheme; title: string; backLabel: string; onBack(): void }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 16 }}>
       <IconButton theme={props.theme} icon="ArrowLeft" label={props.backLabel} onPress={props.onBack} />
       <Text accessibilityRole="header" style={styles(props.theme).heading}>
         {props.title}

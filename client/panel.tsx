@@ -27,7 +27,7 @@ export function WaypointPanel({ theme, layout, workspaceId, navigation }: Plugin
           <Text style={muted}>
             Waypoint does not track {untracked.name}. If it was archived, adding it brings its tasks back.
           </Text>
-          <Button theme={theme} label="Track this project" disabled={add.isPending} onPress={() => add.mutate({ project: untracked })} />
+          <Button theme={theme} label="Track this project" disabled={add.isPending} onPress={() => add.mutate(untracked)} />
         </>
       ) : (
         <Text style={muted}>This workspace belongs to no project.</Text>
