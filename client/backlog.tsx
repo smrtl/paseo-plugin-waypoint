@@ -1,12 +1,13 @@
 // The ranked backlog (spec 11.3). Ranks are per project, so each project has its own list.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Markdown } from "@getpaseo/plugin/client/ui";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, PanResponder, Text, View, type GestureResponderEvent } from "react-native";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { AccessibilityInfo, Animated, PanResponder, Platform, Text, View, type GestureResponderEvent } from "react-native";
 import { useTask, type Act, type Item } from "./data";
 import { compare, type Filters } from "./filters";
 import { Arrow, Entries, Facts, Picking, rowStyle, RowText, Unfolded } from "./entry";
 import { useKept } from "./kept";
+import { ScrollLock } from "./keyboard";
 import { rankBetween } from "./rank";
 import { Check, Section, styles, TextButton } from "./ui";
 import { watchPointer } from "./web";
@@ -90,7 +91,7 @@ export function Backlog(props: {
               selected={props.selected}
               reach={(from) => reach(list, from)}
               onReorder={(from, to) => reorder(list, from, to)}
-              render={(index) => {
+              render={(index, press) => {
                 const task = list[index];
                 return (
                   <RowText
@@ -100,7 +101,7 @@ export function Backlog(props: {
                         theme={theme}
                         label={`Select ${task.key}`}
                         checked={picked.includes(task.id)}
-                        onPress={() => setPicked((all) => (all.includes(task.id) ? all.filter((id) => id !== task.id) : [...all, task.id]))}
+                        onPress={press(() => setPicked((all) => (all.includes(task.id) ? all.filter((id) => id !== task.id) : [...all, task.id])))}
                       />
                     }
                     leadPresses
@@ -116,11 +117,11 @@ export function Backlog(props: {
                     full={isOpen(task.id)}
                     expanded={props.unfolds ? isOpen(task.id) : undefined}
                     selected={props.selected === task.id}
-                    onPress={() =>
+                    onPress={press(() =>
                       props.unfolds
                         ? setUnfolded((all) => (all.includes(task.id) ? all.filter((id) => id !== task.id) : [...all, task.id]))
-                        : props.onOpen(task.id)
-                    }
+                        : props.onOpen(task.id),
+                    )}
                   />
                 );
               }}
@@ -175,23 +176,37 @@ function Rows(props: {
   canDrag: boolean;
   ids: string[];
   selected: string | null;
-  render(index: number): React.ReactNode;
+  /** What it does on a press goes through `press`, which leaves out the one that picks a row up. */
+  render(index: number, press: (run: () => void) => () => void): React.ReactNode;
   /** Under a row, while it is unfolded. */
   below(index: number): React.ReactNode;
   /** The first and last place a row can go to. */
   reach(from: number): [number, number];
-  /** Done once the new order has been read back. */
+  /** Done once it is saved or has failed, and everything is read back. */
   onReorder(from: number, to: number): Promise<void>;
 }) {
   const heights = useRef(new Map<string, number>());
   const heightOf = (id: string) => heights.current.get(id) ?? 56;
   const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
+  /** How far down the dragged row is. Not in the state, as rows only change when its target does. */
+  const dragged = useRef(0);
+  /** Whether the last press picked a row up. */
+  const lifted = useRef(false);
+  // Browsers drop the click themselves, see `watchPointer`.
+  const press = (run: () => void) => () => {
+    if (Platform.OS === "web" || !lifted.current) run();
+  };
   /** The order after a drop, shown while it is being saved. */
   const [dropped, setDropped] = useState<string[] | null>(null);
   const [still, setStill] = useState(false);
   useEffect(() => void AccessibilityInfo.isReduceMotionEnabled().then(setStill), []);
   const { ids } = props;
   const shown = dropped ? [...dropped.filter((id) => ids.includes(id)), ...ids.filter((id) => !dropped.includes(id))] : ids;
+  // As soon as the order is read back. What else is being read does not matter to the next drag.
+  const saved = !!dropped && shown.every((id, i) => id === ids[i]);
+  useEffect(() => {
+    if (saved) setDropped(null);
+  }, [saved]);
 
   const target = (from: number, dy: number) => {
     const [first, last] = props.reach(from);
@@ -215,18 +230,20 @@ function Rows(props: {
     const order = ids.filter((other) => other !== id);
     order.splice(to, 0, id);
     setDropped(order);
-    void props.onReorder(from, to).finally(() => setDropped(null));
+    void props.onReorder(from, to).finally(() => setDropped((now) => (now === order ? null : now)));
     const passed = to > from ? ids.slice(from + 1, to + 1) : ids.slice(to, from);
     return Math.sign(to - from) * passed.reduce((sum, other) => sum + heightOf(other), 0);
   };
 
-  const from = drag ? shown.indexOf(drag.id) : -1;
+  const from = drag ? ids.indexOf(drag.id) : -1;
+  // Worked out again, as the list may have changed under a row that is held still.
+  const to = from < 0 ? -1 : target(from, dragged.current);
   const shift = (place: number) => {
     if (!drag || from < 0) return 0;
-    if (place > from && place <= drag.to) return -heightOf(drag.id);
-    return place < from && place >= drag.to ? heightOf(drag.id) : 0;
+    if (place > from && place <= to) return -heightOf(drag.id);
+    return place < from && place >= to ? heightOf(drag.id) : 0;
   };
-  const [first, last] = drag && ids.includes(drag.id) ? props.reach(ids.indexOf(drag.id)) : [0, ids.length - 1];
+  const [first, last] = from >= 0 ? props.reach(from) : [0, ids.length - 1];
   return (
     <>
       {shown.map((id, place) => {
@@ -241,15 +258,17 @@ function Rows(props: {
             shift={shift(place)}
             faded={place < first || place > last}
             still={still}
+            lifted={lifted}
             onHeight={(h) => heights.current.set(id, h)}
             onMove={(dy) => {
-              const to = target(index, dy);
-              setDrag((now) => (now?.id === id && now.to === to ? now : { id, to }));
+              dragged.current = dy;
+              const next = target(index, dy);
+              setDrag((now) => (now?.id === id && now.to === next ? now : { id, to: next }));
             }}
             onDrop={(dy) => drop(id, dy)}
             below={props.below(index)}
           >
-            {props.render(index)}
+            {props.render(index, press)}
           </Row>
         );
       })}
@@ -269,6 +288,8 @@ function Row(props: {
   faded: boolean;
   /** Moves without animation. */
   still: boolean;
+  /** Set while a press picks the row up, and until what that press does is past. */
+  lifted: RefObject<boolean>;
   onHeight(height: number): void;
   /** With 0 when it is picked up. */
   onMove(dy: number): void;
@@ -284,23 +305,44 @@ function Row(props: {
   const handle = useRef<View>(null);
   /** A mouse drags at once, as it has a wheel to scroll with. */
   const mouse = useRef(false);
+  /**
+   * Whether a pointer came down here that is yet to be dealt with. Once a finger is lifted, browsers also tell of a
+   * mouse press at that spot, which may by then be another row, and nothing says when that one ends.
+   */
+  const pressed = useRef(Platform.OS !== "web");
   const held = useRef(false);
   const dragging = useRef(false);
+  const lock = useContext(ScrollLock);
+  /** The finger that began the press. Others are ignored. */
+  const finger = useRef<unknown>(null);
   /** Where the press began, and how far down it is now. A quick mouse is not seen on all of its way, so steps are not added up. */
   const start = useRef({ x: 0, y: 0 });
   const down = useRef(0);
   /** Where a dropped row is let go, from its new place. Null once it is on its way there. */
   const landing = useRef<number | null>(null);
-  /** Whether the last press picked the row up. */
-  const moved = useRef(false);
+  const { lifted } = props;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const letGo = useRef(() => {
+  const pickUp = useRef(() => {
+    lifted.current = true;
+    lock(true);
+    setActive(true);
+    latest.current.onMove(down.current);
+  }).current;
+  const putDown = useRef(() => {
     clearTimeout(timer.current);
     held.current = false;
-    if (dragging.current) return;
+    dragging.current = false;
+    lock(false);
+    // On native the press itself is still to come, and nothing else tells when the next one starts for a screen reader.
+    if (Platform.OS !== "web") setTimeout(() => (lifted.current = false));
+  }).current;
+  /** The press is over. A drag has an end of its own. */
+  const letGo = useRef(() => {
+    clearTimeout(timer.current);
+    if (dragging.current || !held.current) return;
+    putDown();
     setActive(false);
-    // Picked up, but not moved.
-    if (moved.current) latest.current.onDrop(0);
+    latest.current.onDrop(0);
   }).current;
   const glide = useRef((to: number, then?: () => void) => {
     Animated.timing(offset, { toValue: to, duration: latest.current.still ? 0 : GLIDE, useNativeDriver: false }).start(then);
@@ -310,6 +352,14 @@ function Row(props: {
       if (!dragging.current) setActive(false);
     }),
   ).current;
+  const finish = useRef((dy: number) => {
+    if (!dragging.current) return;
+    putDown();
+    // The order may have been changed to one that is not set by dragging.
+    const replaced = latest.current.onDrop(latest.current.canDrag ? dy : 0);
+    if (replaced) landing.current = dy - replaced;
+    else settle();
+  }).current;
   const opacity = useRef(new Animated.Value(1)).current;
   const { place, shift, faded } = props;
   useEffect(() => {
@@ -328,64 +378,84 @@ function Row(props: {
     } else if (replaced) offset.setValue(shift);
     else glide(shift);
   }, [place, shift]);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      if (!held.current && !dragging.current) return;
+      putDown();
+      latest.current.onDrop(0);
+    },
+    [],
+  );
   useEffect(() => {
     return watchPointer(handle.current, {
       onDown: (type) => {
         mouse.current = type === "mouse";
-        moved.current = false;
+        pressed.current = true;
+        lifted.current = false;
+      },
+      onUp: (cancelled) => {
+        if (cancelled) finish(0);
+        letGo();
       },
       // The browser would scroll the list under a row that is picked up.
-      keepsTouch: () => held.current,
+      keepsTouch: () => held.current || dragging.current,
       // The row is still under the pointer that lets it go.
-      dropsClick: () => moved.current,
+      dropsClick: () => lifted.current,
       follows: () => latest.current.canDrag,
     });
   }, []);
   const responder = useRef(
     (() => {
-      const drags = ({ nativeEvent: { pageX, pageY } }: GestureResponderEvent) => {
+      /** Where the finger that began the press is. Null if the event is about another one only. */
+      const follow = ({ nativeEvent }: GestureResponderEvent) => {
+        const touch = nativeEvent.touches.find((t) => t.identifier === finger.current);
+        if (touch) down.current = touch.pageY - start.current.y;
+        return touch ?? null;
+      };
+      const drags = (event: GestureResponderEvent) => {
         if (!latest.current.canDrag) return false;
+        const touch = follow(event);
+        if (!touch) return false;
         if (held.current) return true;
-        if (Math.abs(pageX - start.current.x) + Math.abs(pageY - start.current.y) <= SLOP) return false;
+        if (Math.abs(touch.pageX - start.current.x) + Math.abs(down.current) <= SLOP) return false;
         clearTimeout(timer.current);
         return mouse.current;
       };
-      const finish = (dy: number) => {
-        dragging.current = false;
-        clearTimeout(timer.current);
-        held.current = false;
-        const replaced = latest.current.onDrop(dy);
-        if (replaced) landing.current = dy - replaced;
-        else settle();
-      };
       return PanResponder.create({
         // Only looks on: a press without movement still reaches what is pressed.
-        onStartShouldSetPanResponderCapture: ({ nativeEvent: { pageX, pageY } }) => {
-          // Another finger.
-          if (dragging.current) return false;
-          start.current = { x: pageX, y: pageY };
+        onStartShouldSetPanResponderCapture: ({ nativeEvent: { touches } }) => {
+          if (touches.length !== 1) {
+            // Two fingers do not hold a row, and a second one does not disturb the first.
+            clearTimeout(timer.current);
+            return false;
+          }
+          if (!pressed.current) return false;
+          if (Platform.OS === "web") pressed.current = false;
+          finger.current = touches[0]!.identifier;
+          start.current = { x: touches[0]!.pageX, y: touches[0]!.pageY };
           down.current = 0;
           clearTimeout(timer.current);
           if (latest.current.canDrag && !mouse.current)
             timer.current = setTimeout(() => {
+              // Saving the last drop may have begun since.
+              if (!latest.current.canDrag) return;
               held.current = true;
-              moved.current = true;
-              setActive(true);
-              latest.current.onMove(0);
+              down.current = 0;
+              pickUp();
             }, HOLD);
           return false;
         },
         onMoveShouldSetPanResponder: drags,
         onMoveShouldSetPanResponderCapture: drags,
         onPanResponderGrant: () => {
-          moved.current = true;
           dragging.current = true;
-          setActive(true);
-          latest.current.onMove(0);
+          offset.setValue(down.current);
+          pickUp();
         },
-        onPanResponderMove: ({ nativeEvent: { pageY } }) => {
-          down.current = pageY - start.current.y;
+        onPanResponderMove: (event) => {
+          // One that was taken away may still be told about.
+          if (!dragging.current || !follow(event)) return;
           offset.setValue(down.current);
           latest.current.onMove(down.current);
         },

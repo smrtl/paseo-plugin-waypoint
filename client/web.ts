@@ -58,10 +58,11 @@ export function onEscape(view: () => unknown, close: () => void): () => void {
 /**
  * For an element that is dragged. Tells what kind of pointer presses it ("mouse", "touch" or "pen"), keeps the
  * browser from scrolling with a touch while `keepsTouch` says so, and ignores a click when `dropsClick` does.
- * A mouse that leaves it while pressed is still followed if `follows` says so. Does nothing on native. Returns a
- * function that stops listening.
+ * A mouse or pen that leaves it while pressed is still followed if `follows` says so. `onUp` tells that the press of a
+ * mouse or pen is over, and whether it was taken away. Fingers have touch events for that, which go on after the
+ * browser has taken their pointer away. Does nothing on native. Returns a function that stops listening.
  */
-export function watchPointer(view: unknown, on: { onDown(type: string): void; keepsTouch(): boolean; dropsClick(): boolean; follows(): boolean }): () => void {
+export function watchPointer(view: unknown, on: { onDown(type: string): void; onUp(cancelled: boolean): void; keepsTouch(): boolean; dropsClick(): boolean; follows(): boolean }): () => void {
   if (Platform.OS !== "web" || !view) return () => {};
   type Listener = (event: { pointerType: string; pointerId: number; buttons: number; cancelable: boolean; preventDefault(): void; stopPropagation(): void }) => void;
   const element = view as {
@@ -83,15 +84,25 @@ export function watchPointer(view: unknown, on: { onDown(type: string): void; ke
   };
   // A quick move is out of the element before it is seen to have moved at all.
   const leave: Listener = (e) => {
-    if (pressed && e.buttons === 1 && e.pointerType === "mouse" && on.follows()) element.setPointerCapture(e.pointerId);
+    if (pressed && e.buttons === 1 && e.pointerType !== "touch" && on.follows()) element.setPointerCapture(e.pointerId);
     pressed = false;
   };
+  const up: Listener = (e) => {
+    if (e.pointerType !== "touch") on.onUp(false);
+  };
+  const cancel: Listener = (e) => {
+    if (e.pointerType !== "touch") on.onUp(true);
+  };
+  element.addEventListener("pointerup", up, {});
+  element.addEventListener("pointercancel", cancel, {});
   element.addEventListener("pointerleave", leave, {});
   element.addEventListener("pointerdown", down, { capture: true });
   element.addEventListener("click", click, { capture: true });
   // Browsers take a listener for one that never prevents scrolling unless told.
   element.addEventListener("touchmove", move, { passive: false });
   return () => {
+    element.removeEventListener("pointerup", up, {});
+    element.removeEventListener("pointercancel", cancel, {});
     element.removeEventListener("pointerleave", leave, {});
     element.removeEventListener("pointerdown", down, { capture: true });
     element.removeEventListener("click", click, { capture: true });

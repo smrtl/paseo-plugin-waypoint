@@ -18,7 +18,7 @@ export const rowStyle = (theme: PluginTheme, selected: boolean) => ({
   backgroundColor: rowColor(theme),
 });
 
-/** The two lines of a row, beside what leads it. A press anywhere on them counts. */
+/** The two lines of a row, beside what leads it. A press anywhere on them counts, except around a checkbox. */
 export function RowText(props: {
   theme: PluginTheme;
   lead: React.ReactNode;
