@@ -394,7 +394,7 @@ export function Tracker(props: {
           {tabs}
         </>
       ) : (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 20 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 14 }}>
           {projectChoice}
           {tabs}
           {/* Takes the room between the tabs and the controls, and centers what is in it. */}
