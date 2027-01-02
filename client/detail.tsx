@@ -17,6 +17,7 @@ import { PullRequestRow } from "./links";
 import { prLines } from "./marks";
 import { canForceDone, confirmation, forceDoneConfirmation } from "./moves";
 import { ProposalBody } from "./proposals";
+import type { Move } from "./undo";
 import { phaseColor, priorityColor, statusColor } from "./colors";
 import { Button, Check, Confirm, Dropdown, Field, IconButton, PHASE, PRIORITY_ICON, Section, STATUS, styles, TextButton } from "./ui";
 
@@ -37,6 +38,7 @@ export function Detail(props: {
   id: string;
   projects: ProjectRecord[];
   act: Act;
+  move: Move;
   editing: boolean;
   navigation?: Navigation;
   onOpen(id: string): void;
@@ -83,6 +85,7 @@ function Body(props: {
   task: TaskDetail;
   projects: ProjectRecord[];
   act: Act;
+  move: Move;
   editing: boolean;
   navigation?: Navigation;
   onOpen(id: string): void;
@@ -105,7 +108,10 @@ function Body(props: {
   const used = async (draft: { clear(): void }, result: Promise<unknown>) => {
     if (await result) draft.clear();
   };
-  const move = (status: Status, closePr?: boolean) => act("task.set_status", { key, status, closePr });
+  // Without a project it is not known whether automation runs, so the move is taken to be final.
+  const moveTask = (moved: TaskDetail["subtasks"][number], status: Status, closePr?: boolean) =>
+    props.move([{ ...moved, project: project ?? { id: "", automation: "running" } }], status, closePr);
+  const move = (status: Status, closePr?: boolean) => moveTask(task, status, closePr);
   // Gone once the reason is, such as when the agent was detached meanwhile.
   const asked = moving && moving !== task.status && !task.blocked[moving] ? confirmation(task, moving) : null;
   const [forcing, setForcing] = useState(false);
@@ -280,7 +286,7 @@ function Body(props: {
           {task.subtasks.map((item) => (
             <View key={item.id} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
               <Check theme={theme} label={`${item.key} done`} checked={item.status === "done"}
-                onPress={() => act("task.set_status", { key: item.id, status: item.status === "done" ? "todo" : "done" })} />
+                onPress={() => moveTask(item, item.status === "done" ? "todo" : "done")} />
               <Pressable accessibilityRole="link" style={{ flex: 1 }} onPress={() => props.onOpen(item.id)}>
                 <Text style={[text, item.status === "cancelled" ? { textDecorationLine: "line-through" } : null]}>
                   <Text style={muted}>{item.key} </Text>

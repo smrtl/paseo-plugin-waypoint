@@ -246,3 +246,48 @@ describe("writes", () => {
     expect(() => open()).toThrow(/newer version/);
   });
 });
+
+describe("undoing a move", () => {
+  const moveBack = (service: Service, projectId: string, id: string) =>
+    service.execute(projectId, person, (s, c) =>
+      setStatus(s, c, { id, to: "todo", expectedFrom: "in_progress", untouched: true, surface: "ui" }),
+    );
+  const started = () => {
+    const service = open();
+    const project = setup(service);
+    const id = add(service, project.id, { title: "A", status: "todo" });
+    service.execute(project.id, person, (s, c) => setStatus(s, c, { id, to: "in_progress", surface: "ui" }));
+    return { service, project, id };
+  };
+
+  it("puts the task back", () => {
+    const { service, project, id } = started();
+    moveBack(service, project.id, id);
+    expect(service.getTask(id).status).toBe("todo");
+  });
+
+  it("is refused once the task has moved on", () => {
+    const { service, project, id } = started();
+    move(service, project.id, id, "done");
+    expect(() => moveBack(service, project.id, id)).toThrow("PRJ-1 is done, not in progress");
+  });
+
+  it("is refused once an agent is on the task, and leaves the agent alone", () => {
+    const { service, project, id } = started();
+    service.execute(project.id, engine, (s, c) =>
+      apply(s, c, (draft) =>
+        attach(draft, id, {
+          workspace: "ws",
+          session: "dev-1",
+          role: "developer",
+          preset: null,
+          attachedAt: c.now,
+          adopted: false,
+          nudges: 0,
+        }),
+      ),
+    );
+    expect(() => moveBack(service, project.id, id)).toThrow("PRJ-1 has an agent on it now");
+    expect(service.getTask(id)).toMatchObject({ status: "in_progress", execution: { attachment: { session: "dev-1" } } });
+  });
+});

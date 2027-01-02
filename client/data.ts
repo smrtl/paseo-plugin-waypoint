@@ -132,13 +132,17 @@ export function useAct() {
   return async <N extends keyof typeof calls & OperationName>(
     name: N,
     input: Input<N>,
+    /** Told why it failed, in place of the message that says so. */
+    failed?: (reason: string) => void,
   ): Promise<unknown | undefined> => {
     try {
       const result = await (calls[name] as (input: unknown) => Promise<unknown>)(input);
       await refresh();
       return result ?? {};
     } catch (error) {
-      toast.show(error instanceof Error ? error.message : String(error), { variant: "error" });
+      const reason = error instanceof Error ? error.message : String(error);
+      if (failed) failed(reason);
+      else toast.show(reason, { variant: "error" });
       return undefined;
     }
   };

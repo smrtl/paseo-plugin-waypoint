@@ -49,7 +49,16 @@ export function moveBlocker(
 export function setStatus(
   state: State,
   ctx: Context,
-  input: { id: string; to: Status; expectedFrom?: Status; surface: Surface; closePr?: boolean; comment?: string },
+  input: {
+    id: string;
+    to: Status;
+    expectedFrom?: Status;
+    /** Refuse once an agent is on the task or it needs input, as taking a move back would undo that too. */
+    untouched?: boolean;
+    surface: Surface;
+    closePr?: boolean;
+    comment?: string;
+  },
 ): Result {
   return apply(state, ctx, (draft) => {
     if (input.closePr && input.surface !== "ui") fail("not_allowed", "Only the app can close a pull request");
@@ -58,6 +67,8 @@ export function setStatus(
     if (input.expectedFrom && task.status !== input.expectedFrom) {
       fail("not_allowed", `${task.key} is ${statusName(task.status)}, not ${statusName(input.expectedFrom)}`);
     }
+    if (input.untouched && task.execution?.attachment) fail("not_allowed", `${task.key} has an agent on it now`);
+    if (input.untouched && task.attention) fail("not_allowed", `${task.key} needs input now`);
     if (task.status === to) return;
     const blocker = moveBlocker(task, to, {
       automation: state.project.automation,

@@ -10,6 +10,7 @@ import { useKept } from "./kept";
 import { ScrollLock } from "./keyboard";
 import { rankBetween } from "./rank";
 import { Check, Section, styles, TextButton } from "./ui";
+import type { Move } from "./undo";
 import { watchPointer } from "./web";
 
 export function Backlog(props: {
@@ -19,6 +20,7 @@ export function Backlog(props: {
   all: Item[];
   filters: Filters;
   act: Act;
+  move: Move;
   /** The task in the task panel. */
   selected: string | null;
   /** Whether rows unfold in place. If not, they show their task in the panel. */
@@ -79,7 +81,7 @@ export function Backlog(props: {
                   icon="ArrowRight"
                   label={`Move ${chosen.length} to To Do`}
                   onPress={async () => {
-                    for (const task of chosen) await act("task.set_status", { key: task.id, status: "todo" });
+                    await props.move(chosen, "todo");
                     none();
                   }}
                 />

@@ -1,4 +1,4 @@
-// What a person should know, and is asked, before moving a task (spec 4.9).
+// What a person should know, and is asked, before moving a task, and which moves can be taken back (spec 4.9).
 import type { Status } from "../shared/core/model";
 import type { TaskSummary } from "../shared/views";
 
@@ -45,6 +45,68 @@ export function confirmation(task: WithPr, to: Status): Confirmation | null {
     return { text: `${warning ?? `Cancel ${task.key}?`} Its pull request may still be open.`, offerClose: true };
   }
   return warning ? { text: warning, offerClose: false } : null;
+}
+
+/**
+ * Whether moving the task back would restore it, decided from the task as it is before the move.
+ * `running` is its project's automation.
+ */
+export function undoable(task: WithPr, to: Status, running: boolean): boolean {
+  if (task.parent || task.agent || task.attention || confirmation(task, to)) return false;
+  const waiting = (status: Status) => status === "backlog" || status === "todo";
+  if (to === task.status) return false;
+  if (waiting(task.status)) {
+    if (waiting(to) || to === "cancelled") return true;
+    // What waited on a done task, or a queued one itself, may be started at once.
+    if (running) return false;
+    if (to === "done") return !task.branch;
+    return to === "in_progress" || to === "in_review";
+  }
+  // Restoring one with a pull request keeps it from being closed.
+  if (task.status === "cancelled") return waiting(to) && !task.prUrl;
+  // Out of In Review the review is dropped, and out of Done the task is reopened.
+  return task.status === "in_progress" && !running && (waiting(to) || to === "in_review");
+}
+
+/** The last move, while it can be taken back. */
+export interface Offer {
+  projectId: string;
+  /** The project's automation as the move was made. */
+  running: boolean;
+  to: Status;
+  /** How many tasks were moved. */
+  count: number;
+  /** Those still where the move put them. `seen` once the list has shown one there. */
+  tasks: { id: string; key: string; from: Status; seen: boolean }[];
+}
+
+/**
+ * The offer as it stands now that the tasks and projects read this, or null once there is nothing
+ * to offer. The same object when nothing changed.
+ */
+export function standing(
+  offer: Offer,
+  tasks: { id: string; status: Status }[],
+  projects: { id: string; automation: "running" | "paused" }[],
+): Offer | null {
+  const project = projects.find((p) => p.id === offer.projectId);
+  if (project && (project.automation === "running") !== offer.running) return null;
+  let changed = false;
+  const left = offer.tasks.flatMap((moved) => {
+    const now = tasks.find((t) => t.id === moved.id)?.status;
+    // One that is not listed, as while another project is shown, says nothing.
+    if (!now || (now === offer.to && moved.seen)) return [moved];
+    if (now === offer.to) {
+      changed = true;
+      return [{ ...moved, seen: true }];
+    }
+    // The list may not have been read since the move.
+    if (now === moved.from && !moved.seen) return [moved];
+    changed = true;
+    return [];
+  });
+  if (!left.length) return null;
+  return changed ? { ...offer, tasks: left } : offer;
 }
 
 export interface DropZone {
