@@ -75,13 +75,16 @@ export function ProjectSettings(props: {
   const blank = [...MAIN, ...ADVANCED].find(([k]) => Number.isNaN(draft[k]))?.[1];
 
   const save = useMutation({
-    mutationFn: () => update({ project: project.id, name, prefix, settings: draft }) as Promise<ProjectRecord>,
-    onSuccess: (saved) => {
-      setName(saved.name);
-      setPrefix(saved.prefix);
-      setDraft({});
-      setSaves((n) => n + 1);
-      void refresh();
+    mutationFn: (sent: { name: string; prefix: string; settings: Partial<Settings> }) =>
+      update({ project: project.id, ...sent }) as Promise<ProjectRecord>,
+    onSuccess: async (saved, sent) => {
+      // First, as the page would show the old values until the saved ones are read.
+      await refresh();
+      // What was changed since the save began is still to be saved.
+      setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k, v]) => v !== sent.settings[k as keyof Settings])));
+      setName((now) => (now === sent.name ? saved.name : now));
+      setPrefix((now) => (now === sent.prefix ? saved.prefix : now));
+      if (saved.name !== sent.name || saved.prefix !== sent.prefix) setSaves((n) => n + 1);
     },
   });
   const choose = useMutation({
@@ -280,7 +283,7 @@ export function ProjectSettings(props: {
           {blank ? <Text style={error}>Enter a number for “{blank}”.</Text> : null}
           <Controls>
             {save.isSuccess && !dirty ? <Text style={muted}>Saved</Text> : null}
-            <Button theme={theme} label="Save" selected disabled={!dirty || !!blank || save.isPending} onPress={() => save.mutate()} />
+            <Button theme={theme} label="Save" selected disabled={!dirty || !!blank || save.isPending} onPress={() => save.mutate({ name, prefix, settings: draft })} />
           </Controls>
         </View>
 

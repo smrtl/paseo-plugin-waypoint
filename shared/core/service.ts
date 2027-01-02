@@ -15,6 +15,8 @@ import { mergeGlobalSettings, mergeSettings } from "./settings";
 export interface ChangeEvent {
   projectId: string;
   taskIds: string[];
+  /** Nothing else changed, such as the project itself or a preset. */
+  tasksOnly: boolean;
 }
 
 export type Command<T> = (state: State, ctx: Context) => Result<T>;
@@ -31,6 +33,8 @@ export type PresetInput = Partial<Omit<Preset, "id" | "hold">> & { name: string 
 
 const PREFIX = /^[A-Z][A-Z0-9]{0,9}$/;
 const KEY = /^([A-Za-z][A-Za-z0-9]*)-(\d+)$/;
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** A project saved before a setting existed gets its default. */
 const complete = (p: ProjectRecord): ProjectRecord => ({ ...p, settings: { ...DEFAULT_SETTINGS, ...p.settings } });
@@ -51,10 +55,10 @@ export class Service {
   }
 
   /** Tells listeners about something that changed without being saved, such as an agent at work. */
-  notify(projectId: string, taskIds: string[]): void {
+  notify(projectId: string, taskIds: string[], tasksOnly = true): void {
     for (const listener of this.listeners) {
       try {
-        listener({ projectId, taskIds });
+        listener({ projectId, taskIds, tasksOnly });
       } catch (error) {
         console.error("Change listener failed", error);
       }
@@ -111,6 +115,7 @@ export class Service {
   updateProject(actor: Actor, id: string, patch: ProjectPatch): ProjectRecord {
     return this.write((touch) => {
       const project = this.getProject(id);
+      const before = { ...project };
       if (patch.name !== undefined) project.name = requireName(patch.name);
       if (patch.prefix !== undefined && patch.prefix !== project.prefix) {
         project.prefix = this.freePrefix(patch.prefix, id);
@@ -123,8 +128,11 @@ export class Service {
         this.requirePreset(name);
         project[field] = name;
       }
+      // The app sends the whole form, so only what differs is worth noting.
+      const changed = (Object.keys(patch) as (keyof ProjectPatch)[]).filter((field) => !same(before[field], project[field]));
+      if (!changed.length) return project;
       this.storage.saveProject(project);
-      this.note(id, actor, "project_updated", Object.keys(patch).join(", "));
+      this.note(id, actor, "project_updated", changed.join(", "));
       touch(id);
       return project;
     });
@@ -356,14 +364,17 @@ export class Service {
 
   private write<T>(fn: (touch: (projectId: string, taskId?: string) => void) => T): T {
     const touched = new Map<string, Set<string>>();
+    /** Projects of which more than tasks changed. */
+    const wide = new Set<string>();
     const result = this.storage.transaction(() =>
       fn((projectId, taskId) => {
         const tasks = touched.get(projectId) ?? new Set<string>();
         if (taskId) tasks.add(taskId);
+        else wide.add(projectId);
         touched.set(projectId, tasks);
       }),
     );
-    for (const [projectId, taskIds] of touched) this.notify(projectId, [...taskIds]);
+    for (const [projectId, taskIds] of touched) this.notify(projectId, [...taskIds], !wide.has(projectId));
     return result;
   }
 

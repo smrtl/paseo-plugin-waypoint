@@ -40,3 +40,14 @@ it("never runs two passes at once, and goes on after one that failed", async () 
   await vi.advanceTimersByTimeAsync(60_000);
   expect(ends).toHaveLength(2);
 });
+
+it("keeps going while changes come in all the time", async () => {
+  let passes = 0;
+  const loop = startLoop(async () => void passes++);
+  for (let i = 0; i < 40; i++) {
+    loop.wake();
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(passes).toBeGreaterThanOrEqual(13);
+  loop.stop();
+});

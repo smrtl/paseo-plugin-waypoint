@@ -18,5 +18,6 @@ export function readyTasks(tasks: ReadonlyMap<string, Task>): Task[] {
     .sort(compareReady);
 }
 
-export const nextReady = (tasks: ReadonlyMap<string, Task>): Task | null =>
-  readyTasks(tasks)[0] ?? null;
+/** The one the engine picks next, out of those it `can` start. */
+export const nextReady = (tasks: ReadonlyMap<string, Task>, can: (task: Task) => boolean = () => true): Task | null =>
+  readyTasks(tasks).find(can) ?? null;

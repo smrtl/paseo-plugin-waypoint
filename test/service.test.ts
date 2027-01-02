@@ -99,6 +99,39 @@ describe("projects", () => {
     }
   });
 
+  it("accepts only branch patterns that git accepts for any title", () => {
+    const service = open();
+    const { id } = setup(service);
+    const save = (branchPattern: string) => service.updateProject(person, id, { settings: { branchPattern } });
+    for (const good of ["{key}", "{slug}/{key}", "feature/{key}-{slug}", "wip_{key}.{slug}"]) {
+      expect(save(good).settings.branchPattern).toBe(good);
+    }
+    for (const bad of ["my {key}", "{key}..{slug}", "{key}~1", "a:{key}", "{key}\\{slug}"]) expect(() => save(bad)).toThrow(/git does not accept/);
+    expect(() => save("{key}-{title}")).toThrow(/not \{title\}/);
+    expect(() => save("{slug}")).toThrow(/needs \{key\}/);
+  });
+
+  it("keeps a branch pattern saved before those rules, and what is saved along with it", () => {
+    const service = open();
+    const { id } = setup(service);
+    const storage = storages.at(-1)!;
+    const project = storage.project(id)!;
+    storage.saveProject({ ...project, settings: { ...project.settings, branchPattern: "my {key}" } });
+    const saved = service.updateProject(person, id, { settings: { branchPattern: "my {key}", maxAgents: 2 } });
+    expect(saved.settings).toMatchObject({ branchPattern: "my {key}", maxAgents: 2 });
+  });
+
+  it("notes only what a save changed", () => {
+    const service = open();
+    const { id } = setup(service);
+    const noted = () =>
+      service.activity(id).filter((entry) => entry.kind === "project_updated").map((entry) => entry.detail);
+    service.updateProject(person, id, { name: "Renamed", prefix: "PRJ", settings: {} });
+    service.updateProject(person, id, { name: "Renamed", prefix: "PRJ", settings: { maxAgents: service.getProject(id).settings.maxAgents } });
+    service.updateProject(person, id, { name: "Renamed", prefix: "NEW", settings: { maxAgents: 5 } });
+    expect(noted().sort()).toEqual(["name", "prefix, settings"]);
+  });
+
   it("keeps old keys working after a prefix change", () => {
     const service = open();
     const { id } = setup(service);
@@ -186,6 +219,23 @@ describe("writes", () => {
     expect(first.getTask("PRJ-2").title).toBe("Two");
   });
 
+  it("tells whether more than tasks changed", () => {
+    const service = open();
+    const { id } = setup(service);
+    service.createPreset(person, { name: "Fast", provider: "claude/m" });
+    const task = add(service, id, { title: "One", developerPreset: "Fast" });
+    const events: ChangeEvent[] = [];
+    service.subscribe((e) => events.push(e));
+    service.updatePreset(person, "Fast", { name: "Quick" });
+    service.updateProject(person, id, { name: "Renamed" });
+    service.notify(id, [task]);
+    expect(events).toEqual([
+      { projectId: id, taskIds: [task], tasksOnly: false },
+      { projectId: id, taskIds: [], tasksOnly: false },
+      { projectId: id, taskIds: [task], tasksOnly: true },
+    ]);
+  });
+
   it("publishes after commit, and nothing when refused", () => {
     const service = open();
     const { id } = setup(service);
@@ -195,7 +245,7 @@ describe("writes", () => {
     });
     service.subscribe((e) => events.push(e));
     const task = add(service, id, { title: "One" });
-    expect(events).toEqual([{ projectId: id, taskIds: [task] }]);
+    expect(events).toEqual([{ projectId: id, taskIds: [task], tasksOnly: true }]);
     expect(() => move(service, id, "nope", "todo")).toThrow(/No task/);
     expect(events).toHaveLength(1);
   });

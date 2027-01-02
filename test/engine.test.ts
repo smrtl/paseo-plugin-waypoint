@@ -15,6 +15,7 @@ import { createTask, updateTask } from "../shared/core/tasks";
 import { FakeWorld, openPullRequest } from "./fake-ports";
 import { person } from "./support";
 import { parseQuestions } from "../shared/core/questions";
+import type { TaskDetail } from "../shared/views";
 
 const MINUTE = 60_000;
 
@@ -2421,7 +2422,7 @@ describe("polling beside the engine pass", () => {
     expect(task(id).status).toBe("done");
   });
 
-  it("refuses to send a task back during a merge, which would go through all the same", async () => {
+  it("refuses to move a task during a merge, which would go through all the same", async () => {
     const { id } = await approved("manual");
     await finishTurn(id);
     const call = createDispatcher(service, engine);
@@ -2432,9 +2433,43 @@ describe("polling beside the engine pass", () => {
       asked++;
       await expect(call("task.attention.answer", { key, text: "Wait" }, app)).rejects.toThrow(/has been sent/);
       await expect(call("task.attention.resolve", { key, action: "rework", comment: "Wait" }, app)).rejects.toThrow(/has been sent/);
+      for (const action of ["todo", "cancel"]) {
+        await expect(call("task.attention.resolve", { key, action }, app)).rejects.toThrow(/has been sent/);
+      }
+      await expect(call("task.set_status", { key, status: "cancelled" }, app)).rejects.toThrow(/has been sent/);
+      await expect(call("task.cancel", { key }, app)).rejects.toThrow(/has been sent/);
+      await expect(call("task.force-done", { key }, app)).rejects.toThrow(/has been sent/);
+      // The board and the status menu say so before it is tried.
+      const shown = (await call("task.get", { key }, app)) as TaskDetail;
+      expect(shown.blocked.cancelled).toMatch(/has been sent/);
+      expect(shown.blocked.todo).toMatch(/has been sent/);
     };
     await engine.mergeNow(id);
     expect(asked).toBe(1);
+    expect(task(id).status).toBe("done");
+  });
+
+  it("can be moved again once the merge turned out not to go through", async () => {
+    const { id } = await approved("manual");
+    await finishTurn(id);
+    world.duringMerge = async () => {
+      throw new Error("no");
+    };
+    await expect(engine.mergeNow(id)).rejects.toThrow("no");
+    const call = createDispatcher(service, engine);
+    await call("task.cancel", { key: task(id).key }, { surface: "ui", actor: person, host: {} as never });
+    expect(task(id).status).toBe("cancelled");
+  });
+
+  it("merges once when Merge now is pressed twice", async () => {
+    const { id } = await approved("manual");
+    await finishTurn(id);
+    let merges = 0;
+    world.duringMerge = async () => void merges++;
+    const [first, second] = await Promise.allSettled([engine.mergeNow(id), engine.mergeNow(id)]);
+    expect(merges).toBe(1);
+    expect(first.status).toBe("fulfilled");
+    expect(second).toMatchObject({ status: "rejected", reason: { message: "The merge has been sent already" } });
     expect(task(id).status).toBe("done");
   });
 
@@ -3093,6 +3128,26 @@ describe("a task no agent can be hired for", () => {
 });
 
 describe("the agent limit", () => {
+  it("tells a project when agents of another take the last slot, and when one is free again", async () => {
+    service.updateGlobalSettings(person, { maxAgents: 1 });
+    const { id: second } = service.createProject(person, { paseoProjectId: "q", name: "Q", prefix: "TWO" });
+    engine.start(second);
+    await tick();
+    const told = vi.fn();
+    service.subscribe(({ projectId: about }) => void (about === second && told()));
+    const id = add("a");
+    await tick();
+    await tick();
+    expect(told).toHaveBeenCalledTimes(1);
+    await tick();
+    expect(told).toHaveBeenCalledTimes(1);
+    run((s, c) => flag(s, c, id, "wait"));
+    agentOf(id).state = "idle";
+    await tick();
+    await tick();
+    expect(told).toHaveBeenCalledTimes(2);
+  });
+
   it("counts a replacement for a lost agent in the same pass", async () => {
     settings({ maxAgents: 2 });
     const a = add("A");
@@ -3350,5 +3405,227 @@ describe("what is remembered of pull requests and agents", () => {
     run((s, c) => detach(s, c, id));
     await tick(1000);
     expect(engine.status(projectId).errors).toEqual([]);
+  });
+});
+
+describe("slow calls, which no pass waits for", () => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const pass = async (after = 0) => {
+    clock += after;
+    await engine.tick();
+    await settle();
+  };
+  /** Holds the calls of a port that `which` picks, until `go` lets them through. */
+  const hold = (owner: any, name: string, which: (...args: any[]) => boolean = () => true) => {
+    const real = owner[name];
+    const waiting: (() => void)[] = [];
+    let held = true;
+    owner[name] = async (...args: unknown[]) => {
+      if (held && which(...args)) await new Promise<void>((resolve) => waiting.push(resolve));
+      return real(...args);
+    };
+    const go = async () => {
+      held = false;
+      for (const next of waiting.splice(0)) next();
+      await settle();
+    };
+    return { waiting, go };
+  };
+  const other = () => {
+    const { id } = service.createProject(person, { paseoProjectId: "q", name: "Q", prefix: "TWO" });
+    engine.start(id);
+    return service.execute(id, person, (s, c) => createTask(s, c, { title: "b", status: "todo" })).changes.tasks[0].id;
+  };
+  const cancel = (id: string) => run((s, c) => setStatus(s, c, { id, to: "cancelled", surface: "ui" }));
+
+  it.each(["create", "start"] as const)("goes on with other projects while one waits for Paseo to %s", async (what) => {
+    const ours = hold(
+      what === "create" ? world.ports.workspaces : world.ports.runtime,
+      what,
+      (input) => input.title.startsWith("PRJ"),
+    );
+    const a = add("a");
+    const b = other();
+    await pass();
+    expect(ours.waiting).toHaveLength(1);
+    expect(task(a)).toMatchObject({ status: "in_progress", execution: { attachment: { provisioned: false } } });
+    expect(agentOf(b).state).toBe("working");
+    // Asked for once, however long it takes, and it goes on holding its slot.
+    add("c");
+    for (let i = 0; i < 3; i++) await pass(10 * MINUTE);
+    expect(ours.waiting).toHaveLength(1);
+    expect(live()).toHaveLength(1);
+    expect(engine.status(projectId)).toMatchObject({ activeAgents: 1, errors: [] });
+    await ours.go();
+    expect(agentOf(a).state).toBe("working");
+    expect(attached(a).provisioned).toBe(true);
+  });
+
+  it("makes one workspace at a time in a repository", async () => {
+    settings({ maxAgents: 2 });
+    const made = hold(world.ports.workspaces, "create");
+    const both = [add("a"), add("b")];
+    await pass();
+    expect(both.map((id) => task(id).status)).toEqual(["in_progress", "in_progress"]);
+    expect(made.waiting).toHaveLength(1);
+    await made.go();
+    expect(both.map((id) => agentOf(id).state)).toEqual(["working", "working"]);
+  });
+
+  it("does not take what it saw before sending for what came of it", async () => {
+    const id = add("a");
+    await tick();
+    agentOf(id).state = "error";
+    await tick();
+    const sending = hold(world.ports.runtime, "send");
+    for (let i = 0; i < 5; i++) await pass(MINUTE);
+    expect(sending.waiting).toHaveLength(1);
+    expect(task(id).execution!.engine.retries).toEqual({ agent: 1 });
+    await sending.go();
+    await pass();
+    expect(agentOf(id)).toMatchObject({ state: "working", inbox: { length: 2 } });
+  });
+
+  it("stops an agent after what was being sent to it, not before", async () => {
+    const id = add("a");
+    await tick();
+    const agent = agentOf(id);
+    agent.state = "error";
+    await tick();
+    const sending = hold(world.ports.runtime, "send");
+    await pass(MINUTE);
+    cancel(id);
+    await pass();
+    await sending.go();
+    await pass();
+    expect(agent).toMatchObject({ state: "idle", inbox: { length: 2 } });
+  });
+
+  it("counts no failure on a task that was moved back meanwhile", async () => {
+    const id = add("a");
+    world.failures.set("start", "before");
+    const starting = hold(world.ports.runtime, "start");
+    await pass();
+    engine.pause(projectId);
+    run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+    await starting.go();
+    expect(task(id).execution!.engine.retries).toEqual({});
+    expect(engine.status(projectId).errors).toEqual([]);
+  });
+
+  it("goes on while a workspace is archived, and takes the task up again only after", async () => {
+    settings({ maxAgents: 2 });
+    const id = add("a");
+    await tick();
+    const { workspace } = attached(id);
+    agentOf(id).state = "idle";
+    cancel(id);
+    const archiving = hold(world.ports.workspaces, "archive");
+    const next = add("b");
+    await pass();
+    await pass();
+    expect(archiving.waiting).toHaveLength(1);
+    expect(agentOf(next).state).toBe("working");
+    run((s, c) => setStatus(s, c, { id, to: "todo", surface: "ui" }));
+    await pass();
+    expect(attached(id)).toMatchObject({ provisioned: false });
+    expect(world.spaces.size).toBe(2);
+    await archiving.go();
+    expect(world.spaces.get(workspace)!.archived).toBe(true);
+    expect(agentOf(id).state).toBe("working");
+    expect(attached(id).workspace).not.toBe(workspace);
+  });
+
+  it("goes on while it merges, and merges one thing at a time in a project", async () => {
+    settings({ mergeMode: "auto", maxAgents: 2 });
+    const approved = [];
+    for (const title of ["a", "b"]) {
+      const id = add(title);
+      await tick();
+      await openPr(id);
+      await engine.requestReview(attached(id).session, "Done");
+      await finishTurn(id);
+      await engine.submitReview(attached(id).session, "approved", []);
+      approved.push(id);
+    }
+    const merging = hold(world.ports.forge, "merge");
+    for (const id of approved) agentOf(id).state = "idle";
+    await pass(1000);
+    await pass(MINUTE);
+    const c = other();
+    await pass();
+    expect(merging.waiting).toHaveLength(1);
+    expect(agentOf(c).state).toBe("working");
+    // Nobody is asked to do what is being done, also once it is paused.
+    engine.pause(projectId);
+    await pass(MINUTE);
+    const [first] = approved;
+    expect(task(first).attention).toBeNull();
+    await merging.go();
+    await pass();
+    // The other one was not sent yet, so pausing stopped it.
+    expect(world.merged).toHaveLength(1);
+    expect(approved.map((id) => task(id).status)).toEqual(["done", "in_review"]);
+  });
+
+  it("shuts down without waiting, leaves the answer alone, and makes the same agent after the next start", async () => {
+    const id = add("a");
+    const starting = hold(world.ports.runtime, "start");
+    await pass();
+    const { session, workspace } = attached(id);
+    await engine.idle();
+    const touched = [vi.spyOn(service, "execute"), vi.spyOn(service, "listTasks")];
+    const logged = vi.spyOn(console, "error");
+    storage.close();
+    await starting.go();
+    for (const spy of [...touched, logged]) expect(spy).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    storage = openSqlite(join(dir, "waypoint.db"));
+    service = new Service(storage, () => new Date(clock).toISOString(), () => `later${++ids}`);
+    engine = build();
+    await tick();
+    expect(attached(id)).toMatchObject({ session, workspace, provisioned: true });
+    expect(live()).toEqual([session]);
+    expect(world.spaces.size).toBe(1);
+  });
+});
+
+describe("looking at the repository", () => {
+  const looks = () => vi.spyOn(world.ports.git, "remote");
+
+  it("does so about once a minute while nothing changes", async () => {
+    await tick();
+    const looked = looks();
+    for (let i = 0; i < 36; i++) await tick(5000);
+    expect(looked).toHaveBeenCalledTimes(3);
+  });
+
+  it("does so at once for another setting, or when automation is started", async () => {
+    await tick();
+    const looked = looks();
+    await tick(1000);
+    expect(looked).toHaveBeenCalledTimes(0);
+    settings({ baseBranch: "next" });
+    await tick(1000);
+    expect(looked).toHaveBeenCalledTimes(1);
+    settings({ maxAgents: 3 });
+    await tick(1000);
+    expect(looked).toHaveBeenCalledTimes(1);
+    engine.start(projectId);
+    await tick(1000);
+    expect(looked).toHaveBeenCalledTimes(2);
+  });
+
+  it("does so every time while it fails, or while the remote it needs is missing", async () => {
+    settings({ forge: "remote" });
+    world.remote = null;
+    await tick();
+    const looked = looks();
+    for (let i = 0; i < 3; i++) await tick(1000);
+    expect(looked).toHaveBeenCalledTimes(3);
+    looked.mockRejectedValue(new Error("no repository"));
+    for (let i = 0; i < 3; i++) await tick(1000);
+    expect(looked).toHaveBeenCalledTimes(6);
+    expect(engine.status(projectId).errors).toMatchObject([{ message: "no repository" }]);
   });
 });

@@ -39,6 +39,8 @@ const logged: string[] = [];
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "waypoint-random-"));
   logged.length = 0;
+  // The spread of the waits between tries, or a seed would not replay.
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
   vi.spyOn(console, "error").mockImplementation((...args) => void logged.push(args.join(" ")));
 });
 
@@ -69,22 +71,47 @@ async function simulate(seed: number) {
       }
     }
   };
+  // Paseo and GitHub take their time over some calls, before or after doing what was asked.
+  const late: (() => void)[] = [];
+  let slow = true;
+  const wait = () => (slow && rng.chance(0.15) ? new Promise<void>((resolve) => late.push(resolve)) : undefined);
+  const slowly = async <T>(work: () => Promise<T>) => {
+    await wait();
+    return work().finally(wait);
+  };
   const { start, send } = world.ports.runtime;
-  world.ports.runtime.start = async (input) => {
-    alone(input.workspace, input.session);
-    return start(input);
-  };
-  world.ports.runtime.send = async (session, text) => {
-    alone(world.agents.get(session)?.workspace ?? "", session);
-    return send(session, text);
-  };
+  world.ports.runtime.start = (input) =>
+    slowly(async () => {
+      alone(input.workspace, input.session);
+      // It may have been lost by then, and Paseo makes no agent without one.
+      if (world.spaces.get(input.workspace)?.archived) throw new Error("start failed");
+      return start(input);
+    });
+  world.ports.runtime.send = (session, text) =>
+    slowly(async () => {
+      alone(world.agents.get(session)?.workspace ?? "", session);
+      // It may have vanished by then.
+      if (!world.agents.has(session)) throw new Error("send failed");
+      return send(session, text);
+    });
+  const { create, archive } = world.ports.workspaces;
+  world.ports.workspaces.create = (input) => slowly(() => create(input));
+  world.ports.workspaces.archive = (id) =>
+    slowly(async () => {
+      if (tasks().some((t) => t.execution?.attachment?.workspace === id)) violations.push(`archived ${id}, which is in use`);
+      return archive(id);
+    });
   let byHand = false;
   const { merge } = world.ports.forge;
   world.ports.forge.merge = async (repo, url, method, sha) => {
     // Only a person may merge commits that no reviewer approved.
     if (!byHand && !reviewed.has(`${url} ${sha}`)) violations.push(`merged ${sha} of ${url} unreviewed`);
     if (!byHand && service.getProject(projectId).automation !== "running") violations.push(`merged ${url} while paused`);
-    return merge(repo, url, method, sha);
+    return slowly(async () => {
+      await merge(repo, url, method, sha);
+      const of = tasks().find((t) => t.execution?.prUrl === url);
+      if (of?.execution?.currentReview?.verdict !== "approved") violations.push(`merged ${url}, whose task had moved on`);
+    });
   };
 
   const build = () => {
@@ -174,12 +201,30 @@ async function simulate(seed: number) {
     for (const go of world.held.splice(0)) go();
     await settle();
   };
+  /** Lets the slow calls finish, and those that come of them. */
+  const answerCalls = async () => {
+    while (late.length) {
+      for (const go of late.splice(0)) go();
+      await settle();
+    }
+  };
+  /** For what waits for a slow call itself. */
+  const seeThrough = async (work: Promise<unknown>) => {
+    let over = false;
+    const ended = work.finally(() => (over = true));
+    ended.catch(() => undefined);
+    while (!over) {
+      await settle();
+      await answerCalls();
+    }
+    return ended;
+  };
 
   const tick = async (after: number) => {
     clock += after;
     await engine.tick();
     await settle();
-    if (!world.held.length) await engine.polled();
+    if (!world.held.length && !late.length) await engine.polled();
   };
 
   const events: [weight: number, run: () => unknown][] = [
@@ -251,6 +296,8 @@ async function simulate(seed: number) {
           "allow",
         ]);
         await attempt(`person: ${action} ${task.key} (${task.status})`, async () => {
+          // As every surface does.
+          if (!["retry", "flag", "detach", "merge now", "run", "allow"].includes(action)) engine.refuseOnceSent(id);
           if (action === "answer") run((s, c) => answer(s, c, id, "go on"));
           if (action === "retry") run((s, c) => retry(s, c, id));
           if (action === "rework") run((s, c) => sendBackToRework(s, c, id, "again"));
@@ -266,10 +313,10 @@ async function simulate(seed: number) {
           if (action === "force done" && rng.chance(0.2)) {
             run((s, c) => forceDone(s, c, { id, surface: "ui", closePr: rng.chance(0.5) }));
           }
-          if (action === "run") await engine.runNow(id);
+          if (action === "run") await seeThrough(engine.runNow(id));
           if (action === "merge now") {
             byHand = true;
-            await engine.mergeNow(id).finally(() => (byHand = false));
+            await seeThrough(engine.mergeNow(id)).finally(() => (byHand = false));
           }
           const asked = world.agents.get(task.execution?.attachment?.session ?? "")?.permission;
           if (action === "allow" && asked) await engine.answerPermission(id, asked.id, true);
@@ -319,12 +366,21 @@ async function simulate(seed: number) {
       },
     ],
     [
+      10,
+      async () => {
+        if (!late.length) return;
+        note("slow calls finish");
+        await answerCalls();
+      },
+    ],
+    [
       4,
       async () => {
         note("restart");
         // What was on its way reaches an engine that has shut down.
-        await engine.idle();
+        await seeThrough(engine.idle());
         await answerPolls();
+        await answerCalls();
         build();
       },
     ],
@@ -380,7 +436,9 @@ async function simulate(seed: number) {
   note("--- recovery");
   world.failures.clear();
   world.holds = null;
+  slow = false;
   await answerPolls();
+  await answerCalls();
   engine!.start(projectId);
   const open = () => tasks().filter((t) => t.status !== "done" && t.status !== "cancelled");
   for (let round = 0; round < 150 && open().length && !violations.length; round++) {
@@ -394,7 +452,7 @@ async function simulate(seed: number) {
         const pr = prOf(task);
         if (reason === "awaiting_merge") {
           byHand = true;
-          await engine.mergeNow(id).finally(() => (byHand = false));
+          await seeThrough(engine.mergeNow(id)).finally(() => (byHand = false));
         } else if (reason === "permission") {
           const agent = world.agents.get(task.execution!.attachment!.session);
           if (agent) agent.permission = null;

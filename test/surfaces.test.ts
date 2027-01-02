@@ -268,6 +268,18 @@ describe("surfaces", () => {
     expect([reads.mock.calls.length, presets.mock.calls.length]).toEqual([1, 1]);
   });
 
+  it("names no task as the next one while its preset waits for a usage limit", async () => {
+    await call("preset.create", { name: "Other" }, app);
+    for (const title of ["a", "b"]) await call("task.create", { title, status: "todo" }, app);
+    await call("task.update", { key: "ONE-2", developerPreset: "Other" }, app);
+    await call("engine.start", { project: "ONE" }, app);
+    await expect(call("task.next", {}, app)).resolves.toMatchObject({ key: "ONE-1" });
+    service.holdPreset(person, "Developer", { until: "2999-01-01T00:00:00.000Z", reason: "Session limit" });
+    await expect(call("task.next", {}, app)).resolves.toMatchObject({ key: "ONE-2", next: true });
+    service.holdPreset(person, "Other", { until: "2999-01-01T00:00:00.000Z", reason: "Session limit" });
+    await expect(call("task.next", {}, app)).resolves.toBeNull();
+  });
+
   it("refuses a save over text that changed since the edit started", async () => {
     await call("task.create", { title: "Old" }, app);
     await call("task.update", { key: "ONE-1", title: "Theirs" }, app);

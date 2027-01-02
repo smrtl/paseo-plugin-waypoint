@@ -3,7 +3,7 @@ import { blocks, waitingOn } from "../../shared/core/dependencies";
 import { handRun, type HandRun } from "../../shared/core/engine";
 import { answer, detach, flag, forceDone, moveBlocker, retry, sendBackToRework, setStatus } from "../../shared/core/manual";
 import { STATUSES, type Actor, type Settings, type Task } from "../../shared/core/model";
-import { nextReady, readyTasks } from "../../shared/core/ordering";
+import { nextReady } from "../../shared/core/ordering";
 import { phase } from "../../shared/core/phase";
 import type { ProjectRecord } from "../../shared/core/ports";
 import { accept, dismiss, propose, similarTasks } from "../../shared/core/proposals";
@@ -24,7 +24,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "refuseOnceSent" | "runNow" | "limits" | "queued" | "release" | "direct" | "awaitingCheck" | "awaitingApproval" | "pullRequestStatus">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "heldByMerge" | "refuseOnceSent" | "runNow" | "limits" | "queued" | "release" | "direct" | "awaitingCheck" | "awaitingApproval" | "pullRequestStatus">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -53,7 +53,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     const project = service.getProject(projectId);
     const byId = new Map(all.map((t) => [t.id, t]));
     const holds = engine.limits(projectId, all);
-    const next = readyTasks(byId).find((t) => !holds.has(t.id))?.id ?? null;
+    const next = nextReady(byId, (t) => !holds.has(t.id))?.id ?? null;
     const queued = engine.queued(projectId, all);
     return tasks.map((task) => summary(project, task, all, byId, holds, queued, next));
   }
@@ -71,8 +71,9 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     const children = tasks.filter((t) => t.parentId === task.id && t.status !== "cancelled");
     const unmet = waitingOn(task, (id) => byId.get(id)).map((t) => t.key);
     const blocked: TaskSummary["blocked"] = {};
+    const merging = engine.heldByMerge(project, task);
     for (const to of STATUSES) {
-      const why = moveBlocker(task, to, { automation: project.automation, surface: "ui", waitingOn: unmet });
+      const why = merging ?? moveBlocker(task, to, { automation: project.automation, surface: "ui", waitingOn: unmet });
       if (why && to !== task.status) blocked[to] = why;
     }
     const live = engine.live(task);
@@ -184,6 +185,12 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     });
   }
 
+  /** As `onTask`, for what moves a task: not while its merge is under way. */
+  function moving(ref: string, caller: Caller, command: (id: string) => Command<object>): TaskDetail {
+    engine.refuseOnceSent(ref);
+    return onTask(ref, caller, command);
+  }
+
   async function control(action: "start" | "pause" | "stop", ref: string, caller: Caller) {
     const { id } = await findProject(ref, caller);
     engine[action](id);
@@ -287,12 +294,14 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     "task.of_session": (input) => taskOfSession(input.session),
     "task.next": async (input, caller) => {
       const { id } = await findProject(input.project, caller);
-      const task = nextReady(new Map(service.listTasks(id).map((t) => [t.id, t])));
+      const tasks = service.listTasks(id);
+      const holds = engine.limits(id, tasks);
+      const task = nextReady(new Map(tasks.map((t) => [t.id, t])), (t) => !holds.has(t.id));
       return task ? detail(task.id) : null;
     },
     "task.update": ({ key, ...edit }, caller) => onTask(key, caller, (id) => (s, c) => updateTask(s, c, id, edit)),
     "task.set_status": (input, caller) =>
-      onTask(input.key, caller, (id) => (s, c) =>
+      moving(input.key, caller, (id) => (s, c) =>
         setStatus(s, c, {
           id,
           to: input.status,
@@ -303,7 +312,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
         }),
       ),
     "task.cancel": (input, caller) =>
-      onTask(input.key, caller, (id) => (s, c) => setStatus(s, c, { id, to: "cancelled", surface: caller.surface })),
+      moving(input.key, caller, (id) => (s, c) => setStatus(s, c, { id, to: "cancelled", surface: caller.surface })),
     "task.depends.add": (input, caller) => changeDependencies(input, caller, true),
     "task.depends.remove": (input, caller) => changeDependencies(input, caller, false),
     "task.comment.add": (input, caller) =>
@@ -324,14 +333,11 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     "task.detach": (input, caller) => onTask(input.key, caller, (id) => (s, c) => detach(s, c, id)),
     "task.attention.flag": (input, caller) =>
       onTask(input.key, caller, (id) => (s, c) => flag(s, c, id, input.message)),
-    "task.attention.answer": (input, caller) => {
-      engine.refuseOnceSent(input.key);
-      return onTask(input.key, caller, (id) => (s, c) => answer(s, c, id, input.text));
-    },
+    "task.attention.answer": (input, caller) =>
+      moving(input.key, caller, (id) => (s, c) => answer(s, c, id, input.text)),
     "task.attention.resolve": (input, caller) => {
-      if (input.action === "rework") engine.refuseOnceSent(input.key);
-      return onTask(input.key, caller, (id) => (s, c) => {
-        if (input.action === "retry") return retry(s, c, id, input.comment);
+      if (input.action === "retry") return onTask(input.key, caller, (id) => (s, c) => retry(s, c, id, input.comment));
+      return moving(input.key, caller, (id) => (s, c) => {
         if (input.action === "rework") return sendBackToRework(s, c, id, input.comment ?? "");
         const to = input.action === "todo" ? "todo" : "cancelled";
         return setStatus(s, c, { id, to, surface: caller.surface, comment: input.comment });
@@ -362,7 +368,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
     "engine.pause": async (input, caller) => control("pause", input.project, caller),
     "engine.stop": async (input, caller) => control("stop", input.project, caller),
     "task.force-done": (input, caller) =>
-      onTask(input.key, caller, (id) => (s, c) =>
+      moving(input.key, caller, (id) => (s, c) =>
         forceDone(s, c, { id, surface: caller.surface, closePr: input.closePr ?? false }),
       ),
   };

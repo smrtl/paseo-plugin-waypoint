@@ -29,8 +29,8 @@ export function Proposals(props: {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const chosen = proposals.filter((t) => selected.includes(t.id));
 
-  async function each(run: (task: Item) => Promise<unknown>) {
-    for (const task of chosen) await run(task);
+  async function each(run: (task: Item, more: boolean) => Promise<unknown>) {
+    for (const [i, task] of chosen.entries()) await run(task, i < chosen.length - 1);
     setSelected([]);
   }
 
@@ -42,8 +42,8 @@ export function Proposals(props: {
       count={proposals.length}
       actions={
         <Picking theme={theme} total={proposals.length} picked={chosen.length} onAll={() => setSelected(proposals.map((t) => t.id))} onNone={() => setSelected([])}>
-          <TextButton theme={theme} muted icon="ArrowRight" label={`Accept ${chosen.length} to backlog`} onPress={() => each((t) => act("task.accept", { key: t.id, to: "backlog" }))} />
-          <TextButton theme={theme} muted icon="X" label={`Dismiss ${chosen.length}`} onPress={() => each((t) => act("task.dismiss", { key: t.id }))} />
+          <TextButton theme={theme} muted icon="ArrowRight" label={`Accept ${chosen.length} to backlog`} onPress={() => each((t, more) => act("task.accept", { key: t.id, to: "backlog" }, { more }))} />
+          <TextButton theme={theme} muted icon="X" label={`Dismiss ${chosen.length}`} onPress={() => each((t, more) => act("task.dismiss", { key: t.id }, { more }))} />
         </Picking>
       }
     >

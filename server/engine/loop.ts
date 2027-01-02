@@ -10,6 +10,8 @@ export function startLoop(pass: () => Promise<void>): { wake(): void; stop(): vo
   let running = false;
   /** Something changed during the pass, which may have looked at it already. */
   let woken = false;
+  /** A pass is due soon. Another change must not put it off, or a steady stream of them would forever. */
+  let due = false;
 
   const schedule = (delay: number) => {
     clearTimeout(timer);
@@ -17,12 +19,14 @@ export function startLoop(pass: () => Promise<void>): { wake(): void; stop(): vo
     timer = setTimeout(async () => {
       running = true;
       woken = false;
+      due = false;
       try {
         await pass();
       } catch (error) {
         console.error("Waypoint engine pass failed", error);
       }
       running = false;
+      due = woken;
       schedule(woken ? WAKE_MS : REST_MS);
     }, delay);
   };
@@ -31,7 +35,10 @@ export function startLoop(pass: () => Promise<void>): { wake(): void; stop(): vo
   return {
     wake() {
       if (running) woken = true;
-      else schedule(WAKE_MS);
+      else if (!due) {
+        due = true;
+        schedule(WAKE_MS);
+      }
     },
     stop() {
       stopped = true;
