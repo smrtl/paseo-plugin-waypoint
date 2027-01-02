@@ -15,7 +15,7 @@ import type { Navigation } from "./attention";
 import { useDisplay } from "./display";
 import { Detail } from "./detail";
 import { recentlyDone } from "./done";
-import { activeOf, applyFilters, FilterChips, FilterMenu, SORTS, useFilters } from "./filters";
+import { activeOf, applyFilters, BACKLOG_SORTS, FilterChips, FilterMenu, filtersFor, SORTS, useFilters } from "./filters";
 import { GlobalSettings, ManageProjects } from "./global-settings";
 import { Inbox } from "./inbox";
 import { FormScroll, useKeyboardOverlap } from "./keyboard";
@@ -101,20 +101,26 @@ export function Tracker(props: {
     if (t.status === "done") return recentlyDone(t);
     return t.status !== "proposed" && (t.status !== "cancelled" || cancelled);
   });
-  const filtered = applyFilters(tasks, filters);
-  const matched = matching(filtered);
-  // The columns have no cards for sub-tasks, so a parent stands for one that matches.
-  const parents = new Map(
-    (searching ? matched : []).flatMap((t) => (t.parent ? [[t.parent, { field: t.key, text: t.found?.text ?? t.title }] as const] : [])),
-  );
-  const own = new Map(matched.map((t) => [t.id, t]));
-  const carded = parents.size
-    ? filtered.flatMap((t) => own.get(t.id) ?? (parents.has(t.key) ? [{ ...t, found: parents.get(t.key) }] : []))
-    : matched;
-  const visible = tab === "board" && !asList ? carded : matched;
+  /** What a tab is given: those its filters and the search leave, and the same with parents for the columns. */
+  const shownIn = (of: Tab) => {
+    const filtered = applyFilters(tasks, filtersFor(filters, of));
+    const matched = matching(filtered);
+    // The columns have no cards for sub-tasks, so a parent stands for one that matches.
+    const parents = new Map(
+      (searching ? matched : []).flatMap((t) => (t.parent ? [[t.parent, { field: t.key, text: t.found?.text ?? t.title }] as const] : [])),
+    );
+    const own = new Map(matched.map((t) => [t.id, t]));
+    const carded = parents.size
+      ? filtered.flatMap((t) => own.get(t.id) ?? (parents.has(t.key) ? [{ ...t, found: parents.get(t.key) }] : []))
+      : matched;
+    return { matched, carded };
+  };
+  const shown = shownIn(tab);
+  const visible = tab === "board" && !asList ? shown.carded : shown.matched;
   /** What a tab has to show of the tasks that match, done ones however old. */
   const countIn = (of: Tab) => {
     if (of === "inbox") return matching(tasks).filter((t) => t.attention || t.status === "proposed").length;
+    const { matched, carded } = shownIn(of);
     if (of === "backlog") return matched.filter((t) => t.status === "backlog").length;
     return (asList ? matched : carded).filter((t) => t.status !== "proposed" && (t.status !== "cancelled" || cancelled) && (asList || (!t.parent && t.status !== "backlog"))).length;
   };
@@ -254,42 +260,50 @@ export function Tracker(props: {
 
   // The Inbox has an order of its own and takes no filters. A settings page keeps what its tab has.
   const takesFilters = tab !== "inbox";
+  const sorts = tab === "backlog" ? BACKLOG_SORTS : SORTS;
+  const sort = tab === "backlog" && filters.sort === "default" ? "priority" : filters.sort;
+  const automation = projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={narrow} act={act} /> : null;
+  const searchButton = inBar ? null : (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Search"
+      accessibilityState={{ expanded: !!searchBox }}
+      onPress={() => {
+        if (!searchBox) return openSearch();
+        setQuery("");
+        setSearchOpen(false);
+      }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 6 }}
+    >
+      <Icon name="Search" size={16} color={searchBox ? theme.colors.accent : theme.colors.foregroundMuted} />
+      {narrow ? null : <Shortcut action={SEARCH_ACTION} />}
+    </Pressable>
+  );
   const actions = (
     // At the right end of its line, also when it has wrapped onto one of its own.
     <View style={{ flexDirection: "row", alignItems: "center", gap: narrow ? 4 : 8, paddingVertical: 4, marginLeft: "auto" }}>
-      {/* First, so that leaving them out of the Inbox, which they are not about, moves nothing else. */}
-      {takesFilters ? (
-        <>
-          <FilterMenu theme={theme} tasks={tasks} counted={filterable} filters={filters} compact={narrow} onChange={setFilters} />
-          <Dropdown
-            theme={theme}
-            label="Sort"
-            textStyle={{ color: theme.colors.foregroundMuted }}
-            caption={narrow ? "" : "Sort"}
-            value={filters.sort}
-            options={SORTS.map((o) => (narrow ? { ...o, icon: o.value === filters.sort ? "ArrowUpDown" : undefined } : o))}
-            onChange={(sort) => setFilters({ ...filters, sort })}
-          />
-        </>
-      ) : null}
-      {inBar ? searchBox : null}
-      {projects.length ? <Automation theme={theme} projects={scoped} statuses={statuses} compact={narrow} act={act} /> : null}
-      {inBar ? null : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Search"
-          accessibilityState={{ expanded: !!searchBox }}
-          onPress={() => {
-            if (!searchBox) return openSearch();
-            setQuery("");
-            setSearchOpen(false);
-          }}
-          style={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 6 }}
-        >
-          <Icon name="Search" size={16} color={searchBox ? theme.colors.accent : theme.colors.foregroundMuted} />
-          {narrow ? null : <Shortcut action={SEARCH_ACTION} />}
-        </Pressable>
-      )}
+      {/* On one line, search and automation stand in the middle of the bar instead. */}
+      {stacked ? automation : null}
+      {/* The Inbox keeps their room, so that nothing moves when going to it and back. */}
+      <View
+        accessibilityElementsHidden={!takesFilters}
+        importantForAccessibility={takesFilters ? "auto" : "no-hide-descendants"}
+        // `visibility` exists on web only, where it also takes them out of the tab order.
+        style={[{ flexDirection: "row", alignItems: "center", gap: narrow ? 4 : 8 }, takesFilters ? null : ({ opacity: 0, pointerEvents: "none", visibility: "hidden" } as object)]}
+      >
+        <FilterMenu theme={theme} tasks={tasks} counted={filterable} filters={filters} tab={tab} compact={narrow} onChange={setFilters} />
+        <Dropdown
+          theme={theme}
+          label="Sort"
+          textStyle={{ color: theme.colors.foregroundMuted }}
+          caption={narrow ? "" : "Sort"}
+          value={sort}
+          options={sorts.map((o) => (narrow ? { ...o, icon: o.value === sort ? "ArrowUpDown" : undefined } : o))}
+          // Priority is how the backlog says default, which the board keeps.
+          onChange={(next) => setFilters({ ...filters, sort: tab === "backlog" && next === "priority" ? "default" : next })}
+        />
+      </View>
+      {stacked ? searchButton : null}
       <Popover theme={theme} label="More" triggerStyle={{ padding: 6 }} trigger={<Icon name="Ellipsis" size={16} color={theme.colors.foregroundMuted} />}>
         {(close) => (
           <>
@@ -383,7 +397,11 @@ export function Tracker(props: {
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 20 }}>
           {projectChoice}
           {tabs}
-          <View style={{ flexGrow: 1 }} />
+          {/* Takes the room between the tabs and the controls, and centers what is in it. */}
+          <View style={{ flexGrow: 1, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 8 }}>
+            {inBar ? searchBox : searchButton}
+            {automation}
+          </View>
           {actions}
         </View>
       )}
@@ -407,7 +425,7 @@ export function Tracker(props: {
           }}
         />
       ) : null}
-      {takesFilters ? <FilterChips theme={theme} filters={filters} onChange={setFilters} /> : null}
+      {takesFilters ? <FilterChips theme={theme} filters={filters} tab={tab} onChange={setFilters} /> : null}
       {failed ? <Text style={error}>{failed.message}</Text> : null}
       {search.error ? <Text style={error}>{search.error.message}</Text> : null}
       {found === 0 ? (
@@ -441,7 +459,7 @@ export function Tracker(props: {
   const floating = !narrow && !!open;
   const onBoard = !shownPage && tab === "board" && !asList;
   // Left out when empty, so that it takes no room.
-  const hasAbove = !!(creating || failed || search.error || found === 0 || loading || (takesFilters && activeOf(filters).length));
+  const hasAbove = !!(creating || failed || search.error || found === 0 || loading || (takesFilters && activeOf(filtersFor(filters, tab)).length));
   const content = (
     <View
       style={{ flex: 1, minHeight: 0, paddingRight: floating && !onBoard ? drawerWidth : 0 }}

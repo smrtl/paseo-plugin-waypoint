@@ -1,6 +1,6 @@
 // The automation of every project shown (spec 11.1): a control that starts and pauses, and beside
 // it the agents at work. With one project the control is a button with a menu to pause or stop;
-// with several it opens a menu of the projects. The agents label shows the figures on hover or press.
+// with several it opens a menu of the projects. The agents count shows the figures on hover or press.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -43,6 +43,8 @@ export function Automation(props: {
   const [open, setOpen] = useState(false);
   const inside = useRef(false);
   const anchor = useRef<View>(null);
+  /** The split button, which its menu lines up with. */
+  const split = useRef<View>(null);
   const windowWidth = useWindowDimensions().width;
   // The panel lines up with the label, unless that would push it off the window.
   const [shift, setShift] = useState(0);
@@ -66,22 +68,26 @@ export function Automation(props: {
     alignItems: "center" as const,
     gap: 6,
     paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 14,
+    // The shape of the search box beside it.
+    height: 30,
+    borderRadius: 6,
     borderWidth: 1,
     ...shade(theme, color, "card"),
   };
-  // As a switch the icon shows what a press does; over several projects it shows the state.
-  const icon = (running > 0) === single ? "Pause" : "Play";
   const face = (
     <>
-      <Icon name={icon} size={12} color={color} />
+      {/* As a switch the icon shows what a press does. Over several projects a press opens a menu, so a dot shows the state. */}
+      {single ? (
+        <Icon name={running ? "Pause" : "Play"} size={12} color={color} />
+      ) : (
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />
+      )}
       {compact ? null : <Text style={text}>{label}</Text>}
     </>
   );
 
   const toggle = single ? (
-    <View style={[pill, { paddingHorizontal: 0, paddingVertical: 0, gap: 0, alignItems: "stretch" }]}>
+    <View ref={split} collapsable={false} style={[pill, { paddingHorizontal: 0, paddingVertical: 0, gap: 0, alignItems: "stretch" }]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Automation: ${label}. Press to ${running ? "pause" : "start"}`}
@@ -98,6 +104,7 @@ export function Automation(props: {
         // The figures would otherwise lie under the menu.
         onOpen={() => setOpen(false)}
         width={160}
+        alignEnd={split}
         triggerStyle={{ flex: 1, justifyContent: "center", paddingLeft: 6, paddingRight: 8 }}
         trigger={<Icon name="ChevronDown" size={12} color={color} />}
       >
@@ -129,6 +136,7 @@ export function Automation(props: {
       label={`Automation: ${label}. Start or pause projects`}
       onOpen={() => setOpen(false)}
       width={PANEL}
+      alignEnd
       triggerStyle={pill}
       trigger={
         <>
@@ -146,7 +154,10 @@ export function Automation(props: {
   const agents = (
     <>
       {troubled ? <Icon name="TriangleAlert" size={12} color={automationColor(theme, "troubled")} /> : null}
-      <Text style={muted} numberOfLines={1}>{`Agents: ${count}`}</Text>
+      <Icon name="Bot" size={14} color={theme.colors.foregroundMuted} />
+      <Text style={muted} numberOfLines={1}>
+        {count}
+      </Text>
     </>
   );
   const agentsLabel = `Agents working: ${count}${troubled ? ", with errors" : ""}. Show details`;
@@ -267,7 +278,7 @@ function AgentLine({ theme, agent, act }: { theme: PluginTheme; agent: AgentStat
   );
 }
 
-/** A rounded action inside the panel. */
+/** An action inside the panel, shaped like the button that opens it. */
 function Badge(props: { theme: PluginTheme; icon: string; label: string; color: string; onPress(): void }) {
   const { theme, color } = props;
   return (
@@ -276,7 +287,7 @@ function Badge(props: { theme: PluginTheme; icon: string; label: string; color: 
       accessibilityLabel={props.label}
       onPress={props.onPress}
       hitSlop={4}
-      style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12, borderWidth: 1, ...shade(theme, color, "card") }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, height: 30, borderRadius: 6, borderWidth: 1, ...shade(theme, color, "card") }}
     >
       <Icon name={props.icon} size={11} color={color} />
       <Text style={styles(theme).text}>{props.label}</Text>

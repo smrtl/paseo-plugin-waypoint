@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import type { Priority, Status } from "../shared/core/model";
 import type { PhaseName } from "../shared/core/phase";
@@ -328,8 +328,10 @@ export function Popover(props: {
   onOpen?(): void;
   /** Gives way when a row is short of room. */
   shrink?: boolean;
+  /** Ends the panel where this view ends, or the trigger itself. Else it starts where the trigger does. */
+  alignEnd?: true | RefObject<View | null>;
 }) {
-  const { theme, width = 220 } = props;
+  const { theme, width = 220, alignEnd } = props;
   const anchor = useRef<View>(null);
   const window = useWindowDimensions();
   const [at, setAt] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -345,7 +347,11 @@ export function Popover(props: {
           accessibilityLabel={props.label}
           onPress={() => {
             props.onOpen?.();
-            anchor.current?.measureInWindow((x, y, w, h) => setAt({ x, y, w, h }));
+            anchor.current?.measureInWindow((x, y, w, h) => {
+              if (!alignEnd) return setAt({ x, y, w, h });
+              const end = alignEnd === true ? anchor : alignEnd;
+              end.current?.measureInWindow((left, _, across) => setAt({ x: left + across - width, y, w, h }));
+            });
           }}
           style={props.triggerStyle}
         >
