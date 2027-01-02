@@ -244,6 +244,8 @@ export function Tracker(props: {
       <Dropdown
         theme={theme}
         label="Project"
+        // A name stays on one line, also beside the checkmark.
+        fit
         value={scoped === projects ? "all" : filterProject}
         options={[
           { value: "all", label: "All projects" },

@@ -323,6 +323,8 @@ export function Popover(props: {
   label: string;
   trigger: React.ReactNode;
   width?: number;
+  /** Wider than `width` where its lines need that. */
+  fit?: boolean;
   triggerStyle?: object;
   children(close: () => void): React.ReactNode;
   onOpen?(): void;
@@ -365,7 +367,7 @@ export function Popover(props: {
               position: "absolute",
               ...(up ? { bottom: window.height - at.y + 4 } : { top: below }),
               left: Math.max(8, Math.min(at.x, window.width - width - 8)),
-              width,
+              ...(props.fit ? { minWidth: width, maxWidth: window.width - 16 } : { width }),
               maxHeight: (up ? at.y : window.height - below) - 12,
               backgroundColor: theme.colors.surface1,
               borderColor: theme.colors.border,
@@ -395,6 +397,8 @@ export function MenuItem(props: {
   disabled?: boolean;
   /** A figure at the far end. */
   aside?: React.ReactNode;
+  /** Keeps the checkmark's room also where there is none, so that choosing does not change the width. */
+  keepCheck?: boolean;
   onPress(): void;
 }) {
   const { theme } = props;
@@ -421,7 +425,7 @@ export function MenuItem(props: {
         {props.hint ? <Text style={muted}>{props.hint}</Text> : null}
       </View>
       {props.aside === undefined ? null : <Text style={muted}>{props.aside}</Text>}
-      {props.checked || props.aside !== undefined ? (
+      {props.keepCheck || props.checked || props.aside !== undefined ? (
         // Kept empty beside a figure, so that figures line up.
         <View style={{ width: 14 }}>{props.checked ? <Icon name="Check" size={14} color={theme.colors.accent} /> : null}</View>
       ) : null}
@@ -484,6 +488,8 @@ export function Dropdown<V extends string>(props: {
   /** Framed like an input, for forms. */
   boxed?: boolean;
   shrink?: boolean;
+  /** The list widens for long lines, rather than wrapping them. */
+  fit?: boolean;
 }) {
   const { theme, boxed } = props;
   const { text, muted } = styles(theme);
@@ -492,6 +498,7 @@ export function Dropdown<V extends string>(props: {
     <Popover
       theme={theme}
       shrink={props.shrink}
+      fit={props.fit}
       label={`${props.label}: ${chosen?.label ?? ""}`}
       width={boxed ? 320 : undefined}
       triggerStyle={
@@ -520,6 +527,7 @@ export function Dropdown<V extends string>(props: {
             hint={option.blocked ?? option.hint}
             disabled={!!option.blocked}
             checked={option.value === props.value}
+            keepCheck={props.fit}
             onPress={() => {
               close();
               if (option.value !== props.value) props.onChange(option.value);
