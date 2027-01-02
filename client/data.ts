@@ -1,5 +1,5 @@
 // Everything the views read and change. All of it refetches when the daemon reports a change.
-import { usePaseo, useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
@@ -145,30 +145,13 @@ export function useAct() {
 }
 export type Act = ReturnType<typeof useAct>;
 
-export function useAddProject(onAdded?: () => void) {
-  const paseo = usePaseo();
+export function useAddProject() {
   const createProject = useRpc(RPC["project.create"]);
   const refresh = useRefresh();
   return useMutation({
-    /** Takes a project Paseo knows, or a folder, which is added to Paseo first. */
-    mutationFn: async (input: { project: PaseoProject } | { folder: string; prefix: string }) => {
-      // Without a prefix the daemon keeps the one a project had, or picks a free one.
-      if ("project" in input) {
-        const { id, name } = input.project;
-        return createProject({ paseoProjectId: id, name });
-      }
-      const added = await paseo.projects.add(input.folder.trim());
-      const name = added.projectCustomName ?? added.projectDisplayName;
-      return createProject({
-        paseoProjectId: added.projectId,
-        name,
-        prefix: input.prefix.trim() || undefined,
-      });
-    },
-    onSuccess: () => {
-      void refresh();
-      onAdded?.();
-    },
+    // Without a prefix the daemon keeps the one a project had, or picks a free one.
+    mutationFn: ({ id, name }: PaseoProject) => createProject({ paseoProjectId: id, name }),
+    onSuccess: refresh,
   });
 }
 

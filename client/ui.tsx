@@ -308,7 +308,7 @@ export function IconButton(props: {
 /** The header of every page that is not the tasks themselves. */
 export function PageHeader(props: { theme: PluginTheme; title: string; backLabel: string; onBack(): void }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 16 }}>
       <IconButton theme={props.theme} icon="ArrowLeft" label={props.backLabel} onPress={props.onBack} />
       <Text accessibilityRole="header" style={styles(props.theme).heading}>
         {props.title}
@@ -456,14 +456,19 @@ export function TextButton(props: {
   /** Leaves the label to screen readers, where room is short. */
   iconOnly?: boolean;
   disabled?: boolean;
+  /** For screen readers, where the label says too little. */
+  accessibilityLabel?: string;
+  /** Whether what it opens is open. */
+  expanded?: boolean;
 }) {
   const { theme } = props;
   const { text, muted } = styles(theme);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={props.label}
-      accessibilityState={{ disabled: !!props.disabled }}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      accessibilityState={{ disabled: !!props.disabled, expanded: props.expanded }}
+      aria-expanded={props.expanded}
       disabled={props.disabled}
       onPress={props.onPress}
       hitSlop={6}
@@ -486,13 +491,11 @@ export function Dropdown<V extends string>(props: {
   caption?: string;
   muted?: boolean;
   textStyle?: object;
-  /** Framed like an input, for forms. */
-  boxed?: boolean;
   shrink?: boolean;
   /** The list widens for long lines, rather than wrapping them. */
   fit?: boolean;
 }) {
-  const { theme, boxed } = props;
+  const { theme } = props;
   const { text, muted } = styles(theme);
   const chosen = props.options.find((o) => o.value === props.value);
   return (
@@ -501,16 +504,11 @@ export function Dropdown<V extends string>(props: {
       shrink={props.shrink}
       fit={props.fit}
       label={`${props.label}: ${chosen?.label ?? ""}`}
-      width={boxed ? 320 : undefined}
-      triggerStyle={
-        boxed
-          ? { flexDirection: "row", alignItems: "center", gap: 6, padding: 8, borderRadius: 6, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }
-          : { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, paddingHorizontal: 2 }
-      }
+      triggerStyle={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, paddingHorizontal: 2 }}
       trigger={
         <>
           {chosen?.icon ? <Icon name={chosen.icon} size={14} color={chosen.color ?? theme.colors.foregroundMuted} /> : null}
-          <Text style={[props.muted ? muted : text, boxed ? { flex: 1 } : null, props.shrink ? { flexShrink: 1 } : null, props.textStyle]} numberOfLines={1}>
+          <Text style={[props.muted ? muted : text, props.shrink ? { flexShrink: 1 } : null, props.textStyle]} numberOfLines={1}>
             {props.caption ?? chosen?.label ?? props.label}
           </Text>
           <Icon name="ChevronDown" size={12} color={theme.colors.foregroundMuted} />
