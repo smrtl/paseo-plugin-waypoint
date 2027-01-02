@@ -7,8 +7,9 @@ import { since, wanted } from "./attention";
 import type { Item } from "./data";
 import { Facts, rowStyle, RowText } from "./entry";
 import { resetTime } from "./limits";
+import { cardMarks } from "./marks";
 import { Marked, Match } from "./search";
-import { attentionColors, nextColor, phaseColor, priorityColor, shade, statusColor } from "./colors";
+import { attentionColors, markColor, nextColor, phaseColor, priorityColor, shade, statusColor } from "./colors";
 import { PHASE, STATUS, styles } from "./ui";
 
 /** A slow pulse behind tasks that need a person. Still when motion is reduced. */
@@ -132,6 +133,8 @@ export function Card(props: {
   const state = standing(theme, task);
   const said = state && task.attention ? `${state.text} · ${since(task.attention.since)}` : state?.text;
 
+  const marks = cardMarks(task.pr);
+
   // Every card has the same three rows at the same height, whatever it has to say.
   const line = { flexDirection: "row" as const, gap: 8, alignItems: "center" as const, height: 20, overflow: "hidden" as const };
   const titleLine = Math.round((text.fontSize ?? 14) * 1.35);
@@ -139,7 +142,7 @@ export function Card(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${task.key} ${task.title}${said ? `, ${said}` : ""}`}
+      accessibilityLabel={[`${task.key} ${task.title}`, said, ...marks.map((m) => m.label)].filter(Boolean).join(", ")}
       onPress={props.onPress}
       style={{
         height: titleLine + 70,
@@ -182,16 +185,19 @@ export function Card(props: {
         ))}
         {!task.found && task.labels.length > 2 ? <Text style={meta}>+{task.labels.length - 2}</Text> : null}
       </View>
-      <View style={line}>
+      <View style={[line, { gap: 4 }]}>
         <Text style={meta} numberOfLines={1}>
           {task.key}
         </Text>
+        {/* The first to give way, so that no mark is ever cut off. */}
         <Text
-          style={[meta, { opacity: 1, paddingHorizontal: 6, borderRadius: 4, ...shade(theme, priorityColor(theme, task.priority), "strong") }]}
+          numberOfLines={1}
+          style={[meta, { flexShrink: 1, opacity: 1, paddingHorizontal: 6, borderRadius: 4, ...shade(theme, priorityColor(theme, task.priority), "strong") }]}
         >
           {task.priority}
         </Text>
-        <View style={{ flex: 1 }} />
+        {/* Takes back one of the gaps beside it. */}
+        <View style={{ flex: 1, marginRight: -4 }} />
         {task.subtaskCount.total ? (
           <Text style={meta}>
             ☑ {task.subtaskCount.done}/{task.subtaskCount.total}
@@ -203,7 +209,20 @@ export function Card(props: {
           </Text>
         ) : null}
         {task.agent ? <Icon name="Bot" size={14} color={theme.colors.foregroundMuted} /> : null}
-        {task.prUrl ? <Icon name="GitPullRequest" size={14} color={theme.colors.foregroundMuted} /> : null}
+        {task.prUrl ? (
+          <View style={{ flexDirection: "row", gap: 4, alignItems: "center", flexShrink: 0 }}>
+            <Icon name="GitPullRequest" size={14} color={theme.colors.foregroundMuted} />
+            {marks.map((mark) => (
+              <View key={mark.icon} style={{ flexDirection: "row", alignItems: "center" }}>
+                {/* At 12 they are as tall as the pull request icon, and centre on whole pixels as it does. */}
+                <Icon name={mark.icon} size={12} color={markColor(theme, mark.tone)} />
+                {mark.count ? (
+                  <Text style={[muted, { color: markColor(theme, mark.tone), fontWeight: "600" }]}>{mark.count}</Text>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ) : null}
       </View>
     </Pressable>
   );

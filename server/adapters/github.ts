@@ -1,6 +1,6 @@
 // Git and GitHub through the `git` and `gh` already set up on the daemon machine.
 import { execFile } from "node:child_process";
-import { Unreachable, type Forge, type PullRequest, type RequestedChanges } from "../../shared/core/engine-ports";
+import { Unreachable, type CheckCounts, type Forge, type PullRequest, type RequestedChanges } from "../../shared/core/engine-ports";
 
 /** What GitHub says when a request took it too long. */
 const TIMEOUT = /HTTP 50[24]|respond to your request in time|something went wrong while executing your query/i;
@@ -70,21 +70,28 @@ interface Check {
 
 const FAILED = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"];
 
+/** How one check stands. */
+function outcome({ status, conclusion, state }: Check): keyof CheckCounts {
+  const result = conclusion || state || "";
+  if (FAILED.includes(result)) return "failed";
+  if ((status && status !== "COMPLETED") || state === "PENDING" || state === "EXPECTED") return "running";
+  return result === "NEUTRAL" || result === "SKIPPED" ? "skipped" : "passed";
+}
+
 export function readiness(
   pr: Pick<PrView, "mergeable" | "mergeStateStatus">,
   checks: Check[] | null,
-): Pick<PullRequest, "conflict" | "checks" | "checksUnread" | "failing" | "blocked" | "behind"> {
+): Pick<PullRequest, "conflict" | "checks" | "checkCounts" | "checksUnread" | "failing" | "blocked" | "behind"> {
   const conflict = pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY";
-  const failing = (checks ?? [])
-    .filter((c) => FAILED.includes(c.conclusion || c.state || ""))
-    .map((c) => c.name ?? c.context ?? "unnamed");
-  const running = checks
-    ? checks.some((c) => (c.status && c.status !== "COMPLETED") || c.state === "PENDING" || c.state === "EXPECTED")
-    : pr.mergeStateStatus === "UNSTABLE";
+  const outcomes = (checks ?? []).map(outcome);
+  const count = (of: keyof CheckCounts) => outcomes.filter((o) => o === of).length;
+  const failing = (checks ?? []).filter((c) => outcome(c) === "failed").map((c) => c.name ?? c.context ?? "unnamed");
+  const running = checks ? outcomes.includes("running") : pr.mergeStateStatus === "UNSTABLE";
   return {
     conflict,
     failing,
     checksUnread: checks === null,
+    checkCounts: checks && { passed: count("passed"), failed: count("failed"), running: count("running"), skipped: count("skipped") },
     checks: failing.length ? "failed" : running ? "pending" : "passed",
     behind: !conflict && pr.mergeStateStatus === "BEHIND",
     // UNKNOWN is GitHub still working it out.
@@ -117,12 +124,16 @@ function trust(writers: Reviews["writers"]): (by: By) => boolean {
     !!author && (isBot(author) || logins.has(author.login) || ["OWNER", "MEMBER", "COLLABORATOR"].includes(authorAssociation));
 }
 
-export function reviewState(pr: Reviews): Pick<PullRequest, "needsReview" | "changesRequested" | "reviewRequests"> {
-  const changesRequested: RequestedChanges[] = (pr.latestOpinionatedReviews?.nodes ?? [])
+export function reviewState(pr: Reviews): Pick<PullRequest, "needsReview" | "changesRequested" | "reviewRequests" | "review"> {
+  // The reviews that still stand, of those whose word counts.
+  const standing = (pr.latestOpinionatedReviews?.nodes ?? []).filter(trust(pr.writers));
+  const changesRequested: RequestedChanges[] = standing
     .filter((r) => r.state === "CHANGES_REQUESTED")
-    .filter(trust(pr.writers))
     .map((r) => ({ id: r.id, author: r.author!.login, bot: isBot(r.author) }));
+  // The decision says nothing of approvals where the repository requires no review.
+  const approved = standing.some((r) => r.state === "APPROVED");
   return {
+    review: changesRequested.length ? "changes_requested" : pr.reviewDecision === "REVIEW_REQUIRED" ? "required" : approved ? "approved" : null,
     changesRequested,
     reviewRequests: (pr.reviewRequests?.nodes ?? []).flatMap((r) => r?.requestedReviewer?.login ?? []),
     // A person who wants changes is waited for, also where the repository does not require it. The

@@ -6,7 +6,7 @@ import { batchQuery, isUnreachable, readBatch, readiness, reviewState, reviewTex
 import { openSqlite } from "../server/adapters/sqlite";
 import { Engine } from "../server/engine/engine";
 import { createDispatcher } from "../server/surfaces/handlers";
-import { answer, detach, flag, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
+import { answer, detach, flag, forceDone, retry as retryAttention, sendBackToRework, setStatus } from "../shared/core/manual";
 import { recordFailure } from "../shared/core/engine";
 import { Unreachable } from "../shared/core/engine-ports";
 import type { Settings, Task } from "../shared/core/model";
@@ -1950,6 +1950,110 @@ describe("what GitHub says about a pull request", () => {
     ["unreadable and unstable", { ...ready, mergeStateStatus: "UNSTABLE" }, null, { checks: "pending" }],
   ])("reads a %s one", (_, pr, checks, expected) => {
     expect(readiness(pr, checks)).toMatchObject(expected);
+  });
+});
+
+describe("checks and reviews of a pull request", () => {
+  const check = (name: string, conclusion: string, status = "COMPLETED") => ({ name, status, conclusion });
+
+  it("counts the checks by how they ended, as `checks` reads them", () => {
+    const ready = { mergeable: "MERGEABLE" as const, mergeStateStatus: "CLEAN" };
+    const checks = [
+      check("a", "SUCCESS"),
+      check("b", "FAILURE"),
+      check("c", "CANCELLED"),
+      check("d", "NEUTRAL"),
+      check("e", "SKIPPED"),
+      check("f", "", "IN_PROGRESS"),
+      { context: "g", state: "PENDING" },
+      { context: "h", state: "EXPECTED" },
+      { context: "i", state: "ERROR" },
+      { context: "j", state: "SUCCESS" },
+    ];
+    expect(readiness(ready, checks)).toMatchObject({
+      checks: "failed",
+      failing: ["b", "c", "i"],
+      checkCounts: { passed: 2, failed: 3, running: 3, skipped: 2 },
+    });
+    expect(readiness(ready, null).checkCounts).toBeNull();
+  });
+
+  const review = (state: string, authorAssociation = "MEMBER") => ({
+    id: `${state} ${authorAssociation}`,
+    state,
+    authorAssociation,
+    author: { login: authorAssociation.toLowerCase(), __typename: "User" },
+  });
+
+  it.each([
+    ["nothing", null, [], null],
+    ["an approval where none is required", null, [review("APPROVED")], "approved"],
+    ["an approval by a stranger", "APPROVED" as const, [review("APPROVED", "NONE")], null],
+    ["a required review over an approval", "REVIEW_REQUIRED" as const, [review("APPROVED")], "required"],
+    ["a request for changes over both", "REVIEW_REQUIRED" as const, [review("APPROVED", "OWNER"), review("CHANGES_REQUESTED")], "changes_requested"],
+    ["a request for changes by a stranger", null, [review("CHANGES_REQUESTED", "NONE")], null],
+  ])("reads %s", (_, reviewDecision, nodes, expected) => {
+    expect(reviewState({ reviewDecision, latestOpinionatedReviews: { nodes } }).review).toBe(expected);
+  });
+
+  const status = (id: string) => engine.pullRequestStatus(service.getProject(projectId), task(id));
+
+  it("shows them while the task is being worked on, and does not move it for a failing check", async () => {
+    const id = add("One");
+    await tick();
+    const url = await openPr(id);
+    // Not read yet.
+    expect(status(id)).toBeNull();
+    const pr = world.prs.get(url)!;
+    Object.assign(pr, { checks: "failed", failing: ["build"], checkCounts: { passed: 0, failed: 1, running: 0, skipped: 0 } });
+    await tick(MINUTE);
+    expect(status(id)).toMatchObject({ checks: "failed", failing: ["build"], review: null });
+    expect(task(id)).toMatchObject({ status: "in_progress", attention: null });
+
+    const notify = vi.spyOn(service, "notify");
+    Object.assign(pr, { checks: "passed", failing: [], checkCounts: { passed: 1, failed: 0, running: 0, skipped: 0 }, review: "approved" });
+    await tick(MINUTE);
+    expect(notify).toHaveBeenCalledWith(projectId, [id]);
+    expect(status(id)).toMatchObject({ checks: "passed", review: "approved" });
+
+    run((s, c) => setStatus(s, c, { id, to: "backlog", surface: "ui" }));
+    expect(status(id)).toBeNull();
+  });
+
+  it("shows them in review, also in what the app is given", async () => {
+    const id = add("One");
+    await tick();
+    await openPr(id);
+    await engine.requestReview(attached(id).session, "Done");
+    await tick(MINUTE);
+    expect(task(id).status).toBe("in_review");
+    const call = createDispatcher(service, engine);
+    await expect(call("task.get", { key: task(id).key }, { surface: "ui", actor: person, host: {} as never })).resolves.toMatchObject({
+      pr: { checks: "passed", counts: { passed: 1 }, failing: [], review: null },
+    });
+  });
+
+  it.each(["done", "cancelled"] as const)("shows none for a task that is %s", async (to) => {
+    const id = add("One");
+    await tick();
+    await openPr(id);
+    await tick(MINUTE);
+    expect(status(id)).not.toBeNull();
+    // The pull request is still open, and was read.
+    run((s, c) => (to === "done" ? forceDone(s, c, { id, surface: "ui", closePr: false }) : setStatus(s, c, { id, to, surface: "ui" })));
+    expect(task(id).status).toBe(to);
+    expect(status(id)).toBeNull();
+  });
+
+  it("shows none where work is merged without a pull request", async () => {
+    const id = add("One");
+    await tick();
+    await openPr(id);
+    await tick(MINUTE);
+    expect(status(id)).not.toBeNull();
+    settings({ forge: "local" });
+    expect(task(id).status).toBe("in_progress");
+    expect(status(id)).toBeNull();
   });
 });
 

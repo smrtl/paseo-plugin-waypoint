@@ -65,8 +65,30 @@ export interface PullRequest {
   changesRequested: RequestedChanges[];
   /** People the forge shows as asked for a review now. */
   reviewRequests: string[];
+  /** How many checks ended which way. Null when they could not be read. */
+  checkCounts: CheckCounts | null;
+  /** Where its reviews on the forge stand. */
+  review: "approved" | "changes_requested" | "required" | null;
   /** Without a pull request: the commit Waypoint made that got the work in, if it was one. */
   mergedAs?: string;
+}
+
+export interface CheckCounts {
+  passed: number;
+  failed: number;
+  running: number;
+  skipped: number;
+}
+
+/** What GitHub says about an open pull request. The project's own check command is not part of it. */
+export interface PrStatus {
+  /** Null when there are no checks, or they could not be read. */
+  checks: "passed" | "pending" | "failed" | null;
+  /** Null when they could not be read. */
+  counts: CheckCounts | null;
+  /** The names of the failing checks. */
+  failing: string[];
+  review: PullRequest["review"];
 }
 
 export interface RequestedChanges {

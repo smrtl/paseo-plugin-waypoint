@@ -1,4 +1,5 @@
 // What operations return. Tasks refer to each other by key.
+import type { PrStatus } from "./core/engine-ports";
 import type { HandRun, PermissionRequest } from "./core/engine";
 import type { PresetHold } from "./core/ports";
 import type { Found } from "./core/search";
@@ -66,6 +67,8 @@ export interface TaskSummary {
   /** The attached agent's role, if any. */
   agent: Role | null;
   prUrl: string | null;
+  /** Set while the task is in progress or in review and its pull request was read and is open. */
+  pr: PrStatus | null;
   /** Where its work is, once an agent was given the task. */
   branch: string | null;
   /** The attached agent's session, once it exists. */

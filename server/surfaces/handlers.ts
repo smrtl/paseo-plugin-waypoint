@@ -24,7 +24,7 @@ export interface Caller {
 type Handlers = { [N in OperationName]: (input: Input<N>, caller: Caller) => unknown };
 
 /** What the surfaces need from the engine. */
-export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "refuseOnceSent" | "runNow" | "limits" | "queued" | "release" | "direct" | "awaitingCheck" | "awaitingApproval">;
+export type EngineControl = Pick<Engine, "start" | "pause" | "stop" | "status" | "activeRole" | "setPullRequest" | "live" | "answerPermission" | "mergeNow" | "refuseOnceSent" | "runNow" | "limits" | "queued" | "release" | "direct" | "awaitingCheck" | "awaitingApproval" | "pullRequestStatus">;
 
 export function createDispatcher(service: Service, engine: EngineControl) {
   /** By prefix or id; otherwise the caller's own project, or the only one there is. */
@@ -87,6 +87,7 @@ export function createDispatcher(service: Service, engine: EngineControl) {
       subtaskCount: { done: children.filter((t) => t.status === "done").length, total: children.length },
       agent: task.execution?.attachment?.role ?? null,
       prUrl: task.execution?.prUrl ?? null,
+      pr: engine.pullRequestStatus(project, task),
       branch: task.execution?.branch ?? null,
       session:
         task.execution?.attachment && task.execution.attachment.provisioned !== false
